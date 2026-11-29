@@ -510,6 +510,21 @@
       "version": "v0.5.3-dev-test-build2",
       "arch": "linux-amd64",
       "sha256": "16200d7504be7b18bdb4b46a471a7d5d47620af4847f6750e724160b3b62885f"
+    },
+    {
+      "version": "v0.5.3-dev-test-build3",
+      "arch": "android-arm64-v8a+armeabi-v7a",
+      "sha256": "80c53fbb38c4a8c10ccc83878fb32f34767a3f67cfdde1a1374a830aef61788b"
+    },
+    {
+      "version": "v0.5.3-dev-test-build3",
+      "arch": "linux-StaticX-amd64",
+      "sha256": "3e387c2368559b6aa6d35d5951c380e15422b842750a8032aa7a5e91ad06e842"
+    },
+    {
+      "version": "v0.5.3-dev-test-build3",
+      "arch": "linux-amd64",
+      "sha256": "c605e9c42bf1c98ff84a4812c35c5366b0c760f9db0f3cbc2014dcddeba5001f"
     }
   ],
   "publishedAt": {
@@ -604,7 +619,10 @@
     "v0.5.3-dev-test-build1/linux-amd64/bbf02efca53cccad22013edb5340f418430c458f0d802df7a134d2ec8dd430de": "2026-11-29T10:22:51Z",
     "v0.5.3-dev-test-build2/android-arm64-v8a+armeabi-v7a/45e0b722cc1779ffa85f6fb292fa8c0df78391022fc0a5908bd004e840bf5e2b": "2026-11-29T11:01:23Z",
     "v0.5.3-dev-test-build2/linux-StaticX-amd64/dea8c1572a03061b1bb5cef20b8bc938f3a70a2b80d4bb45b1ba723c333410a8": "2026-11-29T11:01:23Z",
-    "v0.5.3-dev-test-build2/linux-amd64/16200d7504be7b18bdb4b46a471a7d5d47620af4847f6750e724160b3b62885f": "2026-11-29T11:01:23Z"
+    "v0.5.3-dev-test-build2/linux-amd64/16200d7504be7b18bdb4b46a471a7d5d47620af4847f6750e724160b3b62885f": "2026-11-29T11:01:23Z",
+    "v0.5.3-dev-test-build3/android-arm64-v8a+armeabi-v7a/80c53fbb38c4a8c10ccc83878fb32f34767a3f67cfdde1a1374a830aef61788b": "2026-11-29T11:35:37Z",
+    "v0.5.3-dev-test-build3/linux-StaticX-amd64/3e387c2368559b6aa6d35d5951c380e15422b842750a8032aa7a5e91ad06e842": "2026-11-29T11:35:37Z",
+    "v0.5.3-dev-test-build3/linux-amd64/c605e9c42bf1c98ff84a4812c35c5366b0c760f9db0f3cbc2014dcddeba5001f": "2026-11-29T11:35:37Z"
   },
   "downloadSources": {
     "stable": [
@@ -666,10 +684,11 @@
     "v0.5.2-dev-test-build8": [],
     "v0.5.2-dev-test-build9": [],
     "v0.5.3-dev-test-build0": [],
-    "v0.5.3-dev-test-build1": [
+    "v0.5.3-dev-test-build1": [],
+    "v0.5.3-dev-test-build2": [
       "r2"
     ],
-    "v0.5.3-dev-test-build2": [
+    "v0.5.3-dev-test-build3": [
       "r2"
     ]
   }

@@ -173,6 +173,27 @@
         "publishedAt": "2026-11-22T06:01:10Z"
       },
       {
+        "version": "v0.5.3-dev-test-build3",
+        "channel": "dev",
+        "assets": {
+          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.3-dev-test-build3-android-debug.apk",
+          "linux-StaticX-amd64": "taoSync-v0.5.3-dev-test-build3-linux-StaticX-amd64.zip",
+          "linux-amd64": "taoSync-v0.5.3-dev-test-build3-linux-amd64.tar.gz"
+        },
+        "sources": [
+          {
+            "id": "r2",
+            "name": "Cloudflare R2",
+            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/dev/{version}/{filename}",
+            "labels": {
+              "zh-CN": "Cloudflare R2",
+              "en": "Cloudflare R2"
+            }
+          }
+        ],
+        "publishedAt": "2026-11-29T11:35:37Z"
+      },
+      {
         "version": "v0.5.3-dev-test-build2",
         "channel": "dev",
         "assets": {
@@ -192,27 +213,6 @@
           }
         ],
         "publishedAt": "2026-11-29T11:01:23Z"
-      },
-      {
-        "version": "v0.5.3-dev-test-build1",
-        "channel": "dev",
-        "assets": {
-          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.3-dev-test-build1-android-debug.apk",
-          "linux-StaticX-amd64": "taoSync-v0.5.3-dev-test-build1-linux-StaticX-amd64.zip",
-          "linux-amd64": "taoSync-v0.5.3-dev-test-build1-linux-amd64.tar.gz"
-        },
-        "sources": [
-          {
-            "id": "r2",
-            "name": "Cloudflare R2",
-            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/dev/{version}/{filename}",
-            "labels": {
-              "zh-CN": "Cloudflare R2",
-              "en": "Cloudflare R2"
-            }
-          }
-        ],
-        "publishedAt": "2026-11-29T10:22:51Z"
       }
     ],
     "sources": {
