@@ -162,10 +162,7 @@ onBeforeUnmount(() => updateCheckController.abort());
     <ProgramUpdate class="settings-section" :update-check="updateCheck" />
     <footer class="setting-footer">
       <span>{{ $t('setting.version') }}</span>
-      <div>
-        <a href="https://github.com/dr34m-cn/taosync" target="_blank" rel="noopener noreferrer">{{ $t('setting.github') }}</a>
-        <a href="https://github.com/dr34m-cn/taosync/issues" target="_blank" rel="noopener noreferrer">{{ $t('setting.issues') }}</a>
-      </div>
+      <a href="https://github.com/dr34m-cn/taosync/issues" target="_blank" rel="noopener noreferrer">{{ $t('setting.issues') }}</a>
     </footer>
   </main>
 </template>
@@ -180,7 +177,7 @@ onBeforeUnmount(() => updateCheckController.abort());
   font-family: var(--el-font-family);
   container-type: inline-size;
 }
-.page-heading, .account-info, .form-actions, .setting-footer, .setting-footer div {
+.page-heading, .account-info, .form-actions, .setting-footer {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -241,7 +238,6 @@ h1 { margin: 0; font-size: 26px; font-weight: 650; line-height: 1.4; }
 .field-reference dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 16px; margin: 8px 0 0; }
 .field-reference dt, .field-reference dd { margin: 0; overflow-wrap: anywhere; }
 .setting-footer { gap: 8px 20px; justify-content: space-between; padding-top: 0; }
-.setting-footer div { gap: 8px 16px; }
 .setting-footer a { color: inherit; text-underline-offset: 3px; }
 .setting-footer a:hover, .field-reference summary:hover { color: var(--el-color-primary); }
 @container (max-width: 600px) {

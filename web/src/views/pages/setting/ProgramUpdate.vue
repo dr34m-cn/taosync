@@ -689,8 +689,6 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
           </div>
         </div>
       </div>
-
-      <p v-if="!manualSupported" class="source-warning"><el-icon aria-hidden="true"><Warning /></el-icon><span>{{ t('programUpdate.source') }} <a href="https://github.com/dr34m-cn/taosync/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a></span></p>
     </div>
 
     <div role="status" aria-live="polite" class="update-status" :class="{ 'is-error': phase === 'error' || phase === 'rollback' }">

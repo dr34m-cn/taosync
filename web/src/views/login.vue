@@ -11,17 +11,26 @@ import { useAppStore } from "@/store/useAppStore";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import Cookies from "js-cookie";
+import { clearRememberedLogin, loadRememberedLogin, saveRememberedLogin } from "@/utils/loginRemember";
 
 const { t } = useI18n();
 const appStore = useAppStore();
 const router = useRouter();
 
+const rememberedLogin = loadRememberedLogin();
 const params = ref({
-  userName: "",
-  passwd: "",
+  userName: rememberedLogin?.userName || "",
+  passwd: rememberedLogin?.passwd || "",
 });
+const rememberPassword = ref(Boolean(rememberedLogin));
 const loginFormRef = ref();
 const loading = ref(false);
+
+const handleRememberChange = (checked) => {
+  if (!checked) {
+    clearRememberedLogin();
+  }
+};
 
 const rules = computed(() => ({
   userName: [
@@ -47,6 +56,11 @@ const doLogin = () => {
     loading.value = true;
     login(params.value)
       .then((res) => {
+        if (rememberPassword.value) {
+          saveRememberedLogin(params.value);
+        } else {
+          clearRememberedLogin();
+        }
         appStore.set("user", res.data);
         router.replace("/home");
       })
@@ -126,6 +140,9 @@ const submitReset = () => {
     loading.value = true;
     resetPwd(resetForm.value)
       .then(() => {
+        clearRememberedLogin();
+        rememberPassword.value = false;
+        params.value.passwd = "";
         closeReset();
         ElMessage({
           message: t("login.resetSuccess"),
@@ -179,7 +196,12 @@ onMounted(() => {
           </el-form-item>
         </Motion>
         <Motion :delay="230">
-          <div class="forgot" @click="showReset">{{ $t("login.forgot") }}</div>
+          <div class="login-options">
+            <el-checkbox v-model="rememberPassword" @change="handleRememberChange">
+              {{ $t("login.rememberPassword") }}
+            </el-checkbox>
+            <div class="forgot" @click="showReset">{{ $t("login.forgot") }}</div>
+          </div>
         </Motion>
         <Motion :delay="260">
           <el-form-item>
@@ -261,10 +283,22 @@ onMounted(() => {
       color: var(--text-primary);
     }
 
-    .forgot {
+    .login-options {
       width: 400px;
       margin: -12px 37px 0;
-      text-align: right;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 14px;
+
+      :deep(.el-checkbox) {
+        height: auto;
+        color: var(--text-secondary);
+      }
+    }
+
+    .forgot {
       color: var(--active-color);
       cursor: pointer;
     }
@@ -318,7 +352,7 @@ onMounted(() => {
         font-size: 20px;
       }
 
-      .forgot {
+      .login-options {
         width: auto;
         margin: -8px 20px 0;
       }

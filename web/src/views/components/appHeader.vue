@@ -1,4 +1,5 @@
 <script setup>
+import githubLink from './githubLink.vue';
 import lightDark from './lightDark.vue';
 import locale from './locale.vue';
 import logo from './logo.vue';
@@ -9,6 +10,7 @@ import user from './user.vue';
     <div class="header-box">
         <logo class="logo" @click="$router.push('/')" />
         <div class="header-right">
+            <githubLink class="header-item" />
             <locale class="header-item" />
             <lightDark class="header-item" />
             <user class="header-item" />

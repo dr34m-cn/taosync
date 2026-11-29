@@ -45,6 +45,7 @@ login:
   userNameRule: 请输入用户名
   passwd: 请输入密码
   passwdRule: 请输入密码
+  rememberPassword: 记住密码
   forgot: 忘记密码？
   resetTitle: 重置密码
   key: 加密秘钥
@@ -69,6 +70,7 @@ user:
   newPasswd2Error: 两次密码不一致
   success: 修改成功
 header:
+  github: 项目地址（GitHub）
   setUserName: 修改用户名
   setPwd: 修改密码
   logout: 登出
@@ -655,7 +657,6 @@ setting:
   updateAvailableDesc: 当前版本为 {current}，最新正式版为 {latest}，建议及时更新。
   downloadLatest: 前往下载
   goToProgramUpdate: 在线更新
-  github: 项目地址（GitHub）
   issues: 问题反馈（GitHub Issues）
 taskStatus:
   waiting: 等待中

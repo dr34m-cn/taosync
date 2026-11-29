@@ -5,6 +5,7 @@ import { useAppStore } from "@/store/useAppStore";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { useI18n } from "vue-i18n";
+import { clearRememberedLogin, updateRememberedUserName } from "@/utils/loginRemember";
 
 const appStore = useAppStore();
 const router = useRouter();
@@ -51,7 +52,9 @@ const submitName = () => {
     if (!valid) return;
     nameLoading.value = true;
     try {
+      const previousUserName = appStore.user?.userName;
       const { data } = await editUserName({ userName: nameForm.value.userName.trim() });
+      updateRememberedUserName(previousUserName, data?.userName);
       appStore.set("user", data);
       nameDialogShow.value = false;
       ElMessage.success(t("user.success"));
@@ -119,6 +122,7 @@ const submit = () => {
       passwd: form.value.passwd,
     })
       .then((res) => {
+        clearRememberedLogin();
         ElMessage({
           message: res.msg || t("user.success"),
           type: "success",

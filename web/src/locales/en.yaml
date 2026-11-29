@@ -45,6 +45,7 @@ login:
   userNameRule: Please enter username
   passwd: Please enter password
   passwdRule: Please enter password
+  rememberPassword: Remember password
   forgot: Forgot password?
   resetTitle: Reset Password
   key: Secret Key
@@ -69,6 +70,7 @@ user:
   newPasswd2Error: Passwords do not match
   success: Updated
 header:
+  github: Project (GitHub)
   setUserName: Change Username
   setPwd: Change Password
   logout: Log out
@@ -655,7 +657,6 @@ setting:
   updateAvailableDesc: "Current version is {current}; the latest official release is {latest}."
   downloadLatest: Download release
   goToProgramUpdate: Program update
-  github: Project (GitHub)
   issues: Issues (GitHub)
 taskStatus:
   waiting: Waiting
