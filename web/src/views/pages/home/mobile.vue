@@ -7,6 +7,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { alistGet, jobDelete, jobGetJob, jobPost, jobPut } from "@/api/job";
 import { parseSize, parseTime } from "@/utils/utils";
 import { isFileSizeBoundaryValid, isFileSizeRangeValid } from "@/utils/fileSizeFilter";
+import { loadJobPageSize } from "@/utils/jobPagination";
 import fileSizeFilter from "./components/fileSizeFilter.vue";
 import jobLastRun from "./components/jobLastRun.vue";
 import JobLinks from "./components/jobLinks.vue";
@@ -21,7 +22,7 @@ const jobData = ref({
   count: 0,
 });
 const params = ref({
-  pageSize: 10,
+  pageSize: loadJobPageSize(),
   pageNum: 1,
 });
 const alistList = ref([]);

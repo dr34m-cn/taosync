@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { alistGet, jobDelete, jobGetJob, jobPost, jobPut } from "@/api/job";
 import fileSizeFilter from "./components/fileSizeFilter.vue";
@@ -9,8 +9,9 @@ import pathSelect from "./components/pathSelect.vue";
 import menuRefresh from "./components/menuRefresh.vue";
 import { parseSize, parseTime } from "@/utils/utils";
 import { isFileSizeBoundaryValid, isFileSizeRangeValid } from "@/utils/fileSizeFilter";
+import { JOB_PAGE_SIZES, loadJobPageSize, saveJobPageSize } from "@/utils/jobPagination";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ArrowDown, ArrowUp, CaretRight, CircleCheck, CircleClose, Plus, View } from "@element-plus/icons-vue";
+import { CaretRight, CircleCheck, CircleClose, DArrowRight, Plus, View } from "@element-plus/icons-vue";
 import { useI18n } from "vue-i18n";
 import { useMediaQuery } from "@vueuse/core";
 
@@ -23,7 +24,7 @@ const jobData = ref({
   count: 0,
 });
 const params = ref({
-  pageSize: 10,
+  pageSize: loadJobPageSize(),
   pageNum: 1,
 });
 const alistList = ref([]);
@@ -55,6 +56,7 @@ const disableCu = ref({
 const jobRule = ref();
 const pathSelectRef = ref();
 const jobTableRef = ref();
+const expandedRowIds = ref(new Set());
 
 const validateFileSizeRange = (_rule, _value, callback) => {
   const minFileSize = editData.value?.minFileSize ?? null;
@@ -210,9 +212,31 @@ const toggleAllJobs = (enabled) => {
   });
 };
 
-const toggleAllExpanded = (expanded) => {
-  jobData.value.dataList.forEach((row) => jobTableRef.value?.toggleRowExpansion(row, expanded));
+const allExpanded = computed(() => {
+  const rows = jobData.value.dataList;
+  return rows.length > 0 && rows.every((row) => expandedRowIds.value.has(row.id));
+});
+
+const expandAllLabel = computed(() => t(allExpanded.value ? "home.collapseAll" : "home.expandAll"));
+
+const handleExpandChange = (_row, expandedRows) => {
+  expandedRowIds.value = new Set(expandedRows.map((item) => item.id));
 };
+
+const toggleAllExpanded = () => {
+  const rows = jobData.value.dataList;
+  if (rows.length === 0) return;
+  const nextExpanded = !allExpanded.value;
+  rows.forEach((row) => jobTableRef.value?.toggleRowExpansion(row, nextExpanded));
+};
+
+watch(
+  () => jobData.value.dataList,
+  (rows) => {
+    const currentIds = new Set((rows || []).map((row) => row.id));
+    expandedRowIds.value = new Set([...expandedRowIds.value].filter((id) => currentIds.has(id)));
+  }
+);
 
 const selectPath = (isSrc) => {
   cuIsSrc.value = isSrc;
@@ -419,6 +443,7 @@ const detail = (jobId) => {
 
 const handleSizeChange = (val) => {
   params.value.pageSize = val;
+  saveJobPageSize(val);
   getJobList();
 };
 
@@ -468,30 +493,36 @@ onMounted(() => {
           {{ $t("home.enableAll") }}
         </el-button>
         <JobLinks size="small" />
-        <el-button
-          v-if="jobData.dataList.length > 0"
-          :icon="ArrowUp"
-          :loading="btnLoading"
-          size="small"
-          @click="toggleAllExpanded(false)"
-        >
-          {{ $t("home.collapseAll") }}
-        </el-button>
-        <el-button
-          v-if="jobData.dataList.length > 0"
-          :icon="ArrowDown"
-          :loading="btnLoading"
-          size="small"
-          @click="toggleAllExpanded(true)"
-        >
-          {{ $t("home.expandAll") }}
-        </el-button>
       </div>
       <menuRefresh :autoRefresh="false" :freshInterval="5273" :loading="loading" @getData="getJobList" />
     </div>
 
-    <el-table ref="jobTableRef" class="job-table table-fill" :data="jobData.dataList" height="100%" v-loading="loading">
+    <el-table
+      ref="jobTableRef"
+      class="job-table table-fill"
+      :data="jobData.dataList"
+      row-key="id"
+      height="100%"
+      v-loading="loading"
+      @expand-change="handleExpandChange"
+    >
       <el-table-column type="expand">
+        <template #header>
+          <el-tooltip :content="expandAllLabel" placement="top" :disabled="jobData.dataList.length === 0">
+            <el-button
+              class="expand-all-btn"
+              :class="{ 'is-expanded': allExpanded }"
+              :icon="DArrowRight"
+              text
+              circle
+              size="small"
+              :disabled="jobData.dataList.length === 0"
+              :aria-label="expandAllLabel"
+              :aria-pressed="allExpanded"
+              @click.stop="toggleAllExpanded"
+            />
+          </el-tooltip>
+        </template>
         <template #default="props">
           <div class="form-box">
             <div class="form-box-item">
@@ -621,7 +652,7 @@ onMounted(() => {
         v-model:page-size="params.pageSize"
         :total="jobData.count"
         :layout="isMobile ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
-        :page-sizes="[10, 20, 50, 100]"
+        :page-sizes="JOB_PAGE_SIZES"
         @size-change="handleSizeChange"
         @current-change="handleCurrentChange"
       />
@@ -826,6 +857,23 @@ onMounted(() => {
   .top-box-left {
     min-width: 0;
     flex-wrap: wrap;
+  }
+
+  :deep(.expand-all-btn) {
+    color: var(--el-table-header-text-color);
+
+    .el-icon {
+      font-size: 13px;
+      transition: transform var(--el-transition-duration-fast) ease-in-out;
+    }
+
+    &.is-expanded .el-icon {
+      transform: rotate(90deg);
+    }
+
+    &:not(.is-disabled):hover {
+      color: var(--el-color-primary);
+    }
   }
 }
 
