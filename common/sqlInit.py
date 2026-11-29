@@ -1,7 +1,7 @@
 from common import commonUtils
 from common import sqlBase
 from common.config import DEFAULT_PASSWORD, getConfig
-from mapper import jobLinkMapper
+from mapper import jobGroupMapper, jobLinkMapper
 
 
 CU_VERSION = 260718
@@ -20,7 +20,7 @@ def init_sql(conn):
             # empty DDL tables behind. Recover that state, but never destroy a
             # database that still contains jobs, engines, mounts, or notices.
             has_business_data = False
-            for table in ('job_dispatch', 'job_link_target', 'job_link', 'job_source_snapshot', 'job_source_snapshot_meta',
+            for table in ('job_dispatch', 'job_link_target', 'job_link', 'job_group', 'job_source_snapshot', 'job_source_snapshot_meta',
                           'storage_mount', 'notify', 'job_task_item', 'job_task', 'job'):
                 cursor.execute(
                     "select count(*) from sqlite_master where type='table' and name=?",
@@ -44,7 +44,7 @@ def init_sql(conn):
                 raise RuntimeError(
                     "database has storage data but no administrator user; refusing destructive recovery"
                 )
-            for table in ('job_dispatch', 'job_link_target', 'job_link', 'job_source_snapshot', 'job_source_snapshot_meta',
+            for table in ('job_dispatch', 'job_link_target', 'job_link', 'job_group', 'job_source_snapshot', 'job_source_snapshot_meta',
                           'storage_directory_cache', 'storage_mount', 'notify', 'job_task_item', 'job_task',
                           'job', 'alist_list', 'api_key', 'execution_api_key', 'user_list'):
                 cursor.execute("drop table if exists " + table)
@@ -118,6 +118,7 @@ def init_sql(conn):
                        "exclude text DEFAULT NULL,"         # 排除无需同步项，类似gitignore语法，英文冒号分隔多个规则
                        "minFileSize integer DEFAULT NULL,"  # 过滤小于该字节数的文件，NULL-不限制
                        "maxFileSize integer DEFAULT NULL,"  # 过滤大于该字节数的文件，NULL-不限制
+                       "groupId integer DEFAULT NULL,"      # 所属分组id，job_group.id，NULL-未分组
                        "createTime integer DEFAULT (strftime('%s', 'now')),"
                        " unique (srcPath, dstPath, alistId))")
         cursor.execute("create table job_source_snapshot_meta("
@@ -392,6 +393,7 @@ def init_sql(conn):
     else:
         cursor.execute("update alist_list set userName='TaoSync', url='taosync://internal', "
                        "engineType='taosync', protected=1 where systemKey='taosync'")
+    jobGroupMapper.initSchema(cursor)
     jobLinkMapper.initSchema(cursor)
     conn.commit()
     cursor.close()

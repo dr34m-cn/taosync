@@ -117,9 +117,43 @@ jobLinks:
   confirmRemove: "Delete this link, its logs and its pending dispatches?"
   confirmClear: "Clear the dispatch log for this link?"
   confirmClearAll: "Clear dispatch logs for all job links?"
+jobGroups:
+  title: "Job Groups"
+  all: "All"
+  ungrouped: "Ungrouped"
+  name: "Group Name"
+  namePlaceholder: "Enter group name"
+  nameRequired: "Please enter a group name"
+  create: "New Group"
+  rename: "Rename"
+  jobCount: "Jobs"
+  manageJobs: "Manage Jobs"
+  manageJobsTitle: "Manage Jobs · {name}"
+  empty: "No groups yet"
+  emptyGroupJobs: "No jobs in this group yet"
+  summary: "{total} jobs total, {ungrouped} ungrouped"
+  searchJobs: "Search by job name, ID, or path"
+  selectedCount: "{count} selected"
+  selectAll: "Select all listed jobs"
+  noMatchingJobs: "No matching jobs"
+  currentGroup: "Current Group"
+  willMoveHere: "Will move here on save"
+  back: "Back to groups"
+  saveJobs: "Save"
+  close: "Close"
+  created: "Group created"
+  renamed: "Group renamed"
+  removed: "Group deleted"
+  jobsUpdated: "Group jobs updated"
+  confirmTitle: "Confirm action"
+  confirmRemove: "Delete group \"{name}\"? Jobs in this group will not be deleted and will move to \"Ungrouped\"."
+  runGroupConfirm: "Run all enabled jobs in \"{name}\"?"
+  disableGroupConfirm: "This will disable every job that can be disabled in \"{name}\". Continue?"
+  enableGroupConfirm: "This will enable every job that can be enabled in \"{name}\". Continue?"
 home:
   changeDir: Change Directory
   jobId: Job ID
+  jobGroup: Group
   jobManagement: Job Management
   mobileJobCount: "{count} jobs"
   mobileEmpty: No jobs yet. Create your first sync job.
@@ -135,6 +169,8 @@ home:
   enableAllConfirm: This will enable every job that can be enabled. Continue?
   collapseAll: Collapse All
   expandAll: Expand All
+  expandJobDetails: Expand job details
+  collapseJobDetails: Collapse job details
   lastRun: Last Run
   noLastRun: No execution yet
   executionTime: Execution Time

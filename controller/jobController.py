@@ -14,9 +14,40 @@ from controller.baseController import BaseHandler, handle_request
 from service.alist import alistService
 from service.storage import storageService
 from service.storage import discoveryService
-from service.syncJob import jobService, taskService
-from service.syncJob import jobLinks
+from service.syncJob import jobGroups, jobLinks, jobService, taskService
 from mapper import jobLinkMapper
+
+
+class JobGroups(BaseHandler):
+    executor = ThreadPoolExecutor(2)
+
+    @run_on_executor
+    @handle_request
+    def get(self, req):
+        includeJobs = str(req.get('includeJobs', '')).lower() in ('1', 'true')
+        return jobGroups.overview(includeJobs=includeJobs)
+
+    @run_on_executor
+    @handle_request
+    def post(self, req):
+        return jobGroups.create(req)
+
+    @run_on_executor
+    @handle_request
+    def put(self, req):
+        action = req.get('action')
+        if action == 'assignJobs':
+            return jobGroups.assignJobs(req)
+        if action == 'setGroupJobs':
+            return jobGroups.setGroupJobs(req)
+        if action in (None, 'rename'):
+            return jobGroups.rename(req)
+        raise ValueError(G('job_group_invalid_action'))
+
+    @run_on_executor
+    @handle_request
+    def delete(self, req):
+        return jobGroups.remove(req)
 
 
 class JobLinks(BaseHandler):
@@ -176,6 +207,8 @@ class Job(BaseHandler):
             if 'id' in req:
                 # 手动执行作业
                 jobService.doJobManual(req['id'])
+            elif 'groupId' in req:
+                jobService.doAllJobManual(req['groupId'])
             else:
                 # 手动执行所有作业
                 jobService.doAllJobManual()
@@ -185,12 +218,16 @@ class Job(BaseHandler):
                 jobService.abortJob(req['id'])
             elif 'id' in req:
                 jobService.pauseJob(req['id'])
+            elif 'groupId' in req:
+                jobService.pauseAllJob(req['groupId'])
             else:
                 jobService.pauseAllJob()
         else:
             # 启用作业
             if 'id' in req:
                 jobService.continueJob(req['id'])
+            elif 'groupId' in req:
+                jobService.continueAllJob(req['groupId'])
             else:
                 jobService.continueAllJob()
 

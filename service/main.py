@@ -873,6 +873,7 @@ def make_business_app(server_cfg):
         (r"/svr/alist", jobController.Alist),
         (r"/svr/storage", jobController.Storage),
         (r"/svr/job", jobController.Job),
+        (r"/svr/job/groups", jobController.JobGroups),
         (r"/svr/job/links", jobController.JobLinks),
         (r"/svr/notify", notifyController.Notify),
         (r"/", MainIndex),

@@ -8,9 +8,9 @@ import threading
 
 from common.LNG import G
 from common.fileRetryReason import renderReason
-from mapper import jobLinkMapper, jobMapper
+from mapper import jobGroupMapper, jobLinkMapper, jobMapper
 from service.storage import storageService
-from service.syncJob import jobClient, jobLinks, taskService
+from service.syncJob import jobClient, jobGroups, jobLinks, taskService
 from service.syncJob.fileRetry import FileRetryTask
 
 # 作业客户端列表，key为jobId,value为jobClient
@@ -110,9 +110,11 @@ def cleanJobInput(job):
     job.setdefault('minFileSize', None)
     job.setdefault('maxFileSize', None)
     job.setdefault('sourceMode', 0)
+    job.setdefault('groupId', None)
     job['minFileSize'] = normalizeFileSize(job['minFileSize'])
     job['maxFileSize'] = normalizeFileSize(job['maxFileSize'])
     job['sourceMode'] = normalizeSourceMode(job['sourceMode'])
+    job['groupId'] = jobGroups.normalizeGroupId(job['groupId'], allowNone=True)
     if job.get('srcPath') and job.get('dstPath'):
         engineId = job.get('alistId')
         overlaps = jobClient.virtualPathsOverlap if engineId is None else (
@@ -185,12 +187,13 @@ def _replaceIdleClient(jobId, client, job):
     jobClientList[jobId] = newClient
 
 
-def doAllJobManual():
+def doAllJobManual(groupId=None):
     """
     手动执行所有未禁用的作业
     :return:
     """
-    jobList = jobMapper.getEnableJobList()
+    groupFilter = jobGroups.normalizeGroupFilter(groupId)
+    jobList = jobMapper.getEnableJobList(groupFilter) if groupFilter is not None else jobMapper.getEnableJobList()
     if not jobList:
         raise Exception(G('no_job_for_run'))
     for jobItem in jobList:
@@ -199,17 +202,21 @@ def doAllJobManual():
             client.doManual()
 
 
-def pauseAllJob():
+def pauseAllJob(groupId=None):
     """Disable every scheduled job; manual-only jobs cannot be disabled."""
-    for job in jobMapper.getJobList():
+    groupFilter = jobGroups.normalizeGroupFilter(groupId)
+    jobList = jobMapper.getJobList({'groupId': groupFilter}) if groupFilter is not None else jobMapper.getJobList()
+    for job in jobList:
         if job.get('isCron') == 2 or job.get('enable') != 1:
             continue
         pauseJob(job['id'])
 
 
-def continueAllJob():
+def continueAllJob(groupId=None):
     """Enable every scheduled job that is currently disabled."""
-    for job in jobMapper.getJobList():
+    groupFilter = jobGroups.normalizeGroupFilter(groupId)
+    jobList = jobMapper.getJobList({'groupId': groupFilter}) if groupFilter is not None else jobMapper.getJobList()
+    for job in jobList:
         if job.get('isCron') == 2 or job.get('enable') == 1:
             continue
         continueJob(job['id'])
@@ -357,18 +364,29 @@ def getJobList(req):
     作业列表
     :param req: {
         'pageSize': 1,
-        'pageNum': 2
+        'pageNum': 2,
+        'groupId': None | 'ungrouped' | int
     }
     :return:
     """
-    result = jobMapper.getJobList(req)
+    query = dict(req) if isinstance(req, dict) else req
+    if isinstance(query, dict) and 'groupId' in query:
+        groupFilter = jobGroups.normalizeGroupFilter(query.get('groupId'))
+        if groupFilter is None:
+            query.pop('groupId', None)
+        else:
+            query['groupId'] = groupFilter
+    result = jobMapper.getJobList(query)
     rows = result.get('dataList', result) if isinstance(result, dict) else result
+    groupIds = {row['groupId'] for row in rows if row.get('groupId') is not None}
+    groupNames = jobGroupMapper.getGroupNamesByIds(groupIds) if groupIds else {}
     latestTasks = {
         task['jobId']: task for task in jobMapper.getLatestJobTaskList(
             [row['id'] for row in rows]
         )
     }
     for row in rows:
+        row['groupName'] = groupNames.get(row.get('groupId'))
         task = latestTasks.get(row['id'])
         if task is None:
             row['lastTask'] = None

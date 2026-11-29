@@ -43,6 +43,7 @@ def make_app():
         (r"/svr/alist", jobController.Alist),
         (r"/svr/storage", jobController.Storage),
         (r"/svr/job", jobController.Job),
+        (r"/svr/job/groups", jobController.JobGroups),
         (r"/svr/job/links", jobController.JobLinks),
         (r"/svr/notify", notifyController.Notify),
         (r"/(?:index\.html)?", MainIndex),

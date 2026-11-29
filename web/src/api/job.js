@@ -1,5 +1,21 @@
 import request from "@/utils/request";
 
+export function getJobGroups(params) {
+  return request({ url: '/job/groups', method: 'get', params, headers: { isMask: false } });
+}
+
+export function addJobGroup(data) {
+  return request({ url: '/job/groups', method: 'post', data, headers: { isMask: false } });
+}
+
+export function updateJobGroup(data) {
+  return request({ url: '/job/groups', method: 'put', data, headers: { isMask: false } });
+}
+
+export function deleteJobGroup(data) {
+  return request({ url: '/job/groups', method: 'delete', data, headers: { isMask: false } });
+}
+
 export function getJobLinks(params) {
   return request({ url: '/job/links', method: 'get', params, headers: { isMask: false } });
 }

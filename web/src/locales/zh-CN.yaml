@@ -117,9 +117,43 @@ jobLinks:
   confirmRemove: "删除此关联、调度日志及尚未执行的调度？"
   confirmClear: "清空此关联的调度日志？"
   confirmClearAll: "清空所有关联的调度日志？"
+jobGroups:
+  title: "分组管理"
+  all: "全部"
+  ungrouped: "未分组"
+  name: "分组名称"
+  namePlaceholder: "输入分组名称"
+  nameRequired: "请输入分组名称"
+  create: "新建分组"
+  rename: "重命名"
+  jobCount: "作业数量"
+  manageJobs: "管理作业"
+  manageJobsTitle: "管理分组作业 · {name}"
+  empty: "暂无分组"
+  emptyGroupJobs: "当前分组暂无作业"
+  summary: "共 {total} 个作业，其中 {ungrouped} 个未分组"
+  searchJobs: "按作业名称、ID 或目录搜索"
+  selectedCount: "已选 {count} 个"
+  selectAll: "全选当前列表"
+  noMatchingJobs: "没有匹配的作业"
+  currentGroup: "当前分组"
+  willMoveHere: "保存后将移入此分组"
+  back: "返回分组列表"
+  saveJobs: "保存分配"
+  close: "关闭"
+  created: "已创建分组"
+  renamed: "已重命名分组"
+  removed: "已删除分组"
+  jobsUpdated: "已更新分组作业"
+  confirmTitle: "确认操作"
+  confirmRemove: "删除分组「{name}」？该分组下的作业不会被删除，将自动移至「未分组」。"
+  runGroupConfirm: "确认执行分组「{name}」中所有未禁用的作业吗？"
+  disableGroupConfirm: "将禁用分组「{name}」中所有可禁用作业，确认吗？"
+  enableGroupConfirm: "将启用分组「{name}」中所有可启用作业，确认吗？"
 home:
   changeDir: 更改目录
   jobId: 作业ID
+  jobGroup: 所属分组
   jobManagement: 作业管理
   mobileJobCount: 共 {count} 个作业
   mobileEmpty: 暂无作业，创建第一个同步作业
@@ -135,6 +169,8 @@ home:
   enableAllConfirm: 将启用所有可启用作业，确认吗？
   collapseAll: 全部折叠
   expandAll: 全部展开
+  expandJobDetails: 展开全部信息
+  collapseJobDetails: 收起详细信息
   lastRun: 上一次执行
   noLastRun: 暂无执行记录
   executionTime: 执行时间

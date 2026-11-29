@@ -10,6 +10,13 @@ link_updating: 程序正在更新
 link_start_failed: 目标作业未能启动，请查看作业记录
 link_interrupted: 调度中断，无法确认目标是否启动
 link_dispatch_failed: 作业关联调度失败
+job_group_invalid_name: 分组名称不能为空，最多 64 个字符，不能包含控制字符
+job_group_name_exists: 已存在同名分组
+job_group_not_found: 所选分组不存在，可能已被删除
+job_group_invalid: 无效的分组
+job_group_invalid_action: 无效的分组操作
+job_group_invalid_jobs: 请选择有效的作业
+job_group_job_missing: 所选作业已不存在
 lost_part: 入参不全
 same_exists: 已存在相同数据，请检查！
 sign_in: 请登录

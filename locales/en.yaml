@@ -10,6 +10,13 @@ link_updating: An application update is in progress
 link_start_failed: The target job could not start. Check its run history for details.
 link_interrupted: Dispatch was interrupted. It is unknown whether the target job started.
 link_dispatch_failed: Failed to dispatch linked jobs
+job_group_invalid_name: Group name must contain 1 to 64 characters without control characters
+job_group_name_exists: A group with this name already exists
+job_group_not_found: The selected group was not found and may have been deleted
+job_group_invalid: Invalid group
+job_group_invalid_action: Invalid group action
+job_group_invalid_jobs: Select valid jobs
+job_group_job_missing: A selected job no longer exists
 lost_part: Incomplete parameters
 same_exists: The same data already exists, please check!
 sign_in: Please sign in

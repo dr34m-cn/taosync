@@ -1,15 +1,26 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { CaretRight, CircleCheck, CircleClose, Delete, Edit, Plus, View } from "@element-plus/icons-vue";
+import { ArrowDown, CaretRight, CircleCheck, CircleClose, Delete, Edit, Plus, View } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { alistGet, jobDelete, jobGetJob, jobPost, jobPut } from "@/api/job";
+import { alistGet, getJobGroups, jobDelete, jobGetJob, jobPost, jobPut } from "@/api/job";
 import { parseSize, parseTime } from "@/utils/utils";
 import { isFileSizeBoundaryValid, isFileSizeRangeValid } from "@/utils/fileSizeFilter";
+import {
+  JOB_GROUP_ALL,
+  JOB_GROUP_UNGROUPED,
+  buildJobGroupQuery,
+  defaultGroupIdForNewJob,
+  loadSelectedJobGroup,
+  reconcileSelectedJobGroup,
+  saveSelectedJobGroup,
+} from "@/utils/jobGroupFilter";
 import { loadJobPageSize } from "@/utils/jobPagination";
 import fileSizeFilter from "./components/fileSizeFilter.vue";
 import jobLastRun from "./components/jobLastRun.vue";
+import JobGroupBar from "./components/jobGroupBar.vue";
+import JobGroups from "./components/jobGroups.vue";
 import JobLinks from "./components/jobLinks.vue";
 import menuRefresh from "./components/menuRefresh.vue";
 import pathSelect from "./components/pathSelect.vue";
@@ -48,6 +59,24 @@ const excludeTmp = ref("");
 const currentPathType = ref("source");
 const jobRule = ref();
 const pathSelectRef = ref();
+const jobGroupsRef = ref();
+const jobGroups = ref([]);
+const expandedCardIds = ref(new Set());
+const groupSummary = ref({
+  totalCount: 0,
+  ungroupedCount: 0,
+});
+const selectedGroup = ref(loadSelectedJobGroup());
+
+const selectedGroupName = computed(() => {
+  if (selectedGroup.value === JOB_GROUP_UNGROUPED) {
+    return t("jobGroups.ungrouped");
+  }
+  if (typeof selectedGroup.value === "number") {
+    return jobGroups.value.find((group) => group.id === selectedGroup.value)?.name || "";
+  }
+  return "";
+});
 
 const validateFileSizeRange = (_rule, _value, callback) => {
   const minFileSize = editData.value?.minFileSize ?? null;
@@ -142,16 +171,79 @@ const sizeFilterText = (job) => {
 
 const splitPaths = (value) => String(value || "").split(":").filter(Boolean);
 
+const loadJobGroups = async () => {
+  try {
+    const res = await getJobGroups();
+    jobGroups.value = res.data?.groups || [];
+    groupSummary.value = {
+      totalCount: res.data?.totalCount ?? 0,
+      ungroupedCount: res.data?.ungroupedCount ?? 0,
+    };
+    const reconciled = reconcileSelectedJobGroup(selectedGroup.value, jobGroups.value);
+    if (reconciled !== selectedGroup.value) {
+      selectedGroup.value = reconciled;
+      saveSelectedJobGroup(reconciled);
+      params.value.pageNum = 1;
+    }
+  } catch {
+    /* request interceptor displays errors */
+  }
+};
+
 const getJobList = () => {
   loading.value = true;
-  jobGetJob(params.value)
+  return jobGetJob({
+    ...params.value,
+    ...buildJobGroupQuery(selectedGroup.value),
+  })
     .then((res) => {
+      if (params.value.pageNum > 1 && res.data.dataList.length === 0 && res.data.count > 0) {
+        params.value.pageNum = Math.max(1, Math.ceil(res.data.count / params.value.pageSize));
+        return getJobList();
+      }
       jobData.value = res.data;
     })
     .finally(() => {
       loading.value = false;
     });
 };
+
+const refreshAll = async () => {
+  await loadJobGroups();
+  await getJobList();
+};
+
+const handleGroupChange = (value) => {
+  if (value === selectedGroup.value) return;
+  selectedGroup.value = value;
+  saveSelectedJobGroup(value);
+  params.value.pageNum = 1;
+  getJobList();
+};
+
+const openCreateGroup = () => {
+  jobGroupsRef.value?.open({ focusCreate: true });
+};
+
+const isCardExpanded = (jobId) => expandedCardIds.value.has(jobId);
+
+const toggleCardExpanded = (jobId) => {
+  const next = new Set(expandedCardIds.value);
+  if (next.has(jobId)) {
+    next.delete(jobId);
+  } else {
+    next.add(jobId);
+  }
+  expandedCardIds.value = next;
+};
+
+watch(
+  () => jobData.value.dataList,
+  (rows) => {
+    const currentIds = new Set((rows || []).map((row) => row.id));
+    expandedCardIds.value = new Set([...expandedCardIds.value].filter((id) => currentIds.has(id)));
+  }
+);
 
 const ensureAlistList = async () => {
   if (alistList.value.length > 0) return;
@@ -174,18 +266,27 @@ const detail = (jobId) => {
 };
 
 const runAllJob = () => {
-  ElMessageBox.confirm(t("home.runAllConfirm"), t("common.tips"), {
+  const message =
+    selectedGroup.value === JOB_GROUP_ALL
+      ? t("home.runAllConfirm")
+      : t("jobGroups.runGroupConfirm", { name: selectedGroupName.value });
+  ElMessageBox.confirm(message, t("common.tips"), {
     confirmButtonText: t("common.confirm"),
     cancelButtonText: t("common.cancel"),
     type: "warning",
-  }).then(() => {
-    btnLoading.value = true;
-    jobPut({ pause: null })
-      .then(showSuccess)
-      .finally(() => {
-        btnLoading.value = false;
-      });
-  });
+  })
+    .then(() => {
+      btnLoading.value = true;
+      jobPut({
+        ...buildJobGroupQuery(selectedGroup.value),
+        pause: null,
+      })
+        .then(showSuccess)
+        .finally(() => {
+          btnLoading.value = false;
+        });
+    })
+    .catch(() => {});
 };
 
 const runJob = (row) => {
@@ -248,7 +349,7 @@ const removeJob = (row) => {
     })
       .then((res) => {
         showSuccess(res);
-        getJobList();
+        refreshAll();
       })
       .finally(() => {
         btnLoading.value = false;
@@ -275,6 +376,7 @@ const addShow = async () => {
     exclude: [],
     minFileSize: null,
     maxFileSize: null,
+    groupId: defaultGroupIdForNewJob(selectedGroup.value),
   };
   cronList.value.forEach((item) => {
     nextEditData[item.key] = null;
@@ -292,6 +394,7 @@ const editJobShow = async (row) => {
   editData.value.minFileSize = editData.value.minFileSize ?? null;
   editData.value.maxFileSize = editData.value.maxFileSize ?? null;
   editData.value.sourceMode = Number(editData.value.sourceMode) === 1 ? 1 : 0;
+  editData.value.groupId = editData.value.groupId ?? null;
   excludeTmp.value = "";
   editShow.value = true;
 };
@@ -349,12 +452,14 @@ const submit = () => {
     postData.dstPath = postData.dstPath.join(":");
     postData.exclude = postData.exclude.join(":");
     postData.sourceMode = Number(postData.sourceMode) === 1 ? 1 : 0;
+    postData.groupId = postData.groupId ?? null;
+    delete postData.groupName;
     editLoading.value = true;
     jobPost(postData)
       .then((res) => {
         showSuccess(res);
         closeEditor();
-        getJobList();
+        refreshAll();
       })
       .finally(() => {
         editLoading.value = false;
@@ -370,7 +475,7 @@ const handleCurrentChange = (value) => {
 const toCron = () => window.open("https://dr34m.cn/2024/08/newpost-58/", "_blank");
 const toIgnore = () => window.open("https://dr34m.cn/2024/09/newpost-60/", "_blank");
 
-onMounted(getJobList);
+onMounted(refreshAll);
 </script>
 
 <template>
@@ -379,7 +484,7 @@ onMounted(getJobList);
       <div>
         <div class="job-count">{{ $t("home.mobileJobCount", { count: jobData.count }) }}</div>
       </div>
-      <menuRefresh :auto-refresh="false" :need-show="1" :loading="loading" @get-data="getJobList" />
+      <menuRefresh :auto-refresh="false" :need-show="1" :loading="loading" @get-data="refreshAll" />
     </div>
 
     <div class="primary-actions">
@@ -388,15 +493,26 @@ onMounted(getJobList);
         {{ $t("home.runAll") }}
       </el-button>
       <JobLinks />
+      <JobGroups ref="jobGroupsRef" @changed="refreshAll" />
     </div>
+
+    <JobGroupBar
+      mobile
+      :model-value="selectedGroup"
+      :groups="jobGroups"
+      :total-count="groupSummary.totalCount"
+      :ungrouped-count="groupSummary.ungroupedCount"
+      @update:model-value="handleGroupChange"
+      @create="openCreateGroup"
+    />
 
     <div class="job-list" v-loading="loading">
       <div v-if="!loading && jobData.dataList.length === 0" class="mobile-empty">
-        <div>{{ $t("home.mobileEmpty") }}</div>
+        <div>{{ selectedGroup === JOB_GROUP_ALL ? $t("home.mobileEmpty") : $t("jobGroups.emptyGroupJobs") }}</div>
         <el-button type="primary" :icon="Plus" @click="addShow">{{ $t("home.newJob") }}</el-button>
       </div>
 
-      <article v-for="item in jobData.dataList" :key="item.id" class="job-card">
+      <article v-for="item in jobData.dataList" :key="item.id" class="job-card" :class="{ 'is-expanded': isCardExpanded(item.id) }">
         <div class="job-card-header">
           <div class="job-identity">
             <h2>{{ item.remark || `${$t("home.jobName")} #${item.id}` }}</h2>
@@ -407,62 +523,82 @@ onMounted(getJobList);
           </div>
         </div>
 
-        <div class="job-meta">
-          <div><span>{{ $t('home.jobId') }}</span><strong>{{ item.id }}</strong></div>
-          <div>
-            <span>{{ $t("home.methodView") }}</span>
-            <strong>{{ methodText(item.method) }}</strong>
+        <template v-if="isCardExpanded(item.id)">
+          <div class="job-meta">
+            <div><span>{{ $t('home.jobId') }}</span><strong>{{ item.id }}</strong></div>
+            <div v-if="jobGroups.length > 0">
+              <span>{{ $t("home.jobGroup") }}</span>
+              <strong>{{ item.groupName || $t("jobGroups.ungrouped") }}</strong>
+            </div>
+            <div>
+              <span>{{ $t("home.methodView") }}</span>
+              <strong>{{ methodText(item.method) }}</strong>
+            </div>
+            <div>
+              <span>{{ $t("home.callType") }}</span>
+              <strong>{{ cronText(item.isCron) }}</strong>
+            </div>
+            <div class="size-filter-meta">
+              <span>{{ $t("home.fileSizeFilter") }}</span>
+              <strong>{{ sizeFilterText(item) }}</strong>
+            </div>
           </div>
-          <div>
-            <span>{{ $t("home.callType") }}</span>
-            <strong>{{ cronText(item.isCron) }}</strong>
-          </div>
-          <div class="size-filter-meta">
-            <span>{{ $t("home.fileSizeFilter") }}</span>
-            <strong>{{ sizeFilterText(item) }}</strong>
-          </div>
-        </div>
 
-        <div class="path-section">
-          <div class="path-label">{{ $t("home.sourcePath") }}</div>
-          <div class="path-chip source-path">{{ item.srcPath }}</div>
-        </div>
-
-        <div class="path-section">
-          <div class="path-label">{{ $t("home.targetPath") }}</div>
-          <div class="path-chip-list">
-            <div v-for="path in splitPaths(item.dstPath)" :key="path" class="path-chip target-path">{{ path }}</div>
+          <div class="path-section">
+            <div class="path-label">{{ $t("home.sourcePath") }}</div>
+            <div class="path-chip source-path">{{ item.srcPath }}</div>
           </div>
-        </div>
 
-        <div class="last-run-section">
-          <div class="path-label">{{ $t("home.lastRun") }}</div>
-          <jobLastRun :task="item.lastTask" />
-        </div>
+          <div class="path-section">
+            <div class="path-label">{{ $t("home.targetPath") }}</div>
+            <div class="path-chip-list">
+              <div v-for="path in splitPaths(item.dstPath)" :key="path" class="path-chip target-path">{{ path }}</div>
+            </div>
+          </div>
+
+          <div class="last-run-section">
+            <div class="path-label">{{ $t("home.lastRun") }}</div>
+            <jobLastRun :task="item.lastTask" />
+          </div>
+        </template>
 
         <div class="job-actions">
           <el-button type="primary" :icon="CaretRight" :loading="btnLoading" @click="runJob(item)">{{ $t("home.manualRun") }}</el-button>
-          <el-button type="danger" :icon="Delete" :loading="btnLoading" @click="removeJob(item)">{{ $t("common.delete") }}</el-button>
-          <el-button :icon="Edit" :loading="btnLoading" @click="editJobShow(item)">{{ $t("common.edit") }}</el-button>
-          <el-button
-            v-if="item.isCron != 2"
-            :type="item.enable ? 'warning' : 'success'"
-            :icon="item.enable ? CircleClose : CircleCheck"
-            :loading="btnLoading"
-            @click="setJobEnabled(item, !item.enable)"
-          >
-            {{ item.enable ? $t("common.disable") : $t("common.enable") }}
-          </el-button>
+          <template v-if="isCardExpanded(item.id)">
+            <el-button type="danger" :icon="Delete" :loading="btnLoading" @click="removeJob(item)">{{ $t("common.delete") }}</el-button>
+            <el-button :icon="Edit" :loading="btnLoading" @click="editJobShow(item)">{{ $t("common.edit") }}</el-button>
+            <el-button
+              v-if="item.isCron != 2"
+              :type="item.enable ? 'warning' : 'success'"
+              :icon="item.enable ? CircleClose : CircleCheck"
+              :loading="btnLoading"
+              @click="setJobEnabled(item, !item.enable)"
+            >
+              {{ item.enable ? $t("common.disable") : $t("common.enable") }}
+            </el-button>
+          </template>
           <el-button
             type="success"
             :icon="View"
             :loading="btnLoading"
-            :class="{ 'full-row-action': item.isCron != 2 }"
+            :class="{ 'full-row-action': isCardExpanded(item.id) && item.isCron != 2 }"
             @click="detail(item.id)"
           >
             {{ $t("home.detail") }}
           </el-button>
         </div>
+
+        <button
+          type="button"
+          class="job-card-toggle"
+          :aria-expanded="isCardExpanded(item.id)"
+          :aria-label="isCardExpanded(item.id) ? $t('home.collapseJobDetails') : $t('home.expandJobDetails')"
+          @click="toggleCardExpanded(item.id)"
+        >
+          <el-icon class="toggle-arrow" :class="{ 'is-rotated': isCardExpanded(item.id) }">
+            <ArrowDown />
+          </el-icon>
+        </button>
       </article>
     </div>
 
@@ -498,6 +634,17 @@ onMounted(getJobList);
           </el-form-item>
           <el-form-item :label="$t('home.jobRemark')" prop="remark">
             <el-input v-model="editData.remark" :placeholder="$t('home.jobRemarkPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="$t('home.jobGroup')" prop="groupId">
+            <el-select
+              v-model="editData.groupId"
+              clearable
+              filterable
+              :placeholder="$t('jobGroups.ungrouped')"
+              :no-data-text="$t('jobGroups.empty')"
+            >
+              <el-option v-for="group in jobGroups" :key="group.id" :label="group.name" :value="group.id" />
+            </el-select>
           </el-form-item>
           <el-form-item :label="$t('home.method')" prop="method">
             <el-select v-model="editData.method">
@@ -660,7 +807,7 @@ onMounted(getJobList);
     gap: 8px;
     margin: 14px 0;
 
-    .el-button {
+    :deep(.el-button) {
       width: 100%;
       margin: 0;
     }
@@ -831,6 +978,43 @@ onMounted(getJobList);
 
       .full-row-action {
         grid-column: 1 / -1;
+      }
+    }
+
+    .job-card-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: calc(100% + 28px);
+      height: 30px;
+      margin: 12px -14px -14px;
+      padding: 0;
+      border: 0;
+      border-top: 1px solid var(--border-color);
+      border-radius: 0 0 5px 5px;
+      background: var(--tag-bg);
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+
+      &:hover,
+      &:active {
+        background: var(--el-fill-color-light);
+        color: var(--el-color-primary);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--el-color-primary-light-5);
+        outline-offset: -2px;
+      }
+
+      .toggle-arrow {
+        font-size: 14px;
+        transition: transform var(--el-transition-duration-fast) ease-in-out;
+
+        &.is-rotated {
+          transform: rotate(180deg);
+        }
       }
     }
   }

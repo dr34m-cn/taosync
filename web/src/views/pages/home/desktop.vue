@@ -1,14 +1,25 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { alistGet, jobDelete, jobGetJob, jobPost, jobPut } from "@/api/job";
+import { alistGet, getJobGroups, jobDelete, jobGetJob, jobPost, jobPut, updateJobGroup } from "@/api/job";
 import fileSizeFilter from "./components/fileSizeFilter.vue";
 import jobLastRun from "./components/jobLastRun.vue";
+import JobGroupBar from "./components/jobGroupBar.vue";
+import JobGroups from "./components/jobGroups.vue";
 import JobLinks from "./components/jobLinks.vue";
 import pathSelect from "./components/pathSelect.vue";
 import menuRefresh from "./components/menuRefresh.vue";
 import { parseSize, parseTime } from "@/utils/utils";
 import { isFileSizeBoundaryValid, isFileSizeRangeValid } from "@/utils/fileSizeFilter";
+import {
+  JOB_GROUP_ALL,
+  JOB_GROUP_UNGROUPED,
+  buildJobGroupQuery,
+  defaultGroupIdForNewJob,
+  loadSelectedJobGroup,
+  reconcileSelectedJobGroup,
+  saveSelectedJobGroup,
+} from "@/utils/jobGroupFilter";
 import { JOB_PAGE_SIZES, loadJobPageSize, saveJobPageSize } from "@/utils/jobPagination";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { CaretRight, CircleCheck, CircleClose, DArrowRight, Plus, View } from "@element-plus/icons-vue";
@@ -56,7 +67,24 @@ const disableCu = ref({
 const jobRule = ref();
 const pathSelectRef = ref();
 const jobTableRef = ref();
+const jobGroupsRef = ref();
 const expandedRowIds = ref(new Set());
+const jobGroups = ref([]);
+const groupSummary = ref({
+  totalCount: 0,
+  ungroupedCount: 0,
+});
+const selectedGroup = ref(loadSelectedJobGroup());
+
+const selectedGroupName = computed(() => {
+  if (selectedGroup.value === JOB_GROUP_UNGROUPED) {
+    return t("jobGroups.ungrouped");
+  }
+  if (typeof selectedGroup.value === "number") {
+    return jobGroups.value.find((group) => group.id === selectedGroup.value)?.name || "";
+  }
+  return "";
+});
 
 const validateFileSizeRange = (_rule, _value, callback) => {
   const minFileSize = editData.value?.minFileSize ?? null;
@@ -151,14 +179,78 @@ const sizeFilterText = (job) => {
   return t("home.noLimit");
 };
 
+const loadJobGroups = async () => {
+  try {
+    const res = await getJobGroups();
+    jobGroups.value = res.data?.groups || [];
+    groupSummary.value = {
+      totalCount: res.data?.totalCount ?? 0,
+      ungroupedCount: res.data?.ungroupedCount ?? 0,
+    };
+    const reconciled = reconcileSelectedJobGroup(selectedGroup.value, jobGroups.value);
+    if (reconciled !== selectedGroup.value) {
+      selectedGroup.value = reconciled;
+      saveSelectedJobGroup(reconciled);
+      params.value.pageNum = 1;
+    }
+  } catch {
+    /* request interceptor displays errors */
+  }
+};
+
 const getJobList = () => {
   loading.value = true;
-  jobGetJob(params.value)
+  return jobGetJob({
+    ...params.value,
+    ...buildJobGroupQuery(selectedGroup.value),
+  })
     .then((res) => {
+      if (params.value.pageNum > 1 && res.data.dataList.length === 0 && res.data.count > 0) {
+        params.value.pageNum = Math.max(1, Math.ceil(res.data.count / params.value.pageSize));
+        return getJobList();
+      }
       jobData.value = res.data;
     })
     .finally(() => {
       loading.value = false;
+    });
+};
+
+const refreshAll = async () => {
+  await loadJobGroups();
+  await getJobList();
+};
+
+const handleGroupChange = (value) => {
+  if (value === selectedGroup.value) return;
+  selectedGroup.value = value;
+  saveSelectedJobGroup(value);
+  params.value.pageNum = 1;
+  getJobList();
+};
+
+const openCreateGroup = () => {
+  jobGroupsRef.value?.open({ focusCreate: true });
+};
+
+const quickAssignJobGroup = (row, value) => {
+  const nextGroupId = value == null || value === "" ? null : value;
+  if ((row.groupId ?? null) === nextGroupId) return;
+  btnLoading.value = true;
+  updateJobGroup({
+    action: "assignJobs",
+    groupId: nextGroupId,
+    jobIds: [row.id],
+  })
+    .then((res) => {
+      ElMessage({
+        message: res.msg,
+        type: "success",
+      });
+      return refreshAll();
+    })
+    .finally(() => {
+      btnLoading.value = false;
     });
 };
 
@@ -169,47 +261,63 @@ const getAlistList = () => {
 };
 
 const runAllJob = () => {
-  ElMessageBox.confirm(t("home.runAllConfirm"), t("common.tips"), {
+  const message =
+    selectedGroup.value === JOB_GROUP_ALL
+      ? t("home.runAllConfirm")
+      : t("jobGroups.runGroupConfirm", { name: selectedGroupName.value });
+  ElMessageBox.confirm(message, t("common.tips"), {
     confirmButtonText: t("common.confirm"),
     cancelButtonText: t("common.cancel"),
     type: "warning",
-  }).then(() => {
-    btnLoading.value = true;
-    jobPut({
-      pause: null,
-    })
-      .then((res) => {
-        ElMessage({
-          message: res.msg,
-          type: "success",
-        });
+  })
+    .then(() => {
+      btnLoading.value = true;
+      jobPut({
+        ...buildJobGroupQuery(selectedGroup.value),
+        pause: null,
       })
-      .finally(() => {
-        btnLoading.value = false;
-      });
-  });
+        .then((res) => {
+          ElMessage({
+            message: res.msg,
+            type: "success",
+          });
+        })
+        .finally(() => {
+          btnLoading.value = false;
+        });
+    })
+    .catch(() => {});
 };
 
 const toggleAllJobs = (enabled) => {
-  ElMessageBox.confirm(
-    enabled ? t("home.enableAllConfirm") : t("home.disableAllConfirm"),
-    t("common.tips"),
-    {
-      confirmButtonText: t("common.confirm"),
-      cancelButtonText: t("common.cancel"),
-      type: enabled ? "success" : "warning",
-    }
-  ).then(() => {
-    btnLoading.value = true;
-    jobPut({ pause: enabled ? false : true })
-      .then((res) => {
-        ElMessage({ message: res.msg, type: "success" });
-        getJobList();
+  const message =
+    selectedGroup.value === JOB_GROUP_ALL
+      ? enabled
+        ? t("home.enableAllConfirm")
+        : t("home.disableAllConfirm")
+      : enabled
+        ? t("jobGroups.enableGroupConfirm", { name: selectedGroupName.value })
+        : t("jobGroups.disableGroupConfirm", { name: selectedGroupName.value });
+  ElMessageBox.confirm(message, t("common.tips"), {
+    confirmButtonText: t("common.confirm"),
+    cancelButtonText: t("common.cancel"),
+    type: enabled ? "success" : "warning",
+  })
+    .then(() => {
+      btnLoading.value = true;
+      jobPut({
+        ...buildJobGroupQuery(selectedGroup.value),
+        pause: enabled ? false : true,
       })
-      .finally(() => {
-        btnLoading.value = false;
-      });
-  });
+        .then((res) => {
+          ElMessage({ message: res.msg, type: "success" });
+          getJobList();
+        })
+        .finally(() => {
+          btnLoading.value = false;
+        });
+    })
+    .catch(() => {});
 };
 
 const allExpanded = computed(() => {
@@ -300,6 +408,7 @@ const editJobShow = (row) => {
   editData.value.minFileSize = editData.value.minFileSize ?? null;
   editData.value.maxFileSize = editData.value.maxFileSize ?? null;
   editData.value.sourceMode = Number(editData.value.sourceMode) === 1 ? 1 : 0;
+  editData.value.groupId = editData.value.groupId ?? null;
   editShow.value = true;
 };
 
@@ -324,6 +433,7 @@ const addShow = () => {
     exclude: [],
     minFileSize: null,
     maxFileSize: null,
+    groupId: defaultGroupIdForNewJob(selectedGroup.value),
   };
   cronList.value.forEach((item) => {
     nextEditData[item.key] = null;
@@ -389,6 +499,8 @@ const submit = () => {
     postData.dstPath = postData.dstPath.join(":");
     postData.exclude = postData.exclude.join(":");
     postData.sourceMode = Number(postData.sourceMode) === 1 ? 1 : 0;
+    postData.groupId = postData.groupId ?? null;
+    delete postData.groupName;
     editLoading.value = true;
     jobPost(postData)
       .then((res) => {
@@ -397,7 +509,7 @@ const submit = () => {
           type: "success",
         });
         closeShow();
-        getJobList();
+        refreshAll();
       })
       .finally(() => {
         editLoading.value = false;
@@ -414,7 +526,11 @@ const submitDisable = () => {
         message: res.msg,
         type: "success",
       });
-      getJobList();
+      if (disableIsDel.value) {
+        refreshAll();
+      } else {
+        getJobList();
+      }
       closeDisableShow();
     })
     .finally(() => {
@@ -453,7 +569,7 @@ const handleCurrentChange = (val) => {
 };
 
 onMounted(() => {
-  getJobList();
+  refreshAll();
 });
 </script>
 
@@ -465,7 +581,7 @@ onMounted(() => {
         <el-button
           @click="runAllJob"
           size="small"
-          v-if="jobData.dataList.length > 1"
+          v-if="jobData.count > 1"
           :icon="CaretRight"
           :loading="btnLoading"
           type="primary"
@@ -473,7 +589,7 @@ onMounted(() => {
           {{ $t("home.runAll") }}
         </el-button>
         <el-button
-          v-if="jobData.dataList.length > 0"
+          v-if="jobData.count > 0"
           type="warning"
           :icon="CircleClose"
           :loading="btnLoading"
@@ -483,7 +599,7 @@ onMounted(() => {
           {{ $t("home.disableAll") }}
         </el-button>
         <el-button
-          v-if="jobData.dataList.length > 0"
+          v-if="jobData.count > 0"
           type="success"
           :icon="CircleCheck"
           :loading="btnLoading"
@@ -493,9 +609,19 @@ onMounted(() => {
           {{ $t("home.enableAll") }}
         </el-button>
         <JobLinks size="small" />
+        <JobGroups ref="jobGroupsRef" size="small" @changed="refreshAll" />
       </div>
-      <menuRefresh :autoRefresh="false" :freshInterval="5273" :loading="loading" @getData="getJobList" />
+      <menuRefresh :autoRefresh="false" :freshInterval="5273" :loading="loading" @getData="refreshAll" />
     </div>
+
+    <JobGroupBar
+      :model-value="selectedGroup"
+      :groups="jobGroups"
+      :total-count="groupSummary.totalCount"
+      :ungrouped-count="groupSummary.ungroupedCount"
+      @update:model-value="handleGroupChange"
+      @create="openCreateGroup"
+    />
 
     <el-table
       ref="jobTableRef"
@@ -528,6 +654,26 @@ onMounted(() => {
             <div class="form-box-item">
               <div class="form-box-item-label">{{ $t('home.jobId') }}</div>
               <div class="form-box-item-value">{{ props.row.id }}</div>
+            </div>
+            <div class="form-box-item">
+              <div class="form-box-item-label">{{ $t("home.jobGroup") }}</div>
+              <div class="form-box-item-value">
+                <el-select
+                  v-if="jobGroups.length > 0"
+                  :model-value="props.row.groupId ?? null"
+                  size="small"
+                  clearable
+                  filterable
+                  class="inline-group-select"
+                  :placeholder="$t('jobGroups.ungrouped')"
+                  :aria-label="$t('home.jobGroup')"
+                  :disabled="btnLoading"
+                  @change="(val) => quickAssignJobGroup(props.row, val)"
+                >
+                  <el-option v-for="group in jobGroups" :key="group.id" :label="group.name" :value="group.id" />
+                </el-select>
+                <span v-else>{{ $t("jobGroups.ungrouped") }}</span>
+              </div>
             </div>
             <div class="form-box-item">
               <div class="form-box-item-label">{{ $t("home.methodView") }}</div>
@@ -608,9 +754,21 @@ onMounted(() => {
           </div>
         </template>
       </el-table-column>
-      <el-table-column prop="remark" :label="$t('home.jobName')" width="130">
+      <el-table-column prop="remark" :label="$t('home.jobName')" width="150">
         <template #default="scope">
-          {{ scope.row.remark || "--" }}
+          <div class="job-name-cell">
+            <div class="job-name-text">{{ scope.row.remark || "--" }}</div>
+            <el-tag
+              v-if="selectedGroup === JOB_GROUP_ALL && scope.row.groupName"
+              class="job-group-tag"
+              size="small"
+              type="info"
+              effect="plain"
+              :title="scope.row.groupName"
+            >
+              {{ scope.row.groupName }}
+            </el-tag>
+          </div>
         </template>
       </el-table-column>
       <el-table-column prop="enable" :label="$t('home.status')" width="106">
@@ -711,6 +869,18 @@ onMounted(() => {
             <div class="label-width">
               <el-input v-model="editData.remark" :placeholder="$t('home.jobRemarkPlaceholder')" />
             </div>
+          </el-form-item>
+          <el-form-item prop="groupId" :label="$t('home.jobGroup')">
+            <el-select
+              v-model="editData.groupId"
+              class="label-width"
+              clearable
+              filterable
+              :placeholder="$t('jobGroups.ungrouped')"
+              :no-data-text="$t('jobGroups.empty')"
+            >
+              <el-option v-for="group in jobGroups" :key="group.id" :label="group.name" :value="group.id" />
+            </el-select>
           </el-form-item>
           <el-form-item prop="method" :label="$t('home.method')">
             <el-select v-model="editData.method" class="label-width">
@@ -857,6 +1027,33 @@ onMounted(() => {
   .top-box-left {
     min-width: 0;
     flex-wrap: wrap;
+  }
+
+  .job-name-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .job-name-text {
+    max-width: 100%;
+    word-break: break-word;
+  }
+
+  .job-group-tag {
+    max-width: 100%;
+
+    :deep(.el-tag__content) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .inline-group-select {
+    width: 168px;
   }
 
   :deep(.expand-all-btn) {

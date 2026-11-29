@@ -2,6 +2,8 @@
 @Author：dr34m
 @Date  ：2024/7/9 17:18 
 """
+import logging
+import sqlite3
 import time
 
 from common import sqlBase
@@ -27,7 +29,16 @@ def sourceSnapshotIdentity(job):
 
 def getJobList(params=None):
     # 作业列表
-    return sqlBase.fetchall_to_page("select * from job order by createTime desc ", params)
+    queryParams = dict(params) if params is not None else {}
+    groupFilter = queryParams.pop('groupId', None)
+    if groupFilter in (None, '', 'all'):
+        sql = "select * from job order by createTime desc "
+    elif groupFilter == 'ungrouped':
+        sql = "select * from job where groupId is null order by createTime desc "
+    else:
+        queryParams['groupId'] = int(groupFilter)
+        sql = "select * from job where groupId = :groupId order by createTime desc "
+    return sqlBase.fetchall_to_page(sql, queryParams)
 
 
 def getLatestJobTaskList(jobIds):
@@ -69,12 +80,16 @@ def getLatestJobTaskList(jobIds):
     return sqlBase.fetchall_to_table(query, tuple(jobIds))
 
 
-def getEnableJobList():
+def getEnableJobList(groupFilter=None):
     """
     获取未禁用的作业列表
     :return:
     """
-    return sqlBase.fetchall_to_table("select * from job where enable=1")
+    if groupFilter in (None, '', 'all'):
+        return sqlBase.fetchall_to_table("select * from job where enable=1")
+    if groupFilter == 'ungrouped':
+        return sqlBase.fetchall_to_table("select * from job where enable=1 and groupId is null")
+    return sqlBase.fetchall_to_table("select * from job where enable=1 and groupId=?", (int(groupFilter),))
 
 
 def getJobById(jobId):
@@ -100,31 +115,57 @@ def getJobByTaskId(taskId):
         raise Exception(G('job_not_found'))
 
 
-def addJob(job):
+@sqlBase.connect_sql
+def addJob(conn, job):
     # 新增作业
-    return sqlBase.execute_insert("insert into job (enable, remark, srcPath, dstPath, alistId, useCacheT, "
-                                  "scanIntervalT, useCacheS, scanIntervalS, method, sourceMode, interval"
-                                  ",isCron, year, month, day, week, day_of_week, hour, minute, second, "
-                                  "start_date, end_date, exclude, minFileSize, maxFileSize) "
-                                  "VALUES (:enable, :remark, :srcPath, :dstPath, :alistId, :useCacheT, "
-                                  ":scanIntervalT, :useCacheS, :scanIntervalS, :method, :sourceMode, :interval, "
-                                  ":isCron, :year, :month, :day, :week, :day_of_week, :hour, :minute, :second, "
-                                  ":start_date, :end_date, :exclude, :minFileSize, :maxFileSize)", job)
+    params = {**job, 'groupId': job.get('groupId')}
+    try:
+        conn.execute("begin immediate")
+        if params['groupId'] is not None and conn.execute(
+            "select 1 from job_group where id=?", (params['groupId'],)
+        ).fetchone() is None:
+            raise ValueError(G('job_group_not_found'))
+        cursor = conn.execute(
+            "insert into job (enable, remark, srcPath, dstPath, alistId, useCacheT, "
+            "scanIntervalT, useCacheS, scanIntervalS, method, sourceMode, interval"
+            ",isCron, year, month, day, week, day_of_week, hour, minute, second, "
+            "start_date, end_date, exclude, minFileSize, maxFileSize, groupId) "
+            "VALUES (:enable, :remark, :srcPath, :dstPath, :alistId, :useCacheT, "
+            ":scanIntervalT, :useCacheS, :scanIntervalS, :method, :sourceMode, :interval, "
+            ":isCron, :year, :month, :day, :week, :day_of_week, :hour, :minute, :second, "
+            ":start_date, :end_date, :exclude, :minFileSize, :maxFileSize, :groupId)",
+            params,
+        )
+        lastId = cursor.lastrowid
+        conn.commit()
+        return lastId
+    except sqlite3.IntegrityError as e:
+        conn.rollback()
+        logging.getLogger().exception(e)
+        raise Exception(G('same_exists'))
+    except Exception:
+        conn.rollback()
+        raise
 
 
 @sqlBase.connect_sql
 def updateJob(conn, job, clearSourceSnapshot=False):
     # 更新作业
+    params = {**job, 'groupId': job.get('groupId')}
     try:
         conn.execute("begin immediate")
+        if params['groupId'] is not None and conn.execute(
+            "select 1 from job_group where id=?", (params['groupId'],)
+        ).fetchone() is None:
+            raise ValueError(G('job_group_not_found'))
         cursor = conn.execute(
             "update job set enable=:enable, remark=:remark, srcPath=:srcPath, dstPath=:dstPath, alistId=:alistId, "
             " useCacheT=:useCacheT, scanIntervalT=:scanIntervalT, useCacheS=:useCacheS, scanIntervalS=:scanIntervalS, "
             "method=:method, sourceMode=:sourceMode, interval=:interval, isCron=:isCron, year=:year, "
             "month=:month, day=:day, week=:week, day_of_week=:day_of_week, hour=:hour, minute=:minute, "
             "second=:second, start_date=:start_date, end_date=:end_date, exclude=:exclude, "
-            "minFileSize=:minFileSize, maxFileSize=:maxFileSize where id=:id",
-            job,
+            "minFileSize=:minFileSize, maxFileSize=:maxFileSize, groupId=:groupId where id=:id",
+            params,
         )
         if cursor.rowcount != 1:
             raise Exception(G('job_not_found'))
