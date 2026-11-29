@@ -10,6 +10,7 @@ import {
   formatSourceLabel,
   isCurrentVersionSelected,
   reconcileSelectedSource,
+  resolveCurrentVersionStatus,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
 } from '../src/utils/programUpdate.js';
@@ -101,6 +102,42 @@ test('isCurrentVersionSelected detects when selected target matches running vers
   assert.equal(isCurrentVersionSelected(sampleReleases, 'v0.5.3-dev1', 'v0.5.3-dev1'), true);
   assert.equal(isCurrentVersionSelected({ ...sampleReleases, currentVersion: 'v0.5.2' }, LATEST_STABLE_OPTION), true);
   assert.equal(isCurrentVersionSelected({ ...sampleReleases, currentVersion: '' }, LATEST_STABLE_OPTION, ''), false);
+});
+
+test('resolveCurrentVersionStatus reports up-to-date or latest version from check and releases', () => {
+  assert.equal(resolveCurrentVersionStatus('v0.5.2', null, null), null);
+  assert.equal(
+    resolveCurrentVersionStatus('v0.5.2', { currentVersion: 'v0.5.2', latestVersion: null, hasUpdate: false, checked: false }, null),
+    null,
+  );
+  assert.deepEqual(
+    resolveCurrentVersionStatus('v0.5.2', { currentVersion: 'v0.5.2', latestVersion: 'v0.5.2', hasUpdate: false, checked: true }, null),
+    { isLatest: true, latestVersion: 'v0.5.2' },
+  );
+  assert.deepEqual(
+    resolveCurrentVersionStatus('v0.5.1', { currentVersion: 'v0.5.1', latestVersion: 'v0.5.2', hasUpdate: true, checked: true }, null),
+    { isLatest: false, latestVersion: 'v0.5.2' },
+  );
+  assert.deepEqual(
+    resolveCurrentVersionStatus('v0.5.3-dev-test-build0', { currentVersion: 'v0.5.3-dev-test-build0', latestVersion: 'v0.5.2', hasUpdate: true, checked: true }, null),
+    { isLatest: false, latestVersion: 'v0.5.2' },
+  );
+  assert.deepEqual(
+    resolveCurrentVersionStatus('', { currentVersion: '', latestVersion: 'v0.5.2', hasUpdate: false, checked: true }, null),
+    { isLatest: false, latestVersion: 'v0.5.2' },
+  );
+  assert.deepEqual(
+    resolveCurrentVersionStatus(
+      'v0.5.2',
+      { currentVersion: 'v0.5.2', latestVersion: 'v0.5.2', hasUpdate: false, checked: true },
+      { ...sampleReleases, latestVersion: 'v0.5.3' },
+    ),
+    { isLatest: false, latestVersion: 'v0.5.3' },
+  );
+  assert.deepEqual(
+    resolveCurrentVersionStatus('', null, { ...sampleReleases, currentVersion: 'v0.5.2', latestVersion: 'v0.5.2' }),
+    { isLatest: true, latestVersion: 'v0.5.2' },
+  );
 });
 
 test('resolveOnlinePollAction handles restarting and already-restarted idle processes', () => {

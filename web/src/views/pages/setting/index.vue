@@ -18,6 +18,7 @@ const formRef = ref();
 const loading = ref(false);
 const saving = ref(false);
 const ready = ref(false);
+const updateCheck = ref(null);
 const updateNotice = ref(null);
 const updateCheckController = new AbortController();
 const numericFields = ["task_save", "timeout", "source_full_scan_days"];
@@ -56,8 +57,11 @@ const checkUpdate = async () => {
       signal: updateCheckController.signal,
       timeout: 25000,
     });
-    if (data?.code === 200 && data.data?.hasUpdate && data.data?.latestVersion) {
-      updateNotice.value = data.data;
+    if (data?.code === 200 && data.data) {
+      updateCheck.value = data.data;
+      if (data.data.hasUpdate && data.data.latestVersion) {
+        updateNotice.value = data.data;
+      }
     }
   } catch {
     // Ignore offline, unauthorized, or aborted checks when opening Settings.
@@ -155,7 +159,7 @@ onBeforeUnmount(() => updateCheckController.abort());
 
     <HttpsSettings class="settings-section" />
     <ApiKey class="settings-section" />
-    <ProgramUpdate class="settings-section" />
+    <ProgramUpdate class="settings-section" :update-check="updateCheck" />
     <footer class="setting-footer">
       <span>{{ $t('setting.version') }}</span>
       <div>

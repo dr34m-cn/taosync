@@ -13,10 +13,18 @@ import {
   formatSourceLabel,
   isCurrentVersionSelected,
   reconcileSelectedSource,
+  resolveCurrentVersionStatus,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
   resolveSelectedVersionEntry,
 } from '@/utils/programUpdate';
+
+const props = defineProps({
+  updateCheck: {
+    type: Object,
+    default: null,
+  },
+});
 
 const { t, locale } = useI18n();
 const endpoint = '/svr/settings/update';
@@ -43,6 +51,7 @@ const versionOptions = computed(() => buildVersionOptions(releases.value));
 const selectedVersionEntry = computed(() => resolveSelectedVersionEntry(releases.value, selectedVersion.value));
 const isDevSelected = computed(() => selectedVersionEntry.value?.channel === 'dev');
 const isCurrentSelected = computed(() => isCurrentVersionSelected(releases.value, selectedVersion.value, info.value?.version));
+const versionStatus = computed(() => resolveCurrentVersionStatus(info.value?.version, props.updateCheck, releases.value));
 const sourceOptions = computed(() => buildSourceOptions(releases.value, selectedVersion.value));
 const onlineBusy = computed(() => ['probing', 'downloading', 'verifying', 'restarting'].includes(onlineState.value?.phase));
 const onlineCanCancel = computed(() => ['probing', 'downloading'].includes(onlineState.value?.phase));
@@ -403,7 +412,23 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
         <dl class="platform-info">
           <div class="platform-item"><dt>{{ t('programUpdate.target') }}</dt><dd><code>{{ info.target }}</code></dd></div>
           <div class="platform-item"><dt>{{ t('programUpdate.arch') }}</dt><dd><code>{{ info.architecture || '—' }}</code></dd></div>
-          <div class="platform-item"><dt>{{ t('programUpdate.currentVersion') }}</dt><dd><code>{{ info.version || '—' }}</code></dd></div>
+          <div class="platform-item">
+            <dt>{{ t('programUpdate.currentVersion') }}</dt>
+            <dd class="version-value">
+              <code>{{ info.version || '—' }}</code>
+              <el-tag
+                v-if="versionStatus"
+                size="small"
+                :type="versionStatus.isLatest ? 'success' : 'warning'"
+                effect="plain"
+                class="version-status-tag"
+              >
+                {{ versionStatus.isLatest
+                  ? t('programUpdate.upToDateTag')
+                  : t('programUpdate.latestVersionTag', { version: versionStatus.latestVersion }) }}
+              </el-tag>
+            </dd>
+          </div>
         </dl>
         <el-alert
           v-if="info.supported && info.container"
@@ -581,6 +606,8 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 .platform-item { min-width: 0; }
 .platform-info dt, .program-update p, .upload-hint { color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
 .platform-info dd { margin: 4px 0 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.version-value { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.version-status-tag { font-weight: 500; }
 .deployment-note { margin: 10px 0 0; }
 .deployment-alert { margin-top: 12px; border-radius: 8px; }
 .panel-alert { border-radius: 8px; }

@@ -1,8 +1,9 @@
 <script setup>
+import { ref, watch } from "vue";
 import RetryAllButton from "./components/RetryAllButton.vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { Back } from "@element-plus/icons-vue";
+import { ArrowDown, Back } from "@element-plus/icons-vue";
 import { useTaskDetail } from "./useTaskDetail";
 import taskItemStatus, { taskItemStatusKeys } from "@/utils/taskItemStatus";
 import { parseSize, parseTime } from "@/utils/utils";
@@ -13,6 +14,33 @@ import fileRetry from "./components/fileRetry.vue";
 const router = useRouter();
 const { t } = useI18n();
 const { params, taskItemData, loading, getTaskItemList, filterChange, submitting, retryFile } = useTaskDetail();
+const expandedCardIds = ref(new Set());
+
+const itemKey = (row) => (
+  row.id != null
+    ? row.id
+    : JSON.stringify([row.createTime, row.type, row.isPath, row.srcPath, row.dstPath, row.fileName])
+);
+
+const isCardExpanded = (key) => expandedCardIds.value.has(key);
+
+const toggleCardExpanded = (key) => {
+  const next = new Set(expandedCardIds.value);
+  if (next.has(key)) {
+    next.delete(key);
+  } else {
+    next.add(key);
+  }
+  expandedCardIds.value = next;
+};
+
+watch(
+  () => taskItemData.value.dataList,
+  (rows) => {
+    const currentKeys = new Set((rows || []).map((row) => itemKey(row)));
+    expandedCardIds.value = new Set([...expandedCardIds.value].filter((key) => currentKeys.has(key)));
+  }
+);
 
 const typeText = (row) => {
   if (row.type === 0) return row.isPath ? t("taskDetail.create") : t("taskDetail.copy");
@@ -60,46 +88,66 @@ const handleCurrentChange = (value) => {
     <div class="task-item-list" v-loading="loading">
       <div v-if="!loading && taskItemData.dataList.length === 0" class="mobile-empty">{{ $t("taskDetail.mobileNoItems") }}</div>
 
-      <article v-for="item in taskItemData.dataList" :key="item.id" class="task-item-card">
+      <article
+        v-for="item in taskItemData.dataList"
+        :key="itemKey(item)"
+        class="task-item-card"
+        :class="{ 'is-expanded': isCardExpanded(itemKey(item)) }"
+      >
         <div class="task-item-header">
           <h2>{{ item.fileName || item.dstPath }} <el-tag v-if="item.rapidUpload" size="small" type="success">{{ $t("taskDetail.instantUpload") }}</el-tag></h2>
-          <div :class="`operation-type type-${item.type}`">{{ typeText(item) }}</div>
-        </div>
-
-        <div class="status-line">
-          <taskProgress
-            v-if="item.status == 1"
-            :stroke-width="18"
-            :percentage="Number(item.progress || 0)"
-          />
-          <div v-else :class="`item-status bg-${item.status}`">{{ statusText(item) }}</div>
-        </div>
-
-        <div class="item-meta">
-          <div>
-            <span>{{ $t("taskDetail.fileSize") }}</span>
-            <strong>{{ parseSize(item.fileSize) }}</strong>
+          <div class="header-right">
+            <div class="header-badges">
+              <div :class="`operation-type type-${item.type}`">{{ typeText(item) }}</div>
+              <taskProgress
+                v-if="item.status == 1"
+                class="header-progress"
+                :stroke-width="20"
+                :percentage="Number(item.progress || 0)"
+              />
+              <div v-else :class="`item-status bg-${item.status}`">{{ statusText(item) }}</div>
+            </div>
+            <button
+              type="button"
+              class="task-item-toggle"
+              :aria-expanded="isCardExpanded(itemKey(item))"
+              :aria-label="isCardExpanded(itemKey(item)) ? $t('taskDetail.collapseItemDetails') : $t('taskDetail.expandItemDetails')"
+              @click="toggleCardExpanded(itemKey(item))"
+            >
+              <el-icon class="toggle-arrow" :class="{ 'is-rotated': isCardExpanded(itemKey(item)) }">
+                <ArrowDown />
+              </el-icon>
+            </button>
           </div>
-          <div>
-            <span>{{ $t("common.createdAt") }}</span>
-            <strong>{{ parseTime(item.createTime) }}</strong>
+        </div>
+
+        <div v-if="isCardExpanded(itemKey(item))" class="task-item-details">
+          <div class="item-meta">
+            <div>
+              <span>{{ $t("taskDetail.fileSize") }}</span>
+              <strong>{{ parseSize(item.fileSize) }}</strong>
+            </div>
+            <div>
+              <span>{{ $t("common.createdAt") }}</span>
+              <strong>{{ parseTime(item.createTime) }}</strong>
+            </div>
           </div>
-        </div>
 
-        <div v-if="item.type != 1" class="path-block">
-          <span>{{ $t("taskDetail.sourcePath") }}</span>
-          <div class="path-value source-path">{{ item.srcPath }}</div>
-        </div>
-        <div class="path-block">
-          <span>{{ $t("taskDetail.targetPath") }}</span>
-          <div class="path-value target-path">{{ item.dstPath }}</div>
-        </div>
+          <div v-if="item.type != 1" class="path-block">
+            <span>{{ $t("taskDetail.sourcePath") }}</span>
+            <div class="path-value source-path">{{ item.srcPath }}</div>
+          </div>
+          <div class="path-block">
+            <span>{{ $t("taskDetail.targetPath") }}</span>
+            <div class="path-value target-path">{{ item.dstPath }}</div>
+          </div>
 
-        <div v-if="item.status == 7 && item.errMsg" class="error-reason">
-          <span>{{ $t("common.reason") }}</span>
-          {{ item.errMsg }}
+          <div v-if="item.status == 7 && item.errMsg" class="error-reason">
+            <span>{{ $t("common.reason") }}</span>
+            {{ item.errMsg }}
+          </div>
+          <fileRetry :row="item" :submitting="submitting.has(item.id)" @retry="retryFile" />
         </div>
-        <fileRetry :row="item" :submitting="submitting.has(item.id)" @retry="retryFile" />
       </article>
     </div>
 
@@ -186,6 +234,7 @@ const handleCurrentChange = (value) => {
       gap: 10px;
 
       h2 {
+        flex: 1 1 auto;
         min-width: 0;
         margin: 0;
         overflow-wrap: anywhere;
@@ -195,12 +244,32 @@ const handleCurrentChange = (value) => {
       }
     }
 
+    .header-right {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 65%;
+    }
+
+    .header-badges {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+    }
+
     .operation-type {
       flex: 0 0 auto;
       padding: 3px 7px;
+      border: 1px solid transparent;
       border-radius: 4px;
       font-size: 12px;
+      line-height: 1.35;
       font-weight: 700;
+      white-space: nowrap;
     }
 
     .type-0 {
@@ -214,22 +283,31 @@ const handleCurrentChange = (value) => {
       background: rgba(230, 119, 0, 0.12);
     }
 
-    .status-line {
-      margin: 13px 0;
-      padding: 12px 0;
-      border-top: 1px solid var(--border-color);
-      border-bottom: 1px solid var(--border-color);
+    .header-progress {
+      flex: 0 0 auto;
+      width: 84px;
     }
 
     .item-status {
-      width: fit-content;
-      min-width: 76px;
-      padding: 3px 8px;
+      flex: 0 0 auto;
+      padding: 3px 7px;
       border-radius: 4px;
       box-sizing: border-box;
       font-size: 12px;
+      line-height: 1.35;
       font-weight: 700;
       text-align: center;
+      white-space: nowrap;
+    }
+
+    .task-item-details {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-color);
+
+      :deep(.file-retry) {
+        margin-top: 10px;
+      }
     }
 
     .item-meta {
@@ -299,6 +377,43 @@ const handleCurrentChange = (value) => {
         margin-right: 6px;
         font-weight: 700;
         color: var(--fail-color);
+      }
+    }
+
+    .task-item-toggle {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      background: var(--tag-bg);
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+      &:hover,
+      &:active {
+        background: var(--el-fill-color-light);
+        border-color: var(--el-color-primary-light-5);
+        color: var(--el-color-primary);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--el-color-primary-light-5);
+        outline-offset: 1px;
+      }
+
+      .toggle-arrow {
+        font-size: 14px;
+        transition: transform var(--el-transition-duration-fast) ease-in-out;
+
+        &.is-rotated {
+          transform: rotate(180deg);
+        }
       }
     }
   }

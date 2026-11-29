@@ -1,3 +1,4 @@
+import configparser
 from http.cookies import SimpleCookie
 import json
 import os
@@ -559,6 +560,29 @@ class AndroidDataPersistenceTest(unittest.TestCase):
                         boundary.check((files_dir / 'data' / 'secret.key').resolve())
             finally:
                 os.chdir(orig_cwd)
+
+    def test_buildozer_spec_includes_version_txt_extension_and_pattern(self):
+        parser = configparser.RawConfigParser()
+        parser.read(ROOT / 'buildozer.spec', encoding='utf-8')
+        include_exts = [
+            item.strip().lower()
+            for item in parser.get('app', 'source.include_exts', fallback='').split(',')
+            if item.strip()
+        ]
+        exclude_exts = [
+            item.strip().lower()
+            for item in parser.get('app', 'source.exclude_exts', fallback='').split(',')
+            if item.strip()
+        ]
+        include_patterns = [
+            item.strip().lower()
+            for item in parser.get('app', 'source.include_patterns', fallback='').split(',')
+            if item.strip()
+        ]
+        self.assertIn('txt', include_exts)
+        self.assertNotIn('txt', exclude_exts)
+        self.assertIn('version.txt', include_patterns)
+        self.assertTrue((ROOT / 'version.txt').is_file())
 
 
 if __name__ == '__main__':

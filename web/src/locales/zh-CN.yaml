@@ -327,6 +327,8 @@ taskDetail:
   retryStatus: '重试：{status}'
   mobileItemCount: 共 {count} 个文件任务
   mobileNoItems: 暂无符合条件的文件任务
+  expandItemDetails: 展开全部信息
+  collapseItemDetails: 收起详细信息
   title: 任务详情
   filterStatus: 筛选状态
   filterType: 筛选操作类型
@@ -686,6 +688,8 @@ programUpdate:
   target: 发布平台
   arch: 处理器架构
   currentVersion: 当前版本
+  upToDateTag: 已是最新
+  latestVersionTag: 最新：{version}
   onlineTitle: 在线更新
   manualTitle: 手动更新
   onlineDesc: 选择版本与下载源直接在线更新，下载完成后将自动校验可执行文件并重启服务。

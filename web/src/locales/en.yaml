@@ -327,6 +327,8 @@ taskDetail:
   retryStatus: 'Retry: {status}'
   mobileItemCount: "{count} file tasks"
   mobileNoItems: No matching file tasks
+  expandItemDetails: Expand item details
+  collapseItemDetails: Collapse item details
   title: Task Details
   filterStatus: Status
   filterType: Operation Type
@@ -686,6 +688,8 @@ programUpdate:
   target: Build target
   arch: Processor architecture
   currentVersion: Current version
+  upToDateTag: Up to date
+  latestVersionTag: "Latest: {version}"
   onlineTitle: Online update
   manualTitle: Manual update
   onlineDesc: Choose a version and download source to update directly. The executable is verified before restarting.

@@ -48,6 +48,16 @@ export function isCurrentVersionSelected(releases, selectedVersion = LATEST_STAB
   return Boolean(entry?.version && entry.version === current);
 }
 
+export function resolveCurrentVersionStatus(currentVersion = '', updateCheck = null, releases = null) {
+  const latest = String(releases?.latestVersion || updateCheck?.latestVersion || '').trim();
+  if (!latest) return null;
+  const current = String(currentVersion || releases?.currentVersion || updateCheck?.currentVersion || '').trim();
+  return {
+    isLatest: Boolean(current && current === latest),
+    latestVersion: latest,
+  };
+}
+
 export function resolveOnlinePollAction(state, activeId = null) {
   const phase = state?.phase || 'idle';
   if (phase === 'restarting') {
