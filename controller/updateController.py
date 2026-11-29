@@ -7,11 +7,14 @@ import threading
 import uuid
 from pathlib import Path
 
+from tornado.iostream import StreamClosedError
 from tornado.web import stream_request_body
 
+from apiServer.trust_manifest import LABEL
 from common.locales import t
 from controller.baseController import BaseHandler, handle_request
 from service.syncJob import jobClient
+from service.system import androidUpdater
 from service.system import programUpdate as update
 from service.system.updatePackage import prepare_payload
 
@@ -90,13 +93,23 @@ class UpdateReleases(BaseHandler):
             self.releases_task.cancel()
 
 
-class OnlineUpdate(BaseHandler):
-    state_lock = threading.Lock()
-    active_task = None
-    restart_delay = 1.5
-    state = {
+_ANDROID_INSTALL_STATUS_KEYS = {
+    'launching': 'update_android_installing',
+    'accepted': 'update_android_installing',
+    'prompted': 'update_android_prompted',
+    'permission_required': 'update_android_permission_required',
+    'background_blocked': 'update_android_background_blocked',
+    'install_cancelled': 'update_android_install_cancelled',
+    'installed': 'update_android_installed',
+    'failed': 'update_android_install_failed',
+}
+
+
+def _initial_online_state():
+    return {
         'id': None,
         'phase': 'idle',
+        'mode': None,
         'requestedVersion': None,
         'version': None,
         'channel': None,
@@ -105,9 +118,22 @@ class OnlineUpdate(BaseHandler):
         'latencyMs': None,
         'downloadedBytes': 0,
         'totalBytes': None,
+        'installStatus': None,
+        'installDetail': None,
+        'packageReady': False,
+        'packageFilename': None,
+        'digest': None,
+        'stagedPath': None,
         'errorKey': None,
         'errorDetails': None,
     }
+
+
+class OnlineUpdate(BaseHandler):
+    state_lock = threading.Lock()
+    active_task = None
+    restart_delay = 1.5
+    state = _initial_online_state()
 
     @classmethod
     def reset(cls):
@@ -115,20 +141,7 @@ class OnlineUpdate(BaseHandler):
             cls.active_task.cancel()
         cls.active_task = None
         with cls.state_lock:
-            cls.state = {
-                'id': None,
-                'phase': 'idle',
-                'requestedVersion': None,
-                'version': None,
-                'channel': None,
-                'requestedSource': None,
-                'source': None,
-                'latencyMs': None,
-                'downloadedBytes': 0,
-                'totalBytes': None,
-                'errorKey': None,
-                'errorDetails': None,
-            }
+            cls.state = _initial_online_state()
 
     @classmethod
     def _set_state(cls, **updates):
@@ -136,11 +149,73 @@ class OnlineUpdate(BaseHandler):
             cls.state.update(updates)
 
     @classmethod
+    def _apply_android_install_result(cls, result):
+        status = (result or {}).get('status') or 'failed'
+        detail = (result or {}).get('message') or None
+        if status == 'failed':
+            cls._set_state(
+                phase='error',
+                installStatus='failed',
+                installDetail=detail,
+                errorKey='update_android_install_failed',
+                errorDetails=None,
+            )
+            return
+        if status in ('launching', 'accepted'):
+            status = 'prompted'
+        cls._set_state(
+            phase='ready_to_install',
+            installStatus=status,
+            installDetail=detail,
+            errorKey=None,
+            errorDetails=None,
+        )
+
+    @classmethod
+    def _sync_android_install_state(cls):
+        with cls.state_lock:
+            mode = cls.state.get('mode')
+            phase = cls.state.get('phase')
+            attempt_id = cls.state.get('id')
+        if mode != 'android' or phase not in ('installing', 'ready_to_install') or not attempt_id:
+            return
+        observed = androidUpdater.read_install_state(expected_id=attempt_id)
+        if not observed:
+            return
+        status = observed.get('status')
+        if status not in androidUpdater.FINAL_OR_PROMPTED_STATES:
+            return
+        detail = observed.get('message') or None
+        with cls.state_lock:
+            if cls.state.get('id') != attempt_id or cls.state.get('mode') != 'android':
+                return
+            if status == 'failed':
+                cls.state.update(
+                    phase='error',
+                    installStatus='failed',
+                    installDetail=detail,
+                    errorKey='update_android_install_failed',
+                    errorDetails=None,
+                )
+            else:
+                cls.state.update(
+                    phase='ready_to_install',
+                    installStatus=status,
+                    installDetail=detail,
+                    errorKey=None,
+                    errorDetails=None,
+                )
+
+    @classmethod
     def snapshot(cls, lang='zh_CN'):
+        cls._sync_android_install_state()
         with cls.state_lock:
             data = dict(cls.state)
         error_key = data.pop('errorKey', None)
         error_details = data.pop('errorDetails', None)
+        data.pop('digest', None)
+        data.pop('stagedPath', None)
+        install_detail = data.get('installDetail')
         if data.get('source') is not None:
             src = dict(data['source'])
             if 'labels' in src:
@@ -148,8 +223,14 @@ class OnlineUpdate(BaseHandler):
             data['source'] = src
         message = ''
         if error_key:
-            text = t(error_key, lang)
-            message = text.format(**error_details) if error_details else text
+            if error_key == 'update_android_install_failed' and install_detail:
+                message = t('update_android_install_failed_detail', lang).format(detail=install_detail)
+            else:
+                text = t(error_key, lang)
+                message = text.format(**error_details) if error_details else text
+        elif data.get('phase') == 'ready_to_install':
+            status_key = _ANDROID_INSTALL_STATUS_KEYS.get(data.get('installStatus'), 'update_android_prompted')
+            message = t(status_key, lang)
         data['message'] = message
         return data
 
@@ -179,7 +260,13 @@ class OnlineUpdate(BaseHandler):
             return
         if self.request.headers.get('X-TaoSync-Update') != '1':
             return self.reject('update_headers', 403)
-        if not update.supported() or 'restart_for_update' not in self.settings:
+        if update.supported() and 'restart_for_update' in self.settings:
+            mode = 'executable'
+            restart_cb = self.settings['restart_for_update']
+        elif update.android_supported():
+            mode = 'android'
+            restart_cb = None
+        else:
             return self.reject('update_unsupported', 409)
         try:
             body = json.loads((self.request.body or b'{}').decode('utf-8'))
@@ -205,6 +292,7 @@ class OnlineUpdate(BaseHandler):
             self._set_state(
                 id=attempt,
                 phase=initial_phase,
+                mode=mode,
                 requestedVersion=version_choice.strip() or 'latest',
                 version=selected_version['version'],
                 channel=selected_version['channel'],
@@ -213,12 +301,17 @@ class OnlineUpdate(BaseHandler):
                 latencyMs=None,
                 downloadedBytes=0,
                 totalBytes=None,
+                installStatus=None,
+                installDetail=None,
+                packageReady=False,
+                packageFilename=selected_version.get('filename'),
+                digest=None,
+                stagedPath=None,
                 errorKey=None,
                 errorDetails=None,
             )
-            restart_cb = self.settings['restart_for_update']
             OnlineUpdate.active_task = asyncio.create_task(
-                self._run_update(attempt, selected_version, candidate_sources, is_auto_source, restart_cb)
+                self._run_update(attempt, selected_version, candidate_sources, is_auto_source, restart_cb, mode=mode)
             )
             task_started = True
             if not self._finished and not self.request.connection.stream.closed():
@@ -249,7 +342,24 @@ class OnlineUpdate(BaseHandler):
         self.finish({'code': 200, 'data': self.snapshot(lang), 'msg': ''})
 
     @classmethod
-    async def _run_update(cls, attempt, selected_version, candidate_sources, is_auto_source, restart_cb):
+    async def _run_android_install(cls, attempt, staged_path):
+        try:
+            result = await androidUpdater.trigger_install(staged_path, attempt)
+            cls._apply_android_install_result(result)
+        except Exception as exc:
+            cls._set_state(
+                phase='error',
+                installStatus='failed',
+                installDetail=str(exc) or None,
+                errorKey='update_android_install_failed',
+                errorDetails=None,
+            )
+        finally:
+            cls.active_task = None
+            ProgramUpload.lock.release()
+
+    @classmethod
+    async def _run_update(cls, attempt, selected_version, candidate_sources, is_auto_source, restart_cb, *, mode='executable'):
         temporary = None
         committed = False
         try:
@@ -261,8 +371,8 @@ class OnlineUpdate(BaseHandler):
             cls._set_state(phase='downloading', source=chosen_source, latencyMs=latency_ms,
                            downloadedBytes=0, totalBytes=None)
             try:
-                directory = Path(os.environ['TAO_UPDATE_DIR'])
-                directory.mkdir(mode=0o700, exist_ok=True)
+                directory = androidUpdater.update_dir() if mode == 'android' else Path(os.environ['TAO_UPDATE_DIR'])
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with tempfile.NamedTemporaryFile(prefix='online-', dir=directory, delete=False) as fp:
                     temporary = Path(fp.name)
             except OSError as exc:
@@ -275,6 +385,23 @@ class OnlineUpdate(BaseHandler):
                 chosen_source['url'], temporary, limit=update.MAX_BYTES, on_progress=on_progress
             )
             cls._set_state(phase='verifying')
+            if mode == 'android':
+                await asyncio.to_thread(androidUpdater.validate_apk_file, temporary, update.MAX_BYTES)
+                await update.verify_digest(raw_digest, expected_version=selected_version['version'])
+                staged = await asyncio.to_thread(androidUpdater.stage_verified_apk, temporary)
+                temporary = None
+                cls._set_state(
+                    phase='installing',
+                    installStatus='launching',
+                    installDetail=None,
+                    packageReady=True,
+                    digest=raw_digest,
+                    stagedPath=str(staged),
+                )
+                result = await androidUpdater.trigger_install(staged, attempt)
+                cls._apply_android_install_result(result)
+                return
+
             digest = await asyncio.to_thread(prepare_payload, temporary, raw_digest, update.MAX_BYTES)
             await update.verify_digest(digest, expected_version=selected_version['version'])
             jobClient.beginProgramUpdate()
@@ -300,11 +427,136 @@ class OnlineUpdate(BaseHandler):
             cls._set_state(phase='error', errorKey='update_download_failed', errorDetails=None)
         finally:
             if temporary is not None:
-                temporary.unlink(missing_ok=True)
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
             cls.active_task = None
             ProgramUpload.lock.release()
-            if committed:
+            if committed and restart_cb is not None:
                 restart_cb()
+
+
+class AndroidInstallTrigger(BaseHandler):
+    def reject(self, message, code=400, **details):
+        self.set_status(code)
+        msg = t(message, self.request.headers.get('Accept-Language', 'zh_CN'))
+        self.finish({'code': code, 'data': None, 'msg': msg.format(**details) if details else msg})
+
+    def authenticated(self):
+        return self.authenticated_user() is not None
+
+    async def post(self):
+        self.set_header('Cache-Control', 'no-store')
+        self.set_header('Content-Type', 'application/json; charset=UTF-8')
+        lang = self.request.headers.get('Accept-Language', 'zh_CN')
+        if not self.authenticated():
+            _auth_fail(self, lang)
+            return
+        if self.request.headers.get('X-TaoSync-Update') != '1':
+            return self.reject('update_headers', 403)
+        if not update.android_supported():
+            return self.reject('update_unsupported', 409)
+        if not ProgramUpload.lock.acquire(blocking=False):
+            return self.reject('update_busy', 409)
+        task_started = False
+        try:
+            with OnlineUpdate.state_lock:
+                ready = bool(OnlineUpdate.state.get('packageReady'))
+                staged_path = OnlineUpdate.state.get('stagedPath')
+                digest = OnlineUpdate.state.get('digest')
+            if not ready or not staged_path or not digest:
+                return self.reject('update_android_no_package', 409)
+            valid = await asyncio.to_thread(
+                androidUpdater.verify_staged_apk_digest,
+                staged_path,
+                digest,
+                update.MAX_BYTES,
+            )
+            if not valid:
+                OnlineUpdate._set_state(packageReady=False, digest=None, stagedPath=None)
+                return self.reject('update_android_no_package', 409)
+            attempt = uuid.uuid4().hex
+            OnlineUpdate._set_state(
+                id=attempt,
+                phase='installing',
+                mode='android',
+                installStatus='launching',
+                installDetail=None,
+                errorKey=None,
+                errorDetails=None,
+            )
+            OnlineUpdate.active_task = asyncio.create_task(
+                OnlineUpdate._run_android_install(attempt, staged_path)
+            )
+            task_started = True
+            if not self._finished and not self.request.connection.stream.closed():
+                self.finish({'code': 200, 'data': OnlineUpdate.snapshot(lang), 'msg': ''})
+        finally:
+            if not task_started:
+                ProgramUpload.lock.release()
+
+
+class OnlineUpdatePackage(BaseHandler):
+    def authenticated(self):
+        return self.authenticated_user() is not None
+
+    async def get(self):
+        self.set_header('Cache-Control', 'no-store')
+        self.set_header('X-Content-Type-Options', 'nosniff')
+        lang = self.request.headers.get('Accept-Language', 'zh_CN')
+        if not self.authenticated():
+            self.set_header('Content-Type', 'application/json; charset=UTF-8')
+            _auth_fail(self, lang)
+            return
+        if not update.android_supported():
+            self.set_status(409)
+            self.set_header('Content-Type', 'application/json; charset=UTF-8')
+            self.finish({'code': 409, 'data': None, 'msg': t('update_unsupported', lang)})
+            return
+        with OnlineUpdate.state_lock:
+            ready = bool(OnlineUpdate.state.get('packageReady'))
+            staged_path = OnlineUpdate.state.get('stagedPath')
+            digest = OnlineUpdate.state.get('digest')
+            filename = OnlineUpdate.state.get('packageFilename')
+        if not ready or not staged_path or not digest:
+            self.set_status(404)
+            self.set_header('Content-Type', 'application/json; charset=UTF-8')
+            self.finish({'code': 404, 'data': None, 'msg': t('update_android_no_package', lang)})
+            return
+        valid = await asyncio.to_thread(
+            androidUpdater.verify_staged_apk_digest,
+            staged_path,
+            digest,
+            update.MAX_BYTES,
+        )
+        if not valid:
+            OnlineUpdate._set_state(packageReady=False, digest=None, stagedPath=None)
+            self.set_status(404)
+            self.set_header('Content-Type', 'application/json; charset=UTF-8')
+            self.finish({'code': 404, 'data': None, 'msg': t('update_android_no_package', lang)})
+            return
+        safe_name = (
+            filename
+            if isinstance(filename, str) and filename.endswith('.apk') and LABEL.fullmatch(filename)
+            else 'taoSync-update.apk'
+        )
+        apk_file = Path(staged_path)
+        size = apk_file.stat().st_size
+        self.set_header('Content-Type', 'application/vnd.android.package-archive')
+        self.set_header('Content-Disposition', f'attachment; filename="{safe_name}"')
+        self.set_header('Content-Length', str(size))
+        try:
+            with apk_file.open('rb') as fp:
+                while True:
+                    chunk = fp.read(65536)
+                    if not chunk:
+                        break
+                    self.write(chunk)
+                    await self.flush()
+            self.finish()
+        except StreamClosedError:
+            return
 
 
 @stream_request_body

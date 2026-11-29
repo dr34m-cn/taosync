@@ -155,6 +155,13 @@ def _run():
         sdk_int = Build_VERSION.SDK_INT
         _log('INFO', f'获取 Activity 成功，SDK_INT={sdk_int}')
 
+        try:
+            ApkInstaller = autoclass('com.github.taosync.ApkInstaller')
+            ApkInstaller.registerMainActivityReceiver(activity)
+            _log('INFO', 'APK 安装广播接收器已注册')
+        except Exception as e:
+            _log('ERROR', f'注册 APK 安装广播接收器失败: {e}')
+
         # 1. 启动后台服务（业务 8023 + 日记页 8024 在服务进程中运行，不显示通知栏通知）
         # 注意：PythonActivity.start_service 内部 showForegroundNotification=true，
         # 即使标题/描述为空仍会显示前台服务通知；必须用 start_service_not_as_foreground

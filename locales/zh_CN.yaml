@@ -142,12 +142,23 @@ update_not_trusted: 文件不可信，请仅在可信位置下载更新包
 local_path_protected: 此本地路径受保护，请选择程序目录以外的普通文件或目录
 update_wrong_arch: 架构错误，本系统架构为{system}，更新包架构为{package}，请上传正确架构的更新包
 update_already_running: 当前已在运行这个程序
+update_downgrade_not_allowed: 在线更新仅支持升级到高于当前版本的版本；如需降级请使用手动更新，但降级可能导致无法预期的问题。
 update_version_unavailable: 未找到适用于当前平台的所选版本，请刷新后重试
 update_source_unavailable: 所选下载源不可用，请刷新后重试
 update_source_unreachable: 所有可用下载源均连接失败，请检查网络或改用手动更新
 update_download_failed: 下载更新包失败，请重试或切换其他下载源
 update_version_mismatch: 下载的文件与所选版本不一致，已中止更新
 update_cancelled: 已取消在线更新
+update_apk_invalid: 下载的文件不是有效的 Android APK 安装包，已中止更新
+update_android_no_package: 尚未准备好可安装的 APK 更新包，请先在线下载
+update_android_installing: 校验通过，正在拉起系统安装程序…
+update_android_prompted: 安装包已下载并校验完成，已拉起系统安装界面。如未自动弹出，请点击「立即安装」或下载 APK 手动安装。
+update_android_permission_required: 请在系统设置中允许 TaoSync 安装未知应用，返回后点击「立即安装」继续完成更新。
+update_android_background_blocked: 安装包已下载并校验完成，但当前无法从后台直接弹出安装界面。请打开 TaoSync 应用后点击「立即安装」，或直接下载 APK 手动安装。
+update_android_install_cancelled: 已取消系统安装，安装包仍已保留，可随时点击「立即安装」重试。
+update_android_installed: 新版本已安装完成。
+update_android_install_failed: 拉起系统安装程序失败，请点击「立即安装」重试或下载 APK 手动安装。
+update_android_install_failed_detail: "安装更新失败：{detail}"
 alist_incomplete_directory_page: "目录分页结果不完整：{}（第 {} 页）"
 destination_paths_overlap: "同一作业中的目标目录不能互相包含。"
 move_target_hash_mismatch: "移动目标的已有内容哈希不匹配：{}。"

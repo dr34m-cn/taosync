@@ -6,9 +6,12 @@ import {
   LATEST_STABLE_OPTION,
   buildSourceOptions,
   buildVersionOptions,
+  compareVersions,
   formatByteSize,
   formatSourceLabel,
   isCurrentVersionSelected,
+  isNewerVersion,
+  parseVersion,
   reconcileSelectedSource,
   resolveCurrentVersionStatus,
   resolveOnlinePollAction,
@@ -43,17 +46,44 @@ const sampleReleases = {
   ],
 };
 
-test('version options always place latest stable at top', () => {
+test('parseVersion and compareVersions follow TaoSync stable and DEV build ordering', () => {
+  assert.deepEqual(parseVersion('v1.2.3'), { core: [1, 2, 3], isStable: true, build: null });
+  assert.deepEqual(parseVersion('v0.5.3-pre-build2'), { core: [0, 5, 3], isStable: false, build: 2 });
+  assert.deepEqual(parseVersion('v0.5.3-dev-test-build10'), { core: [0, 5, 3], isStable: false, build: 10 });
+  assert.equal(parseVersion('invalid'), null);
+
+  assert.equal(compareVersions('v2.0.0', 'v1.9.9'), 1);
+  assert.equal(compareVersions('v0.10.0', 'v0.5.9'), 1);
+  assert.equal(compareVersions('v0.5.3', 'v0.5.2'), 1);
+  assert.equal(compareVersions('v0.5.3', 'v0.5.3-dev-build99'), 1);
+  assert.equal(compareVersions('v0.5.3-dev-test-build0', 'v0.5.2'), 1);
+  assert.equal(compareVersions('v0.5.3-dev-build10', 'v0.5.3-dev-build2'), 1);
+  assert.equal(compareVersions('v0.5.3-pre-build2', 'v0.5.3-dev-test-build2'), 0);
+  assert.equal(compareVersions('v0.5.2', 'v0.5.3-dev-test-build0'), -1);
+
+  assert.equal(isNewerVersion('v0.5.3', 'v0.5.3-pre-build9'), true);
+  assert.equal(isNewerVersion('v0.5.3-pre-build3', 'v0.5.3-dev-test-build2'), true);
+  assert.equal(isNewerVersion('v0.5.2', 'v0.5.3-dev-test-build0'), false);
+  assert.equal(isNewerVersion('v0.5.3-dev-build2', 'v0.5.3-dev-test-build2'), false);
+  assert.equal(isNewerVersion('v0.5.3-dev-build9', 'v0.5.3'), false);
+});
+
+test('version options place latest stable at top only when newer and filter out older or equal versions', () => {
   const options = buildVersionOptions(sampleReleases);
   assert.equal(options[0].value, LATEST_STABLE_OPTION);
   assert.equal(options[0].isLatestOption, true);
   assert.equal(options[0].version, 'v0.5.2');
   assert.deepEqual(options.slice(1).map(item => item.value), ['v0.5.2', 'v0.5.3-dev1']);
 
-  const emptyOptions = buildVersionOptions(null);
-  assert.equal(emptyOptions.length, 1);
-  assert.equal(emptyOptions[0].value, LATEST_STABLE_OPTION);
-  assert.equal(emptyOptions[0].available, false);
+  // On v0.5.2, latest stable v0.5.2 is not newer, so only newer DEV v0.5.3-dev1 remains.
+  const onLatestStable = buildVersionOptions(sampleReleases, 'v0.5.2');
+  assert.deepEqual(onLatestStable.map(item => item.value), ['v0.5.3-dev1']);
+
+  // On v0.5.3-dev1, no versions in sampleReleases are newer.
+  assert.deepEqual(buildVersionOptions(sampleReleases, 'v0.5.3-dev1'), []);
+
+  // Null catalog returns no options.
+  assert.deepEqual(buildVersionOptions(null), []);
 });
 
 test('source options always place auto source at top and follow selected version dynamically', () => {
@@ -165,6 +195,17 @@ test('resolveOnlinePollAction handles restarting and already-restarted idle proc
     resolveOnlinePollAction({ id: 'abc', phase: 'downloading' }, 'abc'),
     { action: 'continue' },
   );
+  assert.deepEqual(
+    resolveOnlinePollAction({ id: 'abc', phase: 'installing' }, 'abc'),
+    { action: 'continue' },
+  );
+  assert.deepEqual(
+    resolveOnlinePollAction(
+      { id: 'abc', phase: 'ready_to_install', installStatus: 'prompted', message: 'installer opened' },
+      'abc',
+    ),
+    { action: 'ready_to_install', installStatus: 'prompted', message: 'installer opened' },
+  );
 });
 
 test('resolveOnlinePollErrorAction retries transient drops during download and waits on restart errors', () => {
@@ -183,6 +224,9 @@ test('resolveOnlinePollErrorAction retries transient drops during download and w
   assert.deepEqual(resolveOnlinePollErrorAction('downloading', networkError, 'abc', 1), { action: 'retry' });
   assert.deepEqual(resolveOnlinePollErrorAction('downloading', networkError, 'abc', 15), { action: 'retry' });
   assert.deepEqual(resolveOnlinePollErrorAction('downloading', networkError, 'abc', 16), { action: 'error' });
+  assert.deepEqual(resolveOnlinePollErrorAction('verifying', networkError, 'abc', 1, 15, 'android'), { action: 'retry' });
+  assert.deepEqual(resolveOnlinePollErrorAction('installing', networkError, 'abc', 1, 15, 'android'), { action: 'retry' });
+  assert.deepEqual(resolveOnlinePollErrorAction('installing', networkError, 'abc', 16, 15, 'android'), { action: 'error' });
   assert.deepEqual(resolveOnlinePollErrorAction('downloading', httpError, 'abc', 1), { action: 'error' });
   assert.deepEqual(resolveOnlinePollErrorAction('verifying', httpError, 'abc', 1), { action: 'error' });
   assert.deepEqual(resolveOnlinePollErrorAction('downloading', apiError, 'abc', 1), { action: 'error' });

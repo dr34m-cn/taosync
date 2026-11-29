@@ -584,6 +584,28 @@ class AndroidDataPersistenceTest(unittest.TestCase):
         self.assertIn('version.txt', include_patterns)
         self.assertTrue((ROOT / 'version.txt').is_file())
 
+    def test_buildozer_spec_configures_apk_installer_and_routes(self):
+        parser = configparser.RawConfigParser()
+        parser.read(ROOT / 'buildozer.spec', encoding='utf-8')
+        permissions = [
+            item.strip()
+            for item in parser.get('app', 'android.permissions', fallback='').split(',')
+            if item.strip()
+        ]
+        add_src = [
+            item.strip()
+            for item in parser.get('app', 'android.add_src', fallback='').split(',')
+            if item.strip()
+        ]
+        self.assertIn('REQUEST_INSTALL_PACKAGES', permissions)
+        self.assertIn('android_src', add_src)
+        self.assertTrue((ROOT / 'android_src' / 'com' / 'github' / 'taosync' / 'ApkInstaller.java').is_file())
+
+        service_main_source = (ROOT / 'service' / 'main.py').read_text(encoding='utf-8')
+        self.assertIn('/svr/settings/update/online', service_main_source)
+        self.assertIn('/svr/settings/update/online/install', service_main_source)
+        self.assertIn('/svr/settings/update/online/package', service_main_source)
+
 
 if __name__ == '__main__':
     unittest.main()

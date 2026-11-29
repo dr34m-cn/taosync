@@ -18,16 +18,27 @@ from tornado.web import Application
 from apiServer.trust import snapshot as trust_snapshot
 from apiServer.trust_manifest import (
     build_downloads_catalog,
+    compare_versions,
     encode_manifest,
+    is_newer_version,
     load_download_sources,
     parse_builds,
     parse_latest,
     parse_latest_details,
     parse_manifest,
+    parse_version,
 )
-from controller.updateController import OnlineUpdate, ProgramUpload, UpdateCheck, UpdateReleases
+from controller.updateController import (
+    AndroidInstallTrigger,
+    OnlineUpdate,
+    OnlineUpdatePackage,
+    ProgramUpload,
+    UpdateCheck,
+    UpdateInfo,
+    UpdateReleases,
+)
 from service.syncJob import jobClient
-from service.system import programUpdate as update, updateLauncher as launcher
+from service.system import androidUpdater, programUpdate as update, updateLauncher as launcher
 
 PAYLOAD = b'trusted test fixture, never executed'
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
@@ -509,21 +520,21 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
         data = json.loads(res.body)['data']
         self.assertEqual(data['latestVersion'], 'v0.5.2')
         self.assertTrue(data['latestAvailable'])
-        self.assertEqual([v['version'] for v in data['versions']], ['v0.5.2', 'v0.5.1', 'v0.5.3-dev1'])
+        # v0.5.1 equals current_version and must be excluded from online releases.
+        self.assertEqual([v['version'] for v in data['versions']], ['v0.5.2', 'v0.5.3-dev1'])
         self.assertEqual([s['id'] for s in data['versions'][0]['sources']], ['github', 'r2'])
-        self.assertEqual([s['id'] for s in data['versions'][1]['sources']], ['github'])
         self.assertEqual(
             data['versions'][0]['sources'][1]['url'],
             'https://cdn.20240303.xyz/taosync-release/v0.5.2/taoSync-v0.5.2-linux-amd64.tar.gz',
         )
-        self.assertEqual([s['id'] for s in data['versions'][2]['sources']], ['r2'])
+        self.assertEqual([s['id'] for s in data['versions'][1]['sources']], ['r2'])
         self.assertEqual(
-            data['versions'][2]['sources'][0]['url'],
+            data['versions'][1]['sources'][0]['url'],
             'https://cdn.20240303.xyz/taosync-release/dev/v0.5.3-dev1/taoSync-v0.5.3-dev1-linux-amd64.tar.gz',
         )
 
     def test_releases_legacy_manifest_without_downloads_falls_back_to_github_only(self):
-        legacy_latest = encode_manifest([('v0.5.1', self.target, self.old_digest)], version='v0.5.1')
+        legacy_latest = encode_manifest([('v0.5.2', self.target, self.stable_digest)], version='v0.5.2')
 
         async def fetch_legacy(_url):
             return legacy_latest
@@ -533,8 +544,77 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
         self.assertEqual(res.code, 200, res.body)
         data = json.loads(res.body)['data']
         self.assertEqual(len(data['versions']), 1)
-        self.assertEqual(data['versions'][0]['version'], 'v0.5.1')
+        self.assertEqual(data['versions'][0]['version'], 'v0.5.2')
         self.assertEqual([s['id'] for s in data['versions'][0]['sources']], ['github'])
+
+        with patch.object(update, 'current_version', return_value='v0.5.2'), \
+                patch.object(update, 'fetch_manifest_bytes', fetch_legacy):
+            same = json.loads(self.fetch('/releases').body)['data']
+        self.assertEqual(same['versions'], [])
+        self.assertFalse(same['latestAvailable'])
+
+    def test_online_releases_and_selection_enforce_strict_version_ordering(self):
+        sources = load_download_sources()
+        stable_rows = [
+            ('v0.5.2', self.target, self.stable_digest, '2026-11-25T00:00:00Z'),
+            ('v0.5.3', self.target, self.old_digest, '2026-11-28T00:00:00Z'),
+        ]
+        dev_rows = [
+            ('v0.5.3-dev-build1', self.target, '1' * 64, '2026-11-26T00:00:00Z'),
+            ('v0.5.3-dev-test-build2', self.target, '2' * 64, '2026-11-27T00:00:00Z'),
+            ('v0.5.3-pre-build10', self.target, self.dev_digest, '2026-11-27T12:00:00Z'),
+        ]
+        v_sources = {
+            'v0.5.2': ['github', 'r2'],
+            'v0.5.3': ['github', 'r2'],
+            'v0.5.3-dev-build1': ['r2'],
+            'v0.5.3-dev-test-build2': ['r2'],
+            'v0.5.3-pre-build10': ['r2'],
+        }
+        latest_rows = [row for row in stable_rows if row[0] == 'v0.5.3']
+        downloads = build_downloads_catalog(stable_rows, dev_rows, sources, version_sources=v_sources)
+        docs = {
+            'latest.json': encode_manifest(latest_rows, version='v0.5.3', downloads=downloads),
+            'auth.json': encode_manifest(stable_rows, download_sources=sources, version_sources=v_sources),
+            'auth-dev.json': encode_manifest(dev_rows, download_sources=sources, version_sources=v_sources),
+        }
+
+        async def fetch(url):
+            return docs[url.rsplit('/', 1)[-1]]
+
+        # Running v0.5.3-dev-test-build2 sees v0.5.3 (stable > dev) and v0.5.3-pre-build10 (n=10 > 2),
+        # but NOT v0.5.2 (older), v0.5.3-dev-build1 (n=1 < 2), or v0.5.3-dev-test-build2 (equal).
+        with patch.object(update, 'current_version', return_value='v0.5.3-dev-test-build2'), \
+                patch.object(update, 'fetch_manifest_bytes', fetch):
+            res = self.fetch('/releases')
+            self.assertEqual(res.code, 200, res.body)
+            data = json.loads(res.body)['data']
+            self.assertEqual([v['version'] for v in data['versions']], ['v0.5.3', 'v0.5.3-pre-build10'])
+            self.assertTrue(data['latestAvailable'])
+
+            # Direct POST requesting downgrade is rejected cleanly.
+            downgrade = self.fetch(
+                '/online', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json', 'Accept-Language': 'en'},
+                body=json.dumps({'version': 'v0.5.2', 'source': 'r2'}),
+            )
+            self.assertEqual(downgrade.code, 400, downgrade.body)
+            self.assertIn('newer than the current version', json.loads(downgrade.body)['msg'])
+
+            downgrade_dev = self.fetch(
+                '/online', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json', 'Accept-Language': 'en'},
+                body=json.dumps({'version': 'v0.5.3-dev-build1', 'source': 'r2'}),
+            )
+            self.assertEqual(downgrade_dev.code, 400, downgrade_dev.body)
+            self.assertIn('newer than the current version', json.loads(downgrade_dev.body)['msg'])
+
+        # Running v0.5.3 (stable) excludes all v0.5.3-*-buildN dev builds and v0.5.2.
+        with patch.object(update, 'current_version', return_value='v0.5.3'), \
+                patch.object(update, 'fetch_manifest_bytes', fetch):
+            data = json.loads(self.fetch('/releases').body)['data']
+            self.assertEqual(data['versions'], [])
+            self.assertFalse(data['latestAvailable'])
 
     def test_online_update_auto_source_races_cancels_slower_and_installs_latest(self):
         slow_started = asyncio.Event()
@@ -912,3 +992,395 @@ class LauncherTest(unittest.TestCase):
             self.assertEqual(result, [{'id': 'test', 'status': 'rollback'}])
             self.assertIsNone(state['active'])
             self.assertEqual(state['result'], result[0])
+
+
+class AndroidOnlineUpdateTest(AsyncHTTPTestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.files_dir = root / 'files'
+        self.app_dir = self.files_dir / 'app'
+        self.app_dir.mkdir(parents=True)
+        self.target = androidUpdater.ANDROID_TARGET
+        self.apk_v2 = release_archive('zip', ('AndroidManifest.xml', b'manifest-v2'), ('classes.dex', b'dex-v2'))
+        self.apk_v2_digest = hashlib.sha256(self.apk_v2).hexdigest()
+        self.apk_v1 = release_archive('zip', ('AndroidManifest.xml', b'manifest-v1'))
+        self.apk_v1_digest = hashlib.sha256(self.apk_v1).hexdigest()
+        self.apk_dev = release_archive('zip', ('AndroidManifest.xml', b'manifest-dev'))
+        self.apk_dev_digest = hashlib.sha256(self.apk_dev).hexdigest()
+        self.enterContext(patch.dict(
+            os.environ,
+            {
+                'ANDROID_PRIVATE': str(self.files_dir),
+                'ANDROID_ARGUMENT': str(self.app_dir),
+            },
+        ))
+        self.enterContext(patch.object(update.sys, 'frozen', False, create=True))
+        self.enterContext(patch.object(update, 'current_version', return_value='v0.5.1'))
+        self.enterContext(patch.object(UpdateInfo, 'authenticated_user', return_value={'id': 1, 'userName': 'admin'}))
+        self.enterContext(patch.object(UpdateReleases, 'authenticated_user', return_value={'id': 1, 'userName': 'admin'}))
+        self.enterContext(patch.object(OnlineUpdate, 'authenticated', return_value=True))
+        self.enterContext(patch.object(AndroidInstallTrigger, 'authenticated', return_value=True))
+        self.enterContext(patch.object(OnlineUpdatePackage, 'authenticated', return_value=True))
+        OnlineUpdate.reset()
+        self.addCleanup(OnlineUpdate.reset)
+        super().setUp()
+
+    def get_app(self):
+        return Application([
+            ('/info', UpdateInfo),
+            ('/releases', UpdateReleases),
+            ('/online', OnlineUpdate),
+            ('/online/install', AndroidInstallTrigger),
+            ('/online/package', OnlineUpdatePackage),
+        ])
+
+    def _manifest_fetcher(self):
+        sources = load_download_sources()
+        stable_rows = [
+            ('v0.5.1', self.target, self.apk_v1_digest, '2026-11-20T00:00:00Z'),
+            ('v0.5.2', self.target, self.apk_v2_digest, '2026-11-25T00:00:00Z'),
+            ('v0.5.2', 'linux-amd64', 'f' * 64, '2026-11-25T00:00:00Z'),
+        ]
+        dev_rows = [
+            ('v0.5.3-dev1', self.target, self.apk_dev_digest, '2026-11-27T00:00:00Z'),
+        ]
+        v_sources = {
+            'v0.5.2': ['github', 'r2'],
+            'v0.5.1': ['github'],
+            'v0.5.3-dev1': ['r2'],
+        }
+        latest_rows = [row for row in stable_rows if row[0] == 'v0.5.2']
+        downloads = build_downloads_catalog(stable_rows, dev_rows, sources, version_sources=v_sources)
+        docs = {
+            'latest.json': encode_manifest(latest_rows, version='v0.5.2', downloads=downloads),
+            'auth.json': encode_manifest(stable_rows, download_sources=sources, version_sources=v_sources),
+            'auth-dev.json': encode_manifest(dev_rows, download_sources=sources, version_sources=v_sources),
+        }
+
+        async def fetch(url):
+            return docs[url.rsplit('/', 1)[-1]]
+
+        return fetch
+
+    def _wait_online_done(self):
+        async def wait_task():
+            if OnlineUpdate.active_task is not None:
+                await OnlineUpdate.active_task
+        self.io_loop.run_sync(wait_task)
+
+    def test_android_info_and_releases_advertise_apk_online_update(self):
+        info_data = update.info()
+        self.assertEqual(info_data['target'], self.target)
+        self.assertFalse(info_data['supported'])
+        self.assertTrue(info_data['onlineSupported'])
+        self.assertFalse(info_data['manualSupported'])
+        self.assertEqual(info_data['mode'], 'android')
+
+        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher()):
+            res = self.fetch('/releases')
+        self.assertEqual(res.code, 200, res.body)
+        data = json.loads(res.body)['data']
+        self.assertEqual(data['target'], self.target)
+        # v0.5.1 equals current_version and must not be listed for Android download.
+        self.assertEqual([v['version'] for v in data['versions']], ['v0.5.2', 'v0.5.3-dev1'])
+        self.assertEqual(data['versions'][0]['filename'], 'taoSync-v0.5.2-android-debug.apk')
+        self.assertEqual(
+            data['versions'][0]['sources'][1]['url'],
+            'https://cdn.20240303.xyz/taosync-release/v0.5.2/taoSync-v0.5.2-android-debug.apk',
+        )
+
+        # Running a newer DEV build excludes older stable v0.5.2 and equal DEV build on Android too.
+        with patch.object(update, 'current_version', return_value='v0.5.3-dev-build1'), \
+                patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher()):
+            filtered = json.loads(self.fetch('/releases').body)['data']
+            self.assertEqual(filtered['versions'], [])
+            self.assertFalse(filtered['latestAvailable'])
+            downgrade = self.fetch(
+                '/online', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json', 'Accept-Language': 'en'},
+                body=json.dumps({'version': 'latest', 'source': 'r2'}),
+            )
+            self.assertEqual(downgrade.code, 400, downgrade.body)
+            self.assertIn('newer than the current version', json.loads(downgrade.body)['msg'])
+
+    def test_android_online_update_downloads_verifies_stages_installs_and_serves_apk(self):
+        triggered = []
+
+        async def fake_download(url, destination, *, limit=update.MAX_BYTES, on_progress=None):
+            self.assertTrue(url.endswith('taoSync-v0.5.2-android-debug.apk'))
+            Path(destination).write_bytes(self.apk_v2)
+            if on_progress:
+                on_progress(len(self.apk_v2), len(self.apk_v2))
+            return self.apk_v2_digest
+
+        async def fake_trigger(apk_path, request_id):
+            triggered.append((Path(apk_path), request_id))
+            return {'status': 'prompted', 'message': ''}
+
+        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher()), \
+                patch.object(update, 'download_package', fake_download), \
+                patch.object(androidUpdater, 'trigger_install', fake_trigger):
+            res = self.fetch(
+                '/online', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json', 'Accept-Language': 'en'},
+                body=json.dumps({'version': 'latest', 'source': 'r2'}),
+            )
+            self.assertEqual(res.code, 200, res.body)
+            self._wait_online_done()
+            status = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
+
+        self.assertEqual(status['phase'], 'ready_to_install')
+        self.assertEqual(status['mode'], 'android')
+        self.assertEqual(status['installStatus'], 'prompted')
+        self.assertTrue(status['packageReady'])
+        self.assertEqual(status['packageFilename'], 'taoSync-v0.5.2-android-debug.apk')
+        self.assertNotIn('digest', status)
+        self.assertNotIn('stagedPath', status)
+        self.assertEqual(len(triggered), 1)
+        staged = androidUpdater.staged_apk_path()
+        self.assertEqual(triggered[0][0], staged)
+        self.assertEqual(staged.read_bytes(), self.apk_v2)
+
+        # Simulate Android BroadcastReceiver writing install_cancelled to install_state.json
+        androidUpdater.install_state_path().write_text(
+            json.dumps({'id': status['id'], 'status': 'install_cancelled', 'message': ''}),
+            encoding='utf-8',
+        )
+        synced = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
+        self.assertEqual(synced['phase'], 'ready_to_install')
+        self.assertEqual(synced['installStatus'], 'install_cancelled')
+        self.assertIn('canceled', synced['message'].lower())
+
+        # Re-trigger install via POST /online/install without re-downloading
+        async def fake_retrigger(apk_path, request_id):
+            triggered.append((Path(apk_path), request_id))
+            return {'status': 'permission_required', 'message': ''}
+
+        with patch.object(androidUpdater, 'trigger_install', fake_retrigger):
+            reinstall = self.fetch(
+                '/online/install', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Accept-Language': 'en'},
+                body=b'',
+            )
+            self.assertEqual(reinstall.code, 200, reinstall.body)
+            self._wait_online_done()
+            after = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
+        self.assertEqual(after['phase'], 'ready_to_install')
+        self.assertEqual(after['installStatus'], 'permission_required')
+        self.assertEqual(len(triggered), 2)
+
+        # Download verified APK via GET /online/package
+        pkg = self.fetch('/online/package')
+        self.assertEqual(pkg.code, 200)
+        self.assertEqual(pkg.headers['Content-Type'], 'application/vnd.android.package-archive')
+        self.assertIn('taoSync-v0.5.2-android-debug.apk', pkg.headers['Content-Disposition'])
+        self.assertEqual(pkg.headers['X-Content-Type-Options'], 'nosniff')
+        self.assertEqual(pkg.body, self.apk_v2)
+
+        # Tampering staged APK on disk blocks both re-trigger and download
+        staged.write_bytes(b'tampered-apk')
+        bad_install = self.fetch(
+            '/online/install', method='POST',
+            headers={'X-TaoSync-Update': '1'},
+            body=b'',
+        )
+        self.assertEqual(bad_install.code, 409)
+        bad_pkg = self.fetch('/online/package')
+        self.assertEqual(bad_pkg.code, 404)
+
+    def test_android_online_update_rejects_invalid_apk_and_version_mismatch(self):
+        trigger = Mock(side_effect=AssertionError('installer must not run for invalid payloads'))
+
+        async def download_non_apk(url, destination, **_kwargs):
+            payload = b'not-a-zip-apk'
+            Path(destination).write_bytes(payload)
+            return hashlib.sha256(payload).hexdigest()
+
+        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher()), \
+                patch.object(update, 'download_package', download_non_apk), \
+                patch.object(androidUpdater, 'trigger_install', trigger):
+            res = self.fetch(
+                '/online', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json', 'Accept-Language': 'en'},
+                body=json.dumps({'version': 'latest', 'source': 'r2'}),
+            )
+            self.assertEqual(res.code, 200)
+            self._wait_online_done()
+            status = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
+        self.assertEqual(status['phase'], 'error')
+        self.assertIn('valid Android APK', status['message'])
+        self.assertFalse(status['packageReady'])
+        self.assertFalse(androidUpdater.staged_apk_path().exists())
+
+        async def download_wrong_version(url, destination, **_kwargs):
+            Path(destination).write_bytes(self.apk_v1)
+            return self.apk_v1_digest
+
+        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher()), \
+                patch.object(update, 'download_package', download_wrong_version), \
+                patch.object(androidUpdater, 'trigger_install', trigger):
+            res = self.fetch(
+                '/online', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json', 'Accept-Language': 'en'},
+                body=json.dumps({'version': 'v0.5.3-dev1', 'source': 'r2'}),
+            )
+            self.assertEqual(res.code, 200)
+            self._wait_online_done()
+            status = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
+        self.assertEqual(status['phase'], 'error')
+        self.assertIn('does not match the selected version', status['message'])
+        self.assertFalse(androidUpdater.staged_apk_path().exists())
+        trigger.assert_not_called()
+
+
+class RequestsFallbackUpdateTest(unittest.IsolatedAsyncioTestCase):
+    async def test_probe_and_download_use_requests_when_httpx_is_unavailable(self):
+        import sys
+        import types
+
+        payload = b'apk-stream-payload-123456'
+        requests_seen = []
+
+        class FakeResponse:
+            def __init__(self, status_code, headers, chunks):
+                self.status_code = status_code
+                self.headers = headers
+                self._chunks = chunks
+                self.closed = False
+
+            def iter_content(self, chunk_size=65536):
+                for chunk in self._chunks:
+                    yield chunk
+
+            def close(self):
+                self.closed = True
+
+        class FakeSession:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def request(self, method, url, **kwargs):
+                requests_seen.append((method, url, kwargs))
+                if url == 'https://cdn.example/redirect':
+                    return FakeResponse(302, {'location': 'https://cdn.example/file.apk'}, [])
+                if url == 'https://cdn.example/http-downgrade':
+                    return FakeResponse(302, {'location': 'http://insecure.example/file.apk'}, [])
+                if kwargs.get('headers', {}).get('Range') == 'bytes=0-0':
+                    return FakeResponse(206, {'content-range': f'bytes 0-0/{len(payload)}', 'content-type': 'application/octet-stream'}, [payload[:1]])
+                return FakeResponse(200, {'content-length': str(len(payload)), 'content-type': 'application/vnd.android.package-archive'}, [payload[:10], payload[10:]])
+
+        fake_requests = types.SimpleNamespace(Session=FakeSession, RequestException=OSError)
+        progress_events = []
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        dest = root / 'out.apk'
+
+        with patch.dict(sys.modules, {'httpx': None, 'requests': fake_requests}):
+            probed, latency = await update.probe_source({'id': 'r2', 'url': 'https://cdn.example/redirect'})
+            self.assertEqual(probed['id'], 'r2')
+            self.assertGreaterEqual(latency, 1)
+
+            digest = await update.download_package(
+                'https://cdn.example/redirect',
+                dest,
+                on_progress=lambda loaded, total: progress_events.append((loaded, total)),
+            )
+            self.assertEqual(digest, hashlib.sha256(payload).hexdigest())
+            self.assertEqual(dest.read_bytes(), payload)
+            self.assertEqual(progress_events[-1], (len(payload), len(payload)))
+
+            with self.assertRaises(ValueError) as exc:
+                await update.download_package('https://cdn.example/http-downgrade', root / 'bad.apk')
+            self.assertEqual(str(exc.exception), 'update_download_failed')
+
+        self.assertTrue(all(call[2]['allow_redirects'] is False for call in requests_seen))
+        self.assertTrue(all(call[2]['verify'] for call in requests_seen))
+
+
+class AndroidUpdaterBridgeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_trigger_install_prefers_activity_handoff_and_falls_back_to_service(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        files_dir = root / 'files'
+        app_dir = files_dir / 'app'
+        app_dir.mkdir(parents=True)
+        env = {'ANDROID_PRIVATE': str(files_dir), 'ANDROID_ARGUMENT': str(app_dir)}
+        apk = androidUpdater.staged_apk_path(env=env)
+        apk.parent.mkdir(parents=True, exist_ok=True)
+        apk.write_bytes(release_archive('zip', ('AndroidManifest.xml', b'manifest')))
+
+        calls = []
+
+        class FakeInstaller:
+            @staticmethod
+            def requestInstallFromService(service, apk_path, request_id, state_path):
+                calls.append(('broadcast', request_id))
+                Path(state_path).write_text(
+                    json.dumps({'id': request_id, 'status': 'prompted', 'message': ''}),
+                    encoding='utf-8',
+                )
+
+            @staticmethod
+            def installApk(ctx, apk_path, request_id, state_path):
+                calls.append(('direct', ctx, request_id))
+                return 'permission_required'
+
+        with patch.object(androidUpdater, '_resolve_android_bridge', return_value=(None, 'fake-service', FakeInstaller)), \
+                patch.object(androidUpdater, 'ACTIVITY_HANDOFF_TIMEOUT', 0.2), \
+                patch.object(androidUpdater, 'INSTALL_POLL_INTERVAL', 0.02):
+            res = await androidUpdater.trigger_install(apk, 'req-handoff', env=env)
+        self.assertEqual(res['status'], 'prompted')
+        self.assertEqual(calls, [('broadcast', 'req-handoff')])
+
+        calls.clear()
+
+        class SilentActivityInstaller(FakeInstaller):
+            @staticmethod
+            def requestInstallFromService(service, apk_path, request_id, state_path):
+                calls.append(('broadcast', request_id))
+
+        with patch.object(androidUpdater, '_resolve_android_bridge', return_value=(None, 'fake-service', SilentActivityInstaller)), \
+                patch.object(androidUpdater, 'ACTIVITY_HANDOFF_TIMEOUT', 0.08), \
+                patch.object(androidUpdater, 'INSTALL_POLL_INTERVAL', 0.02):
+            res = await androidUpdater.trigger_install(apk, 'req-fallback', env=env)
+        self.assertEqual(res['status'], 'permission_required')
+        self.assertEqual(calls, [('broadcast', 'req-fallback'), ('direct', 'fake-service', 'req-fallback')])
+
+
+class VersionComparisonTest(unittest.TestCase):
+    def test_compare_stable_and_dev_versions(self):
+        self.assertEqual(parse_version('v1.2.3'), ((1, 2, 3), True, None))
+        self.assertEqual(parse_version('v0.5.3-pre-build2'), ((0, 5, 3), False, 2))
+        self.assertEqual(parse_version('v0.5.3-dev-test-build10'), ((0, 5, 3), False, 10))
+        self.assertIsNone(parse_version('not-a-version'))
+
+        # A, B, C ordering
+        self.assertEqual(compare_versions('v2.0.0', 'v1.9.9'), 1)
+        self.assertEqual(compare_versions('v0.10.0', 'v0.5.9'), 1)
+        self.assertEqual(compare_versions('v0.5.3', 'v0.5.2'), 1)
+        self.assertEqual(compare_versions('v0.5.2', 'v0.5.2'), 0)
+        self.assertEqual(compare_versions('v0.5.1', 'v0.5.2'), -1)
+
+        # Same A.B.C: stable > DEV
+        self.assertEqual(compare_versions('v0.5.3', 'v0.5.3-dev-build99'), 1)
+        self.assertEqual(compare_versions('v0.5.3', 'v0.5.3-dev-test-build0'), 1)
+        self.assertEqual(compare_versions('v0.5.3-pre-build5', 'v0.5.3'), -1)
+
+        # Higher A.B.C DEV > lower A.B.C stable
+        self.assertEqual(compare_versions('v0.5.3-dev-test-build0', 'v0.5.2'), 1)
+        self.assertEqual(compare_versions('v0.5.2', 'v0.5.3-dev-test-build0'), -1)
+
+        # Same A.B.C, both DEV: compare n numerically
+        self.assertEqual(compare_versions('v0.5.3-dev-build10', 'v0.5.3-dev-build2'), 1)
+        self.assertEqual(compare_versions('v0.5.3-pre-build3', 'v0.5.3-dev-test-build2'), 1)
+        self.assertEqual(compare_versions('v0.5.3-pre-build2', 'v0.5.3-dev-test-build2'), 0)
+        self.assertEqual(compare_versions('v0.5.3-dev-build0', 'v0.5.3-dev-build1'), -1)
+
+        # is_newer_version helper
+        self.assertTrue(is_newer_version('v0.5.3', 'v0.5.3-dev-test-build5'))
+        self.assertTrue(is_newer_version('v0.5.3-pre-build6', 'v0.5.3-dev-test-build5'))
+        self.assertFalse(is_newer_version('v0.5.2', 'v0.5.3-dev-test-build0'))
+        self.assertFalse(is_newer_version('v0.5.3-dev-build5', 'v0.5.3-dev-test-build5'))
+        self.assertFalse(is_newer_version('v0.5.3-dev-build9', 'v0.5.3'))
+        self.assertTrue(is_newer_version('v0.5.2', ''))

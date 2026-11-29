@@ -3,8 +3,9 @@ import hashlib
 import os
 import platform
 import sys
+import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -13,11 +14,14 @@ from apiServer.trust_manifest import (
     LEGACY_STABLE_FALLBACK_SOURCES,
     MAX_MANIFEST_BYTES,
     artifact_filename,
+    compare_versions,
+    is_newer_version,
     parse_latest_details,
     parse_manifest,
     render_download_url,
 )
 
+from service.system import androidUpdater
 from service.system import updateLauncher as launcher
 
 MAX_BYTES = 256 * 1024 * 1024
@@ -44,6 +48,10 @@ def current_version():
     return ''
 
 
+def is_android():
+    return androidUpdater.is_android()
+
+
 def platform_target():
     machine = platform.machine().lower()
     arch = {'x86_64': 'amd64', 'aarch64': 'arm64', 'i686': '386', 'i386': '386',
@@ -51,6 +59,8 @@ def platform_target():
     root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[2]))
     if (root / 'build-target.txt').is_file():
         return (root / 'build-target.txt').read_text().strip().replace('/', '-')
+    if is_android():
+        return androidUpdater.ANDROID_TARGET
     if os.environ.get('STATICX_PROG_PATH'):
         return 'linux-StaticX-' + ('arm32' if arch.startswith('arm-v') else arch)
     return platform.system().lower() + '-' + arch
@@ -58,6 +68,14 @@ def platform_target():
 
 def supported():
     return bool(getattr(sys, 'frozen', False) and os.getenv('TAO_UPDATE_CHANNEL') and os.getenv('TAO_UPDATE_DIR'))
+
+
+def android_supported():
+    return is_android()
+
+
+def online_supported():
+    return supported() or android_supported()
 
 
 def _is_container():
@@ -68,12 +86,21 @@ def _is_container():
 
 
 def info():
-    enabled = supported()
-    return {'architecture': platform.machine(), 'target': platform_target(),
-            'version': current_version(),
-            'supported': enabled, 'maxBytes': MAX_BYTES,
-            'container': _is_container(),
-            'result': launcher.read_json(Path(os.environ['TAO_UPDATE_CHANNEL']) / 'result') if enabled else {}}
+    executable_enabled = supported()
+    android_enabled = android_supported()
+    mode = 'executable' if executable_enabled else ('android' if android_enabled else 'unsupported')
+    return {
+        'architecture': platform.machine(),
+        'target': platform_target(),
+        'version': current_version(),
+        'supported': executable_enabled,
+        'onlineSupported': executable_enabled or android_enabled,
+        'manualSupported': executable_enabled,
+        'mode': mode,
+        'maxBytes': MAX_BYTES,
+        'container': _is_container(),
+        'result': launcher.read_json(Path(os.environ['TAO_UPDATE_CHANNEL']) / 'result') if executable_enabled else {},
+    }
 
 
 async def _fetch_manifest_bytes_tornado(url):
@@ -188,6 +215,8 @@ def build_online_releases(latest_version, latest_rows, downloads, *, target=None
     versions = []
     if downloads and downloads.get('versions'):
         for item in downloads['versions']:
+            if not is_newer_version(item['version'], current):
+                continue
             filename = item.get('assets', {}).get(target)
             if not filename:
                 continue
@@ -204,7 +233,9 @@ def build_online_releases(latest_version, latest_rows, downloads, *, target=None
                 'filename': filename,
                 'sources': resolved_sources,
             })
-    elif latest_version and any(arch == target for _ver, arch, _sha in latest_rows):
+    elif latest_version and is_newer_version(latest_version, current) and any(
+        arch == target for _ver, arch, _sha in latest_rows
+    ):
         filename = artifact_filename(latest_version, target)
         if filename:
             fallback_item = {
@@ -242,15 +273,33 @@ def resolve_online_selection(catalog, version_choice='latest', source_choice='au
     version_key = (version_choice or 'latest').strip() if isinstance(version_choice, str) else 'latest'
     source_key = (source_choice or 'auto').strip() if isinstance(source_choice, str) else 'auto'
     versions = catalog.get('versions') or []
+    current = (catalog.get('currentVersion') or '').strip()
+    latest_version = (catalog.get('latestVersion') or '').strip()
     if version_key == 'latest':
+        if current and latest_version:
+            cmp = compare_versions(latest_version, current)
+            if latest_version == current or cmp == 0:
+                raise ValueError('update_already_running')
+            if cmp is not None and cmp < 0:
+                raise ValueError('update_downgrade_not_allowed')
         selected = next((item for item in versions if item.get('isLatestStable')), None)
     else:
+        if current:
+            cmp = compare_versions(version_key, current)
+            if version_key == current or cmp == 0:
+                raise ValueError('update_already_running')
+            if cmp is not None and cmp < 0:
+                raise ValueError('update_downgrade_not_allowed')
         selected = next((item for item in versions if item.get('version') == version_key), None)
     if selected is None:
         raise ValueError('update_version_unavailable')
-    current = (catalog.get('currentVersion') or '').strip()
-    if current and selected.get('version') == current:
-        raise ValueError('update_already_running')
+    if current:
+        selected_version = selected.get('version') or ''
+        cmp = compare_versions(selected_version, current)
+        if selected_version == current or cmp == 0:
+            raise ValueError('update_already_running')
+        if cmp is not None and cmp < 0:
+            raise ValueError('update_downgrade_not_allowed')
     sources = selected.get('sources') or []
     if not sources:
         raise ValueError('update_source_unavailable')
@@ -305,8 +354,90 @@ def _declared_size(res):
     return int(length) if length.isdigit() else None
 
 
+@contextmanager
+def _open_https_stream_requests(session, method, url, *, headers=None, timeout=(DOWNLOAD_CONNECT_TIMEOUT, DOWNLOAD_READ_TIMEOUT)):
+    import certifi
+
+    current = _validate_https_target(url)
+    req_headers = {'User-Agent': DOWNLOAD_USER_AGENT, 'Accept-Encoding': 'identity'}
+    if headers:
+        req_headers.update(headers)
+    for hop in range(MAX_REDIRECTS + 1):
+        res = session.request(
+            method,
+            current,
+            headers=req_headers,
+            stream=True,
+            allow_redirects=False,
+            timeout=timeout,
+            verify=certifi.where(),
+        )
+        if res.status_code in (301, 302, 303, 307, 308):
+            location = res.headers.get('location')
+            res.close()
+            if not location or hop >= MAX_REDIRECTS:
+                raise ValueError('update_download_failed')
+            current = _validate_https_target(urljoin(current, location))
+            continue
+        try:
+            yield res
+        finally:
+            res.close()
+        return
+    raise ValueError('update_download_failed')
+
+
+def _probe_source_requests_sync(source, timeout, cancel_event):
+    import requests
+
+    start = time.monotonic()
+    try:
+        with requests.Session() as session:
+            with _open_https_stream_requests(
+                session,
+                'GET',
+                source['url'],
+                headers={'Range': 'bytes=0-0'},
+                timeout=(timeout, timeout),
+            ) as res:
+                if cancel_event.is_set():
+                    raise ValueError('update_cancelled')
+                if res.status_code not in (200, 206):
+                    raise ValueError('update_source_unreachable')
+                content_type = (res.headers.get('content-type') or '').lower()
+                if 'text/html' in content_type:
+                    raise ValueError('update_source_unreachable')
+                total = _declared_size(res)
+                if total is not None and not 0 < total <= MAX_BYTES:
+                    raise ValueError('update_size')
+                got_bytes = False
+                for chunk in res.iter_content(chunk_size=1):
+                    if cancel_event.is_set():
+                        raise ValueError('update_cancelled')
+                    if chunk:
+                        got_bytes = True
+                        break
+                if not got_bytes:
+                    raise ValueError('update_source_unreachable')
+                return source, max(1, int((time.monotonic() - start) * 1000))
+    except (requests.RequestException, OSError, TimeoutError, ValueError) as exc:
+        raise ValueError('update_source_unreachable') from exc
+
+
 async def probe_source(source, *, timeout=PROBE_TIMEOUT):
-    import httpx
+    try:
+        import httpx
+    except ImportError:
+        cancel_event = threading.Event()
+        try:
+            async with asyncio.timeout(timeout):
+                return await asyncio.to_thread(_probe_source_requests_sync, source, timeout, cancel_event)
+        except asyncio.CancelledError:
+            cancel_event.set()
+            raise
+        except TimeoutError as exc:
+            cancel_event.set()
+            raise ValueError('update_source_unreachable') from exc
 
     start = time.monotonic()
     try:
@@ -356,8 +487,81 @@ async def select_fastest_source(sources):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+def _download_package_requests_sync(url, destination, limit, on_progress, cancel_event):
+    import requests
+
+    digest = hashlib.sha256()
+    downloaded = 0
+    total = None
+    try:
+        with requests.Session() as session:
+            with _open_https_stream_requests(
+                session,
+                'GET',
+                url,
+                timeout=(DOWNLOAD_CONNECT_TIMEOUT, DOWNLOAD_READ_TIMEOUT),
+            ) as res:
+                if cancel_event.is_set():
+                    raise asyncio.CancelledError()
+                if res.status_code != 200:
+                    raise ValueError('update_download_failed')
+                content_type = (res.headers.get('content-type') or '').lower()
+                if 'text/html' in content_type:
+                    raise ValueError('update_download_failed')
+                total = _declared_size(res)
+                if total is not None and not 0 < total <= limit:
+                    raise ValueError('update_size')
+                if on_progress is not None:
+                    on_progress(0, total)
+                with Path(destination).open('wb') as output:
+                    for chunk in res.iter_content(chunk_size=65536):
+                        if cancel_event.is_set():
+                            raise asyncio.CancelledError()
+                        if not chunk:
+                            continue
+                        downloaded += len(chunk)
+                        if downloaded > limit:
+                            raise ValueError('update_size')
+                        output.write(chunk)
+                        digest.update(chunk)
+                        if on_progress is not None:
+                            on_progress(downloaded, total)
+                    output.flush()
+                    os.fsync(output.fileno())
+    except asyncio.CancelledError:
+        try:
+            Path(destination).unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    except ValueError:
+        raise
+    except (requests.RequestException, TimeoutError) as exc:
+        raise ValueError('update_download_failed') from exc
+    if downloaded <= 0:
+        raise ValueError('update_size')
+    if total is not None and downloaded != total:
+        raise ValueError('update_download_failed')
+    return digest.hexdigest()
+
+
 async def download_package(url, destination, *, limit=MAX_BYTES, on_progress=None):
-    import httpx
+    try:
+        import httpx
+    except ImportError:
+        cancel_event = threading.Event()
+        try:
+            return await asyncio.to_thread(
+                _download_package_requests_sync,
+                url,
+                destination,
+                limit,
+                on_progress,
+                cancel_event,
+            )
+        except asyncio.CancelledError:
+            cancel_event.set()
+            raise
 
     digest = hashlib.sha256()
     downloaded = 0
@@ -464,7 +668,7 @@ async def check_latest_version():
     return {
         'currentVersion': current,
         'latestVersion': latest,
-        'hasUpdate': bool(latest and current and latest != current),
+        'hasUpdate': bool(latest and current and is_newer_version(latest, current)),
         'checked': True,
     }
 

@@ -693,6 +693,7 @@ programUpdate:
   onlineTitle: 在线更新
   manualTitle: 手动更新
   onlineDesc: 选择版本与下载源直接在线更新，下载完成后将自动校验可执行文件并重启服务。
+  androidOnlineDesc: 选择版本与下载源直接下载 APK 安装包，校验通过后将自动拉起安卓系统安装界面。
   refreshReleases: 刷新列表
   versionLabel: 目标版本
   sourceLabel: 更新源
@@ -703,11 +704,19 @@ programUpdate:
   autoSource: 自动选择源
   autoSourceHint: 测速选最快
   startOnline: 开始在线更新
+  androidStartOnline: 下载并安装
+  installNow: 立即安装
+  installNowVersion: 立即安装 {version}
+  downloadApk: 下载 APK
   onlineConfirm: 将通过「{source}」在线下载并安装 {version}，完成后自动重启 TaoSync 并刷新页面。请先保存尚未提交的设置。
   onlineConfirmDev: 将通过「{source}」在线下载并安装 {version}，完成后自动重启 TaoSync 并刷新页面。DEV 版本仅限经验丰富的开发者尝鲜，可能存在严重错误，普通用户请勿使用。请先保存尚未提交的设置。
+  androidOnlineConfirm: 将通过「{source}」下载 {version} 的 APK 安装包，校验通过后拉起系统安装界面。安装更新时 TaoSync 会自动关闭并替换，请先保存尚未提交的设置。
+  androidOnlineConfirmDev: 将通过「{source}」下载 {version} 的 APK 安装包，校验通过后拉起系统安装界面。DEV 版本仅限经验丰富的开发者尝鲜，可能存在严重错误，普通用户请勿使用。请先保存尚未提交的设置。
   devWarning: DEV 版本仅限经验丰富的开发者尝鲜，可能存在严重错误，普通用户请勿使用。
   alreadyCurrent: 当前已在运行 {version}，无需重复更新。
   releasesError: 无法获取可更新版本列表，请检查网络或使用手动更新。
+  noNewerVersion: 暂无更高版本
+  noNewerVersionHint: 当前没有高于当前版本的在线更新版本。
   noVersionForPlatform: 暂未找到适用于当前平台的在线更新版本。
   noSourceAvailable: 当前所选版本暂无可用在线下载源，请改用手动更新。
   probing: 正在测速并选择最快可用源…
@@ -717,19 +726,22 @@ programUpdate:
   online: 允许安装{registry}中与当前平台匹配的开发版、预发布版和正式版。
   registry: 授信清单
   container: 当前运行在 Docker 容器中。程序内更新在重启容器后保留，但重建容器会恢复为所选镜像的版本，可能导致版本降级。建议不要操作重建，或者通过更新 Docker 镜像的方式来更新。
-  unsupported: 当前为源码或移动端部署，请通过原安装方式更新。
+  unsupported: 当前部署方式不支持程序内更新，请通过原安装方式更新。
   source: 切勿上传来历不明的更新文件。官方下载：
+  manualDowngradeWarning: 手动更新不限制版本升降，但降级到旧版本可能导致无法预期的问题，请谨慎操作并提前备份数据。
   drop: 将可执行文件或发布包拖到此处，或
   select: 点击选择
   hint: 支持 .tar.gz 和 .zip，包内应包含 taoSync 或 taoSync.exe。上传文件及包内程序均不能超过 256 MiB。
   install: 更新并重启
   confirmTitle: 确认更新程序
-  confirm: 安装 {name} 后将重启 TaoSync 并刷新页面。请先保存尚未提交的设置。
+  confirm: 安装 {name} 后将重启 TaoSync 并刷新页面。请先保存尚未提交的设置；如为降级安装，可能导致无法预期的问题。
   readError: 无法读取程序状态
   noReceipt: 未收到更新确认
   fileSize: 请选择非空且不超过 256 MiB 的可执行文件或发布包。
   uploading: 正在上传…
   verifying: 正在校验可执行文件…
+  androidVerifying: 正在校验 APK 安装包…
+  androidInstalling: 校验通过，正在拉起系统安装程序…
   restarting: 文件已校验，正在等待服务重新启动…
   started: 新程序已启动，正在载入新版页面…
   rollback: 新程序启动失败，已恢复到可用版本。

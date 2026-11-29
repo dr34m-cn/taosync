@@ -858,7 +858,14 @@ LOG_PORT = 8024
 
 
 def make_business_app(server_cfg):
-    from controller.updateController import UpdateCheck, UpdateInfo, UpdateReleases
+    from controller.updateController import (
+        AndroidInstallTrigger,
+        OnlineUpdate,
+        OnlineUpdatePackage,
+        UpdateCheck,
+        UpdateInfo,
+        UpdateReleases,
+    )
     # 8023：业务接口 + taoSync 前端（0.0.0.0，允许外部设备访问）
     return Application([
         (r"/svr/noAuth/login", systemController.Login),
@@ -869,6 +876,9 @@ def make_business_app(server_cfg):
         (r"/svr/settings/update", UpdateInfo),
         (r"/svr/settings/update/check", UpdateCheck),
         (r"/svr/settings/update/releases", UpdateReleases),
+        (r"/svr/settings/update/online", OnlineUpdate),
+        (r"/svr/settings/update/online/install", AndroidInstallTrigger),
+        (r"/svr/settings/update/online/package", OnlineUpdatePackage),
         (r"/svr/language", systemController.Language),
         (r"/svr/alist", jobController.Alist),
         (r"/svr/storage", jobController.Storage),

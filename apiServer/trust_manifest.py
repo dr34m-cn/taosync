@@ -15,6 +15,9 @@ LEGACY_STABLE_FALLBACK_SOURCES = frozenset({'github'})
 LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}')
 LOCALE_KEY = re.compile(r'[A-Za-z0-9_-]{2,32}')
 STABLE_VERSION = re.compile(r'v?\d+(?:\.\d+)*')
+VERSION_CORE = re.compile(r'^[vV]?(\d+(?:\.\d+)*)(?:-(.+))?$')
+DEV_BUILD_NUMBER = re.compile(r'(?:^|[-_.])build(\d+)$', re.IGNORECASE)
+TRAILING_DIGITS = re.compile(r'(\d+)$')
 SHA256 = re.compile(r'[a-f0-9]{64}')
 TEMPLATE_PLACEHOLDER = re.compile(r'\{([^{}]+)\}')
 ALLOWED_PLACEHOLDERS = frozenset({'version', 'filename', 'arch'})
@@ -48,6 +51,76 @@ DEFAULT_DOWNLOAD_SOURCES = {
 
 def is_stable_version(version):
     return isinstance(version, str) and bool(STABLE_VERSION.fullmatch(version))
+
+
+def parse_version(version):
+    """Parse a TaoSync version string into (core_tuple, is_stable, build_num).
+
+    Stable releases have the form `vA.B.C` (or more dot-separated integers).
+    DEV / prerelease builds have the form `vA.B.C-XXX-buildn` or `vA.B.C-XXX-XXX-buildn`.
+    Returns None if the string is not a recognized version.
+    """
+    if not isinstance(version, str):
+        return None
+    text = version.strip()
+    if not text:
+        return None
+    match = VERSION_CORE.fullmatch(text)
+    if not match:
+        return None
+    core = tuple(int(part) for part in match.group(1).split('.'))
+    suffix = match.group(2)
+    if suffix is None:
+        return core, True, None
+    build_match = DEV_BUILD_NUMBER.search(suffix)
+    if build_match:
+        return core, False, int(build_match.group(1))
+    # Legacy/test fallback (e.g. v0.5.3-dev1 or v0.3.0-pre.beta1).
+    trailing = TRAILING_DIGITS.search(suffix)
+    if trailing:
+        return core, False, int(trailing.group(1))
+    return core, False, -1
+
+
+def compare_versions(left, right):
+    """Compare two version strings: returns -1, 0, or 1; returns None if either is unparseable.
+
+    Ordering:
+    1. Compare core numbers A, then B, then C (missing trailing parts default to 0).
+    2. When core numbers match, stable > DEV.
+    3. When both are DEV with the same core numbers, compare build number n numerically.
+    """
+    parsed_left = parse_version(left)
+    parsed_right = parse_version(right)
+    if parsed_left is None or parsed_right is None:
+        return None
+    core_l, stable_l, build_l = parsed_left
+    core_r, stable_r, build_r = parsed_right
+    width = max(len(core_l), len(core_r))
+    padded_l = core_l + (0,) * (width - len(core_l))
+    padded_r = core_r + (0,) * (width - len(core_r))
+    if padded_l != padded_r:
+        return 1 if padded_l > padded_r else -1
+    if stable_l != stable_r:
+        return 1 if stable_l else -1
+    if stable_l:
+        return 0
+    if build_l != build_r:
+        return 1 if build_l > build_r else -1
+    return 0
+
+
+def is_newer_version(candidate, current):
+    """Return True if candidate is strictly newer than current.
+
+    If current is empty/unparseable, any parseable candidate is allowed.
+    """
+    if parse_version(candidate) is None:
+        return False
+    if not isinstance(current, str) or not current.strip() or parse_version(current) is None:
+        return True
+    result = compare_versions(candidate, current)
+    return bool(result is not None and result > 0)
 
 
 def stable_version_key(version):

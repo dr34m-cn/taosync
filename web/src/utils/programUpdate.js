@@ -1,22 +1,83 @@
 export const LATEST_STABLE_OPTION = 'latest';
 export const AUTO_SOURCE_OPTION = 'auto';
 
-export function buildVersionOptions(releases) {
+const VERSION_CORE_RE = /^[vV]?(\d+(?:\.\d+)*)(?:-(.+))?$/;
+const DEV_BUILD_RE = /(?:^|[-_.])build(\d+)$/i;
+const TRAILING_DIGITS_RE = /(\d+)$/;
+
+export function parseVersion(version) {
+  if (typeof version !== 'string') return null;
+  const text = version.trim();
+  if (!text) return null;
+  const match = VERSION_CORE_RE.exec(text);
+  if (!match) return null;
+  const core = match[1].split('.').map(part => Number.parseInt(part, 10));
+  const suffix = match[2];
+  if (suffix === undefined) {
+    return { core, isStable: true, build: null };
+  }
+  const buildMatch = DEV_BUILD_RE.exec(suffix);
+  if (buildMatch) {
+    return { core, isStable: false, build: Number.parseInt(buildMatch[1], 10) };
+  }
+  const trailingMatch = TRAILING_DIGITS_RE.exec(suffix);
+  if (trailingMatch) {
+    return { core, isStable: false, build: Number.parseInt(trailingMatch[1], 10) };
+  }
+  return { core, isStable: false, build: -1 };
+}
+
+export function compareVersions(left, right) {
+  const parsedLeft = parseVersion(left);
+  const parsedRight = parseVersion(right);
+  if (!parsedLeft || !parsedRight) return null;
+  const width = Math.max(parsedLeft.core.length, parsedRight.core.length);
+  for (let i = 0; i < width; i += 1) {
+    const a = parsedLeft.core[i] ?? 0;
+    const b = parsedRight.core[i] ?? 0;
+    if (a !== b) return a > b ? 1 : -1;
+  }
+  if (parsedLeft.isStable !== parsedRight.isStable) {
+    return parsedLeft.isStable ? 1 : -1;
+  }
+  if (parsedLeft.isStable) return 0;
+  if (parsedLeft.build !== parsedRight.build) {
+    return parsedLeft.build > parsedRight.build ? 1 : -1;
+  }
+  return 0;
+}
+
+export function isNewerVersion(candidate, current = '') {
+  if (!parseVersion(candidate)) return false;
+  const cur = String(current || '').trim();
+  if (!cur || !parseVersion(cur)) return true;
+  const cmp = compareVersions(candidate, cur);
+  return cmp !== null && cmp > 0;
+}
+
+function getNewerVersions(releases, currentVersion = '') {
   const versions = Array.isArray(releases?.versions) ? releases.versions : [];
+  const current = String(currentVersion || releases?.currentVersion || '').trim();
+  return versions.filter(item => isNewerVersion(item?.version, current));
+}
+
+export function buildVersionOptions(releases, currentVersion = '') {
+  const versions = getNewerVersions(releases, currentVersion);
   const latestAvailable = Boolean(releases?.latestAvailable);
   const latestEntry = versions.find(item => item.isLatestStable) || null;
-  const options = [
-    {
+  const options = [];
+  if (latestEntry) {
+    options.push({
       value: LATEST_STABLE_OPTION,
       isLatestOption: true,
-      version: latestEntry?.version || releases?.latestVersion || null,
-      available: latestAvailable && Boolean(latestEntry),
+      version: latestEntry.version,
+      available: latestAvailable || Boolean(latestEntry),
       channel: 'stable',
-      publishedAt: latestEntry?.publishedAt || null,
-      filename: latestEntry?.filename || null,
-      sources: latestEntry?.sources || [],
-    },
-  ];
+      publishedAt: latestEntry.publishedAt || null,
+      filename: latestEntry.filename || null,
+      sources: Array.isArray(latestEntry.sources) ? latestEntry.sources : [],
+    });
+  }
   for (const item of versions) {
     options.push({
       value: item.version,
@@ -33,8 +94,8 @@ export function buildVersionOptions(releases) {
   return options;
 }
 
-export function resolveSelectedVersionEntry(releases, selectedVersion = LATEST_STABLE_OPTION) {
-  const versions = Array.isArray(releases?.versions) ? releases.versions : [];
+export function resolveSelectedVersionEntry(releases, selectedVersion = LATEST_STABLE_OPTION, currentVersion = '') {
+  const versions = getNewerVersions(releases, currentVersion);
   if (!selectedVersion || selectedVersion === LATEST_STABLE_OPTION) {
     return versions.find(item => item.isLatestStable) || null;
   }
@@ -44,7 +105,10 @@ export function resolveSelectedVersionEntry(releases, selectedVersion = LATEST_S
 export function isCurrentVersionSelected(releases, selectedVersion = LATEST_STABLE_OPTION, currentVersion = '') {
   const current = String(currentVersion || releases?.currentVersion || '').trim();
   if (!current) return false;
-  const entry = resolveSelectedVersionEntry(releases, selectedVersion);
+  const versions = Array.isArray(releases?.versions) ? releases.versions : [];
+  const entry = (!selectedVersion || selectedVersion === LATEST_STABLE_OPTION)
+    ? (versions.find(item => item.isLatestStable) || null)
+    : (versions.find(item => item.version === selectedVersion) || null);
   return Boolean(entry?.version && entry.version === current);
 }
 
@@ -62,6 +126,13 @@ export function resolveOnlinePollAction(state, activeId = null) {
   const phase = state?.phase || 'idle';
   if (phase === 'restarting') {
     return { action: 'wait_restart', receiptId: state?.id || activeId || null, alreadyRestarted: false };
+  }
+  if (phase === 'ready_to_install') {
+    return {
+      action: 'ready_to_install',
+      installStatus: state?.installStatus || 'prompted',
+      message: state?.message || '',
+    };
   }
   if (phase === 'idle') {
     if (activeId) {
@@ -84,21 +155,25 @@ export function resolveOnlinePollErrorAction(
   activeId = null,
   consecutiveNetworkErrors = 1,
   maxReconnectAttempts = 15,
+  mode = 'executable',
 ) {
   if (error?.response || error?.isApiError || !activeId) {
     return { action: 'error' };
   }
-  if (['verifying', 'restarting'].includes(lastPhase)) {
+  if (mode !== 'android' && ['verifying', 'restarting'].includes(lastPhase)) {
     return { action: 'wait_restart', receiptId: activeId };
   }
-  if (lastPhase === 'downloading' && consecutiveNetworkErrors <= maxReconnectAttempts) {
+  if (
+    (mode === 'android' ? ['downloading', 'verifying', 'installing'] : ['downloading']).includes(lastPhase)
+    && consecutiveNetworkErrors <= maxReconnectAttempts
+  ) {
     return { action: 'retry' };
   }
   return { action: 'error' };
 }
 
-export function buildSourceOptions(releases, selectedVersion = LATEST_STABLE_OPTION) {
-  const entry = resolveSelectedVersionEntry(releases, selectedVersion);
+export function buildSourceOptions(releases, selectedVersion = LATEST_STABLE_OPTION, currentVersion = '') {
+  const entry = resolveSelectedVersionEntry(releases, selectedVersion, currentVersion);
   const sources = Array.isArray(entry?.sources) ? entry.sources : [];
   return [
     { value: AUTO_SOURCE_OPTION, isAutoOption: true, id: AUTO_SOURCE_OPTION },
@@ -106,11 +181,11 @@ export function buildSourceOptions(releases, selectedVersion = LATEST_STABLE_OPT
   ];
 }
 
-export function reconcileSelectedSource(releases, selectedVersion, currentSource) {
+export function reconcileSelectedSource(releases, selectedVersion, currentSource, currentVersion = '') {
   if (!currentSource || currentSource === AUTO_SOURCE_OPTION) {
     return AUTO_SOURCE_OPTION;
   }
-  const options = buildSourceOptions(releases, selectedVersion);
+  const options = buildSourceOptions(releases, selectedVersion, currentVersion);
   return options.some(item => item.value === currentSource) ? currentSource : AUTO_SOURCE_OPTION;
 }
 

@@ -47,15 +47,25 @@ const receiptKey = 'taosync-program-update';
 const signal = controller.signal;
 let refreshTimer;
 
-const versionOptions = computed(() => buildVersionOptions(releases.value));
-const selectedVersionEntry = computed(() => resolveSelectedVersionEntry(releases.value, selectedVersion.value));
+const onlineSupported = computed(() => Boolean(info.value?.onlineSupported ?? info.value?.supported));
+const manualSupported = computed(() => Boolean(info.value?.manualSupported ?? info.value?.supported));
+const isAndroidMode = computed(() => info.value?.mode === 'android');
+const versionOptions = computed(() => buildVersionOptions(releases.value, info.value?.version));
+const selectedVersionEntry = computed(() => resolveSelectedVersionEntry(releases.value, selectedVersion.value, info.value?.version));
 const isDevSelected = computed(() => selectedVersionEntry.value?.channel === 'dev');
 const isCurrentSelected = computed(() => isCurrentVersionSelected(releases.value, selectedVersion.value, info.value?.version));
 const versionStatus = computed(() => resolveCurrentVersionStatus(info.value?.version, props.updateCheck, releases.value));
-const sourceOptions = computed(() => buildSourceOptions(releases.value, selectedVersion.value));
-const onlineBusy = computed(() => ['probing', 'downloading', 'verifying', 'restarting'].includes(onlineState.value?.phase));
+const sourceOptions = computed(() => buildSourceOptions(releases.value, selectedVersion.value, info.value?.version));
+const onlineBusy = computed(() => ['probing', 'downloading', 'verifying', 'restarting', 'installing'].includes(onlineState.value?.phase));
 const onlineCanCancel = computed(() => ['probing', 'downloading'].includes(onlineState.value?.phase));
 const busy = computed(() => ['confirm', 'upload', 'restart'].includes(phase.value) || onlineBusy.value);
+const androidPackageReady = computed(() => isAndroidMode.value && Boolean(onlineState.value?.packageReady));
+const androidInstallAlertType = computed(() => {
+  const currentStatus = onlineState.value?.installStatus;
+  if (currentStatus === 'installed' || currentStatus === 'prompted') return 'success';
+  if (currentStatus === 'permission_required' || currentStatus === 'background_blocked') return 'warning';
+  return 'info';
+});
 const canStartOnline = computed(() => {
   if (busy.value || phase.value === 'unknown' || releasesLoading.value || isCurrentSelected.value) return false;
   return Boolean(selectedVersionEntry.value && selectedVersionEntry.value.sources?.length);
@@ -64,7 +74,7 @@ const canStartOnline = computed(() => {
 const onlineProgressPercent = computed(() => {
   const current = onlineState.value;
   if (!current) return 0;
-  if (current.phase === 'verifying' || current.phase === 'restarting') return 100;
+  if (['verifying', 'restarting', 'installing'].includes(current.phase)) return 100;
   if (current.phase === 'downloading' && current.totalBytes > 0) {
     return Math.min(100, Math.round((100 * current.downloadedBytes) / current.totalBytes));
   }
@@ -74,7 +84,7 @@ const onlineProgressPercent = computed(() => {
 const onlineIndeterminate = computed(() => {
   const current = onlineState.value;
   if (!current) return false;
-  return current.phase === 'probing' || (current.phase === 'downloading' && !current.totalBytes);
+  return current.phase === 'probing' || current.phase === 'installing' || (current.phase === 'downloading' && !current.totalBytes);
 });
 
 const onlineStatusText = computed(() => {
@@ -93,19 +103,31 @@ const onlineStatusText = computed(() => {
     }
     return t('programUpdate.downloading', { source: sourceName, loaded });
   }
-  if (current.phase === 'verifying') return t('programUpdate.verifying');
+  if (current.phase === 'verifying') return t(isAndroidMode.value ? 'programUpdate.androidVerifying' : 'programUpdate.verifying');
+  if (current.phase === 'installing') return t('programUpdate.androidInstalling');
   if (current.phase === 'restarting') return t('programUpdate.restarting');
   return current.message || '';
 });
 
-watch([releases, selectedVersion], () => {
+watch([releases, selectedVersion, () => info.value?.version], () => {
   if (releases.value) {
-    const validVersions = new Set(versionOptions.value.map(item => item.value));
-    if (!validVersions.has(selectedVersion.value)) {
-      selectedVersion.value = LATEST_STABLE_OPTION;
+    if (!versionOptions.value.length) {
+      if (selectedVersion.value !== '') {
+        selectedVersion.value = '';
+      }
+    } else {
+      const validVersions = new Set(versionOptions.value.map(item => item.value));
+      if (!validVersions.has(selectedVersion.value)) {
+        selectedVersion.value = versionOptions.value[0].value;
+      }
     }
   }
-  selectedSource.value = reconcileSelectedSource(releases.value, selectedVersion.value, selectedSource.value);
+  selectedSource.value = reconcileSelectedSource(
+    releases.value,
+    selectedVersion.value,
+    selectedSource.value,
+    info.value?.version,
+  );
 });
 
 function reloadFrontend(id) {
@@ -138,7 +160,7 @@ async function fetchOnlineState() {
 }
 
 async function loadReleases() {
-  if (!info.value?.supported || releasesLoading.value) return;
+  if (!onlineSupported.value || releasesLoading.value) return;
   releasesLoading.value = true;
   releasesError.value = '';
   try {
@@ -211,6 +233,11 @@ async function pollOnlineUpdate(activeId) {
         return;
       }
       lastPhase = current.phase;
+      if (decision.action === 'ready_to_install') {
+        phase.value = 'idle';
+        message.value = '';
+        return;
+      }
       if (decision.action === 'error') {
         phase.value = 'error';
         message.value = decision.message || t('programUpdate.onlineFailed');
@@ -224,7 +251,14 @@ async function pollOnlineUpdate(activeId) {
     } catch (error) {
       if (signal.aborted) return;
       consecutiveNetworkErrors += 1;
-      const errorDecision = resolveOnlinePollErrorAction(lastPhase, error, activeId, consecutiveNetworkErrors);
+      const errorDecision = resolveOnlinePollErrorAction(
+        lastPhase,
+        error,
+        activeId,
+        consecutiveNetworkErrors,
+        15,
+        isAndroidMode.value ? 'android' : 'executable',
+      );
       if (errorDecision.action === 'wait_restart') {
         sessionStorage.setItem(receiptKey, errorDecision.receiptId);
         await waitForStart(errorDecision.receiptId);
@@ -258,11 +292,11 @@ async function load() {
       url.searchParams.delete('tao-update');
       window.history.replaceState(window.history.state, '', url.href);
     }
-    if (info.value.supported) {
+    if (onlineSupported.value) {
       loadReleases();
       try {
         const current = await fetchOnlineState();
-        if (['probing', 'downloading', 'verifying', 'restarting'].includes(current.phase)) {
+        if (['probing', 'downloading', 'verifying', 'restarting', 'installing'].includes(current.phase)) {
           onlineState.value = current;
           if (current.phase === 'restarting' && current.id) {
             sessionStorage.setItem(receiptKey, current.id);
@@ -270,6 +304,8 @@ async function load() {
           } else {
             await pollOnlineUpdate(current.id);
           }
+        } else if (current.phase === 'ready_to_install' && current.packageReady) {
+          onlineState.value = current;
         }
       } catch { /* Online update status is optional during initial load. */ }
     }
@@ -319,14 +355,18 @@ async function startOnlineUpdate() {
     : targetVersion;
 
   phase.value = 'confirm';
+  const confirmKey = isAndroidMode.value
+    ? (isDevSelected.value ? 'programUpdate.androidOnlineConfirmDev' : 'programUpdate.androidOnlineConfirm')
+    : (isDevSelected.value ? 'programUpdate.onlineConfirmDev' : 'programUpdate.onlineConfirm');
+  const confirmButtonText = t(isAndroidMode.value ? 'programUpdate.androidStartOnline' : 'programUpdate.startOnline');
   try {
     await ElMessageBox.confirm(
-      t(isDevSelected.value ? 'programUpdate.onlineConfirmDev' : 'programUpdate.onlineConfirm', {
+      t(confirmKey, {
         version: confirmTarget,
         source: chosenSourceLabel,
       }),
       t('programUpdate.confirmTitle'),
-      { type: 'warning', confirmButtonText: t('programUpdate.startOnline'), cancelButtonText: t('common.cancel') },
+      { type: 'warning', confirmButtonText, cancelButtonText: t('common.cancel') },
     );
   } catch {
     phase.value = 'idle';
@@ -355,6 +395,33 @@ async function startOnlineUpdate() {
       phase.value = 'error';
       message.value = error.response?.data?.msg || error.message;
       onlineState.value = null;
+    }
+  }
+}
+
+async function triggerAndroidInstall() {
+  if (busy.value || !androidPackageReady.value) return;
+  phase.value = 'idle';
+  message.value = '';
+  try {
+    const { data } = await axios.post(
+      endpoint + '/online/install',
+      {},
+      {
+        signal,
+        timeout: 20000,
+        headers: { 'X-TaoSync-Update': '1', 'Accept-Language': locale.value },
+      },
+    );
+    if (data.code !== 200 || !data.data?.id) {
+      throw new Error(data.msg || t('programUpdate.onlineFailed'));
+    }
+    onlineState.value = data.data;
+    await pollOnlineUpdate(data.data.id);
+  } catch (error) {
+    if (!signal.aborted) {
+      phase.value = 'error';
+      message.value = error.response?.data?.msg || error.message;
     }
   }
 }
@@ -438,18 +505,18 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
           class="deployment-alert"
           :description="t('programUpdate.container')"
         />
-        <p v-else-if="!info.supported" class="deployment-note">{{ t('programUpdate.unsupported') }}</p>
+        <p v-else-if="!onlineSupported && !manualSupported" class="deployment-note">{{ t('programUpdate.unsupported') }}</p>
       </div>
 
-      <div v-if="info.supported" class="update-panels">
-        <div class="update-panel online-panel">
+      <div v-if="onlineSupported || manualSupported" class="update-panels" :class="{ 'is-single': !(onlineSupported && manualSupported) }">
+        <div v-if="onlineSupported" class="update-panel online-panel">
           <div class="panel-header">
             <h3 class="panel-title"><el-icon aria-hidden="true"><Download /></el-icon>{{ t('programUpdate.onlineTitle') }}</h3>
             <el-button link size="small" :icon="Refresh" :loading="releasesLoading" :disabled="busy" @click="loadReleases">
               {{ t('programUpdate.refreshReleases') }}
             </el-button>
           </div>
-          <p class="panel-desc">{{ t('programUpdate.onlineDesc') }}</p>
+          <p class="panel-desc">{{ t(isAndroidMode ? 'programUpdate.androidOnlineDesc' : 'programUpdate.onlineDesc') }}</p>
 
           <div class="online-fields">
             <div class="online-field">
@@ -457,7 +524,8 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
               <el-select
                 id="update-version-select"
                 v-model="selectedVersion"
-                :disabled="busy || releasesLoading"
+                :disabled="busy || releasesLoading || (Boolean(releases) && !versionOptions.length)"
+                :placeholder="releases && !versionOptions.length ? t('programUpdate.noNewerVersion') : undefined"
                 :aria-label="t('programUpdate.versionLabel')"
                 class="full-select"
               >
@@ -485,7 +553,7 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
               <el-select
                 id="update-source-select"
                 v-model="selectedSource"
-                :disabled="busy || releasesLoading"
+                :disabled="busy || releasesLoading || (Boolean(releases) && !versionOptions.length)"
                 :aria-label="t('programUpdate.sourceLabel')"
                 class="full-select"
               >
@@ -523,6 +591,14 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
           />
 
           <p v-if="releasesError" class="panel-error">{{ releasesError }}</p>
+          <el-alert
+            v-else-if="releases && !versionOptions.length"
+            type="info"
+            :closable="false"
+            show-icon
+            class="panel-alert"
+            :description="t('programUpdate.noNewerVersionHint')"
+          />
           <p v-else-if="releases && !selectedVersionEntry" class="panel-hint">{{ t('programUpdate.noVersionForPlatform') }}</p>
           <p v-else-if="selectedVersionEntry && !selectedVersionEntry.sources?.length" class="panel-hint">{{ t('programUpdate.noSourceAvailable') }}</p>
 
@@ -534,6 +610,15 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
             </p>
           </div>
 
+          <el-alert
+            v-if="!onlineBusy && isAndroidMode && onlineState?.phase === 'ready_to_install' && onlineState?.message"
+            :type="androidInstallAlertType"
+            :closable="false"
+            show-icon
+            class="panel-alert"
+            :description="onlineState.message"
+          />
+
           <div class="panel-actions">
             <el-button
               v-if="onlineCanCancel"
@@ -544,18 +629,40 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
               {{ t('common.cancel') }}
             </el-button>
             <el-button
+              v-if="!onlineBusy && androidPackageReady"
+              type="success"
+              :icon="Upload"
+              :disabled="busy"
+              @click="triggerAndroidInstall"
+            >
+              {{ onlineState?.version
+                ? t('programUpdate.installNowVersion', { version: onlineState.version })
+                : t('programUpdate.installNow') }}
+            </el-button>
+            <el-button
+              v-if="!onlineBusy && androidPackageReady"
+              tag="a"
+              plain
+              :icon="Download"
+              :href="endpoint + '/online/package'"
+              :download="onlineState?.packageFilename || 'taoSync-update.apk'"
+              class="apk-download-link"
+            >
+              {{ t('programUpdate.downloadApk') }}
+            </el-button>
+            <el-button
               type="primary"
               :icon="Download"
               :loading="onlineBusy"
               :disabled="!canStartOnline"
               @click="startOnlineUpdate"
             >
-              {{ t('programUpdate.startOnline') }}
+              {{ t(isAndroidMode ? 'programUpdate.androidStartOnline' : 'programUpdate.startOnline') }}
             </el-button>
           </div>
         </div>
 
-        <div class="update-panel manual-panel">
+        <div v-if="manualSupported" class="update-panel manual-panel">
           <div class="panel-header">
             <h3 class="panel-title"><el-icon aria-hidden="true"><Upload /></el-icon>{{ t('programUpdate.manualTitle') }}</h3>
           </div>
@@ -563,6 +670,13 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
             <template #registry><a href="https://taoapi.dr34m.cn/" target="_blank" rel="noopener noreferrer">{{ t('programUpdate.registry') }}</a></template>
           </i18n-t>
           <p class="source-warning"><el-icon aria-hidden="true"><Warning /></el-icon><span>{{ t('programUpdate.source') }} <a href="https://github.com/dr34m-cn/taosync/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a></span></p>
+          <el-alert
+            type="warning"
+            :closable="false"
+            show-icon
+            class="panel-alert"
+            :description="t('programUpdate.manualDowngradeWarning')"
+          />
           <div class="update-controls">
             <el-upload :file-list="files" drag :auto-upload="false" :disabled="busy" :on-change="select" :on-remove="() => files = []">
               <el-icon :size="28" class="upload-icon" aria-hidden="true"><UploadFilled /></el-icon>
@@ -576,7 +690,7 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
         </div>
       </div>
 
-      <p v-else class="source-warning"><el-icon aria-hidden="true"><Warning /></el-icon><span>{{ t('programUpdate.source') }} <a href="https://github.com/dr34m-cn/taosync/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a></span></p>
+      <p v-if="!manualSupported" class="source-warning"><el-icon aria-hidden="true"><Warning /></el-icon><span>{{ t('programUpdate.source') }} <a href="https://github.com/dr34m-cn/taosync/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a></span></p>
     </div>
 
     <div role="status" aria-live="polite" class="update-status" :class="{ 'is-error': phase === 'error' || phase === 'rollback' }">
@@ -614,6 +728,8 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 .deployment-alert :deep(.el-alert__description),
 .panel-alert :deep(.el-alert__description) { margin-top: 0; font-size: 13px; line-height: 1.6; }
 .update-panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.update-panels.is-single { grid-template-columns: minmax(0, 1fr); }
+.apk-download-link { text-decoration: none; }
 .update-panel {
   min-width: 0;
   display: flex;

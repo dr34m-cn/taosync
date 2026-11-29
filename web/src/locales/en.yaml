@@ -693,6 +693,7 @@ programUpdate:
   onlineTitle: Online update
   manualTitle: Manual update
   onlineDesc: Choose a version and download source to update directly. The executable is verified before restarting.
+  androidOnlineDesc: Choose a version and download source to download the APK package. After verification, Android's installer opens automatically.
   refreshReleases: Refresh list
   versionLabel: Target version
   sourceLabel: Download source
@@ -703,11 +704,19 @@ programUpdate:
   autoSource: Auto-select source
   autoSourceHint: Fastest reachable
   startOnline: Start online update
+  androidStartOnline: Download and install
+  installNow: Install now
+  installNowVersion: Install {version}
+  downloadApk: Download APK
   onlineConfirm: Download and install {version} from "{source}"? TaoSync will restart and reload the page once verified. Save any unsaved settings first.
   onlineConfirmDev: Download and install {version} from "{source}"? TaoSync will restart and reload the page once verified. DEV builds are for experienced developers only and may contain serious bugs; regular users should not install them. Save any unsaved settings first.
+  androidOnlineConfirm: Download the {version} APK from "{source}" and open Android's installer after verification? TaoSync will close while Android installs the update. Save any unsaved settings first.
+  androidOnlineConfirmDev: Download the {version} APK from "{source}" and open Android's installer after verification? DEV builds are for experienced developers only and may contain serious bugs; regular users should not install them. Save any unsaved settings first.
   devWarning: DEV builds are for experienced developers only and may contain serious bugs. Regular users should not install them.
   alreadyCurrent: Already running {version}. No update needed.
   releasesError: Could not load available versions. Check your connection or use manual update.
+  noNewerVersion: No newer versions
+  noNewerVersionHint: No versions newer than the current version are available for online update.
   noVersionForPlatform: No online update package is available for this platform yet.
   noSourceAvailable: No online download source is available for the selected version. Use manual update instead.
   probing: Testing sources to pick the fastest reachable one…
@@ -717,19 +726,22 @@ programUpdate:
   online: You can install development, prerelease and stable builds listed for this platform in the {registry}.
   registry: trusted build registry
   container: Running in a Docker container. In-app updates survive container restarts, but recreating the container reverts to the selected image version and may downgrade TaoSync. Avoid recreating the container, or update by pulling a newer Docker image instead.
-  unsupported: For source and mobile deployments, use the original installation method to update.
+  unsupported: This deployment does not support in-app updates. Use the original installation method to update.
   source: 'Never upload an update file from an unknown source. Official downloads:'
+  manualDowngradeWarning: Manual updates are not version-restricted, but downgrading to an older version may cause unexpected issues. Back up your data first.
   drop: Drop an executable or release archive here or
   select: choose a file
   hint: .tar.gz and .zip archives must contain taoSync or taoSync.exe. The upload and the executable inside must each be 256 MiB or smaller.
   install: Update and restart
   confirmTitle: Confirm program update
-  confirm: Installing {name} will restart TaoSync and reload the page. Save any unsaved settings first.
+  confirm: Installing {name} will restart TaoSync and reload the page. Save any unsaved settings first. Downgrading to an older version may cause unexpected issues.
   readError: Could not read program status
   noReceipt: No update receipt was received
   fileSize: Select a non-empty executable or release archive no larger than 256 MiB.
   uploading: Uploading…
   verifying: Verifying executable…
+  androidVerifying: Verifying APK package…
+  androidInstalling: Package verified. Opening Android installer…
   restarting: File verified. Waiting for the service to restart…
   started: The new program has started. Reloading the page…
   rollback: The new program failed to start. The previous version was restored.

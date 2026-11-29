@@ -142,12 +142,23 @@ update_not_trusted: This file is not trusted. Download update packages only from
 local_path_protected: This local path is protected. Select a regular file or directory outside the application directory.
 update_wrong_arch: 'Architecture mismatch: this system is {system}, but the update package is {package}. Upload a package for the correct architecture.'
 update_already_running: This executable is already running
+update_downgrade_not_allowed: Online updates only allow upgrading to versions newer than the current version. Use manual update to downgrade, noting that downgrading may cause unexpected issues.
 update_version_unavailable: The selected version is not available for this platform. Refresh and try again.
 update_source_unavailable: The selected download source is unavailable. Refresh and try again.
 update_source_unreachable: Could not reach any download source. Check your connection or use manual update.
 update_download_failed: Failed to download the update package. Try again or choose another source.
 update_version_mismatch: The downloaded file does not match the selected version. Update aborted.
 update_cancelled: Online update canceled
+update_apk_invalid: The downloaded file is not a valid Android APK package. Update aborted.
+update_android_no_package: No verified APK update package is ready. Download one first.
+update_android_installing: Package verified. Opening the Android installer…
+update_android_prompted: The APK has been downloaded and verified, and the Android installer was launched. If no prompt appeared, tap "Install now" or download the APK manually.
+update_android_permission_required: Allow TaoSync to install unknown apps in Android Settings, then return and tap "Install now" to continue.
+update_android_background_blocked: The APK has been downloaded and verified, but Android blocked launching the installer from the background. Open the TaoSync app and tap "Install now", or download the APK manually.
+update_android_install_cancelled: System installation was canceled. The verified APK is kept so you can tap "Install now" anytime.
+update_android_installed: The new version has been installed.
+update_android_install_failed: Could not launch the Android installer. Tap "Install now" to retry or download the APK manually.
+update_android_install_failed_detail: "Installation failed: {detail}"
 alist_incomplete_directory_page: "Incomplete directory listing for {} (page {})."
 destination_paths_overlap: "A sync destination contains another destination in this job."
 move_target_hash_mismatch: "The existing content hash changed at the move destination: {}."
