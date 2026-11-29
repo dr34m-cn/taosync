@@ -4,7 +4,7 @@ from common.LNG import G
 from mapper import jobLinkMapper
 
 
-def create(req):
+def _validate_rule(req):
     source, targets = req.get('source'), req.get('targets')
     condition, minutes = req.get('condition'), req.get('minutes', 0)
     if type(source) is not int or not isinstance(targets, list) or not targets or any(
@@ -14,7 +14,20 @@ def create(req):
         raise ValueError(G('link_invalid_condition'))
     if type(minutes) is not int or not 0 <= minutes <= 2147483647:
         raise ValueError(G('link_invalid_delay'))
-    return jobLinkMapper.create(source, set(targets), condition, minutes)
+    return source, set(targets), condition, minutes
+
+
+def create(req):
+    source, targets, condition, minutes = _validate_rule(req)
+    return jobLinkMapper.create(source, targets, condition, minutes)
+
+
+def update(req):
+    link_id = req.get('id')
+    if type(link_id) is not int or link_id <= 0:
+        raise ValueError(G('link_not_found'))
+    source, targets, condition, minutes = _validate_rule(req)
+    return jobLinkMapper.update(link_id, source, targets, condition, minutes)
 
 
 def history(linkId, page):

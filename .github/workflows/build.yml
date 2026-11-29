@@ -714,6 +714,16 @@ jobs:
             echo "::error::未找到编译产物 APK"
             exit 1
           fi
+          python -c "import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    found = any(
+        b'Lcom/github/taosync/ApkInstaller;' in zf.read(name)
+        for name in zf.namelist()
+        if name.startswith('classes') and name.endswith('.dex')
+    )
+if not found:
+    sys.exit('ApkInstaller class missing from APK DEX')
+" "$apk_path"
           actual_sha256=$(LC_ALL=C keytool -printcert -jarfile "$apk_path" \
             | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1)
           echo "APK 签名证书 SHA256: ${actual_sha256:-unknown}"

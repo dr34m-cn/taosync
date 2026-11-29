@@ -67,6 +67,11 @@ class JobLinks(BaseHandler):
 
     @run_on_executor
     @handle_request
+    def put(self, req):
+        return jobLinks.update(req)
+
+    @run_on_executor
+    @handle_request
     def delete(self, req):
         if req.get('action') == 'clearAllLogs':
             jobLinkMapper.clear()

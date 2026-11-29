@@ -82,6 +82,7 @@ menu:
 jobLinks:
   title: "作业关联"
   add: "新增关联"
+  edit: "编辑关联"
   logs: "调度日志"
   clearAll: "清空所有调度日志"
   empty: "暂无作业关联"
@@ -109,16 +110,38 @@ jobLinks:
   executed: "已执行目标作业"
   skipped: "因目标作业执行中跳过"
   failed: "调度失败"
-  back: "返回关联列表"
+  back: "返回总览"
   save: "保存关联"
   close: "关闭"
   added: "已添加作业关联"
+  updated: "已更新作业关联"
   removed: "已删除关联"
   cleared: "已清空调度日志"
   confirmTitle: "确认操作"
   confirmRemove: "删除此关联、调度日志及尚未执行的调度？"
   confirmClear: "清空此关联的调度日志？"
   confirmClearAll: "清空所有关联的调度日志？"
+  overviewSummary: "涉及 {nodes} 个作业 · {rules} 条关联规则"
+  overviewHint: "悬停或点击作业可高亮上下游链路，点击作业或连线可编辑、删除规则或查看调度日志"
+  delayedLegend: "延迟执行"
+  shortFinished: "完成"
+  shortSuccess: "成功"
+  shortImmediate: "立即"
+  shortMinutes: "+{minutes}分"
+  ruleCountBadge: "{count} 条规则"
+  ruleTargets: "该规则目标"
+  roleRoot: "触发源"
+  roleRelay: "中继"
+  roleLeaf: "目标"
+  upstream: "上游触发"
+  downstream: "下游执行"
+  noUpstream: "无上游触发"
+  noDownstream: "无下游执行"
+  clearSelection: "清除选中"
+  zoomIn: "放大"
+  zoomOut: "缩小"
+  zoomReset: "重置缩放"
+  zoomFit: "适应视图"
 jobGroups:
   title: "分组管理"
   all: "全部"
@@ -696,6 +719,7 @@ programUpdate:
   onlineDesc: 选择版本与下载源直接在线更新，下载完成后将自动校验可执行文件并重启服务。
   androidOnlineDesc: 选择版本与下载源直接下载 APK 安装包，校验通过后将自动拉起安卓系统安装界面。
   refreshReleases: 刷新列表
+  previewChannel: 尝鲜版
   versionLabel: 目标版本
   sourceLabel: 更新源
   latestStable: 最新正式版

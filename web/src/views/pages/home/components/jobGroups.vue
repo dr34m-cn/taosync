@@ -10,7 +10,8 @@ defineProps({
 });
 
 const emit = defineEmits(["changed"]);
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const operateColumnWidth = computed(() => (String(locale.value || "").toLowerCase().startsWith("zh") ? 268 : 308));
 
 const visible = ref(false);
 const busy = ref(false);
@@ -233,7 +234,7 @@ defineExpose({ open });
         </div>
 
         <el-table :data="groups" row-key="id" stripe :empty-text="t('jobGroups.empty')" max-height="50vh">
-          <el-table-column :label="t('jobGroups.name')" min-width="180">
+          <el-table-column :label="t('jobGroups.name')" min-width="130" show-overflow-tooltip>
             <template #default="{ row }">
               <el-input
                 v-if="editingId === row.id"
@@ -247,12 +248,12 @@ defineExpose({ open });
               <span v-else>{{ row.name }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('jobGroups.jobCount')" width="110" align="center">
+          <el-table-column :label="t('jobGroups.jobCount')" width="96" align="center">
             <template #default="{ row }">
               <el-tag size="small" type="info" effect="plain">{{ row.jobCount }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('common.operate')" width="240">
+          <el-table-column :label="t('common.operate')" :width="operateColumnWidth">
             <template #default="{ row }">
               <div class="tools">
                 <template v-if="editingId === row.id">
@@ -370,12 +371,14 @@ defineExpose({ open });
 .tools {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 10px;
 }
 
 .tools .el-button {
   margin-left: 0;
+  flex-shrink: 0;
 }
 
 .summary-note {

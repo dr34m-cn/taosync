@@ -82,6 +82,7 @@ menu:
 jobLinks:
   title: "Job links"
   add: "Add link"
+  edit: "Edit link"
   logs: "Dispatch log"
   clearAll: "Clear all dispatch logs"
   empty: "No job links"
@@ -109,16 +110,38 @@ jobLinks:
   executed: "Target job started"
   skipped: "Skipped: target already running"
   failed: "Dispatch failed"
-  back: "Back to job links"
+  back: "Back to overview"
   save: "Save link"
   close: "Close"
   added: "Job link added"
+  updated: "Job link updated"
   removed: "Job link deleted"
   cleared: "Dispatch logs cleared"
   confirmTitle: "Confirm action"
   confirmRemove: "Delete this link, its logs and its pending dispatches?"
   confirmClear: "Clear the dispatch log for this link?"
   confirmClearAll: "Clear dispatch logs for all job links?"
+  overviewSummary: "{nodes} linked jobs · {rules} link rules"
+  overviewHint: "Hover or click a job to highlight its chain; click a job or link to edit, delete, or view dispatch logs"
+  delayedLegend: "Delayed"
+  shortFinished: "Done"
+  shortSuccess: "Success"
+  shortImmediate: "Now"
+  shortMinutes: "+{minutes}m"
+  ruleCountBadge: "{count} rules"
+  ruleTargets: "Rule targets"
+  roleRoot: "Trigger"
+  roleRelay: "Chain"
+  roleLeaf: "Target"
+  upstream: "Triggered by"
+  downstream: "Then runs"
+  noUpstream: "None"
+  noDownstream: "None"
+  clearSelection: "Clear selection"
+  zoomIn: "Zoom in"
+  zoomOut: "Zoom out"
+  zoomReset: "Reset zoom"
+  zoomFit: "Fit to view"
 jobGroups:
   title: "Job Groups"
   all: "All"
@@ -696,6 +719,7 @@ programUpdate:
   onlineDesc: Choose a version and download source to update directly. The executable is verified before restarting.
   androidOnlineDesc: Choose a version and download source to download the APK package. After verification, Android's installer opens automatically.
   refreshReleases: Refresh list
+  previewChannel: Preview builds
   versionLabel: Target version
   sourceLabel: Download source
   latestStable: Latest official release

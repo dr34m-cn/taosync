@@ -126,12 +126,83 @@ def read_install_state(expected_id=None, env=None):
     }
 
 
-def _resolve_android_bridge():
-    from jnius import autoclass
+_CACHED_BRIDGE_CLASSES = None
 
-    activity = getattr(autoclass('org.kivy.android.PythonActivity'), 'mActivity', None)
-    service = getattr(autoclass('org.kivy.android.PythonService'), 'mService', None)
-    installer = autoclass('com.github.taosync.ApkInstaller')
+
+class _ReflectiveApkInstaller:
+    """Invoke ApkInstaller via Context.getClassLoader().loadClass() when JNI FindClass
+    runs on a thread whose class loader cannot see packaged app DEX classes."""
+
+    def __init__(self, java_class, context_cls, string_cls, caster=None):
+        self._java_class = java_class
+        self._context_cls = context_cls
+        self._string_cls = string_cls
+        self._caster = caster
+
+    @classmethod
+    def from_context(cls, ctx, autoclass_fn=None, cast_fn=None):
+        if autoclass_fn is None or cast_fn is None:
+            from jnius import autoclass as _autoclass, cast as _cast
+            if autoclass_fn is None:
+                autoclass_fn = _autoclass
+            if cast_fn is None:
+                cast_fn = _cast
+        loader = ctx.getClassLoader()
+        if loader is None:
+            raise RuntimeError('Android ClassLoader unavailable')
+        java_class = loader.loadClass('com.github.taosync.ApkInstaller')
+        java_lang_class = autoclass_fn('java.lang.Class')
+        context_cls = java_lang_class.forName('android.content.Context')
+        string_cls = java_lang_class.forName('java.lang.String')
+        return cls(java_class, context_cls, string_cls, caster=cast_fn)
+
+    def _invoke_static(self, name, *args):
+        param_types = [self._context_cls] + [self._string_cls] * (len(args) - 1)
+        method = self._java_class.getMethod(name, param_types)
+        if not hasattr(method, 'invoke') and self._caster is not None:
+            method = self._caster('java.lang.reflect.Method', method)
+        try:
+            return method.invoke(None, *args)
+        except Exception:
+            return method.invoke(None, list(args))
+
+    def installApk(self, context, apk_path, request_id, state_path):
+        return self._invoke_static('installApk', context, apk_path, request_id, state_path)
+
+    def requestInstallFromService(self, service_context, apk_path, request_id, state_path):
+        return self._invoke_static('requestInstallFromService', service_context, apk_path, request_id, state_path)
+
+
+def _load_android_classes():
+    global _CACHED_BRIDGE_CLASSES
+    if _CACHED_BRIDGE_CLASSES is not None:
+        return _CACHED_BRIDGE_CLASSES
+
+    from jnius import autoclass, cast
+
+    py_activity = autoclass('org.kivy.android.PythonActivity')
+    py_service = autoclass('org.kivy.android.PythonService')
+    try:
+        installer = autoclass('com.github.taosync.ApkInstaller')
+    except Exception:
+        ctx = getattr(py_activity, 'mActivity', None) or getattr(py_service, 'mService', None)
+        if ctx is None:
+            raise
+        installer = _ReflectiveApkInstaller.from_context(ctx, autoclass_fn=autoclass, cast_fn=cast)
+
+    _CACHED_BRIDGE_CLASSES = (py_activity, py_service, installer)
+    return _CACHED_BRIDGE_CLASSES
+
+
+def preload_android_bridge():
+    """Preload pyjnius classes on the main Java/JNI thread so later calls avoid system-classloader lookup."""
+    return _load_android_classes()
+
+
+def _resolve_android_bridge():
+    py_activity, py_service, installer = _load_android_classes()
+    activity = getattr(py_activity, 'mActivity', None)
+    service = getattr(py_service, 'mService', None)
     return activity, service, installer
 
 
@@ -154,8 +225,10 @@ async def trigger_install(apk_path, request_id, env=None):
     state_file = install_state_path(env=env)
     state_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
+    # Resolve pyjnius classes directly on the event-loop (main) thread so JNI FindClass
+    # uses the APK's PathClassLoader rather than a worker thread's system class loader.
     try:
-        activity, service, installer = await asyncio.to_thread(_resolve_android_bridge)
+        activity, service, installer = _resolve_android_bridge()
     except Exception as exc:
         return {'status': 'failed', 'message': str(exc)}
 
@@ -163,7 +236,10 @@ async def trigger_install(apk_path, request_id, env=None):
     state_str = str(state_file)
 
     if activity is not None:
-        outcome = await asyncio.to_thread(installer.installApk, activity, apk_str, request_id, state_str)
+        try:
+            outcome = await asyncio.to_thread(installer.installApk, activity, apk_str, request_id, state_str)
+        except Exception as exc:
+            return {'status': 'failed', 'message': str(exc)}
         if outcome == 'permission_required':
             return {'status': 'permission_required', 'message': ''}
         if outcome == 'failed':
@@ -175,7 +251,10 @@ async def trigger_install(apk_path, request_id, env=None):
     if service is None:
         return {'status': 'failed', 'message': 'Android context unavailable'}
 
-    await asyncio.to_thread(installer.requestInstallFromService, service, apk_str, request_id, state_str)
+    try:
+        installer.requestInstallFromService(service, apk_str, request_id, state_str)
+    except Exception as exc:
+        return {'status': 'failed', 'message': str(exc)}
     handoff = await _wait_for_state(
         request_id,
         FINAL_OR_PROMPTED_STATES | {'accepted'},
@@ -193,7 +272,10 @@ async def trigger_install(apk_path, request_id, env=None):
         )
         return settled or {'status': 'prompted', 'message': ''}
 
-    outcome = await asyncio.to_thread(installer.installApk, service, apk_str, request_id, state_str)
+    try:
+        outcome = await asyncio.to_thread(installer.installApk, service, apk_str, request_id, state_str)
+    except Exception as exc:
+        return {'status': 'failed', 'message': str(exc)}
     if outcome == 'permission_required':
         return {'status': 'permission_required', 'message': ''}
     if outcome == 'failed':

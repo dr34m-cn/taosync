@@ -4,6 +4,7 @@ link_select_jobs: Select a trigger job and at least one target job
 link_invalid_condition: Select a valid completion condition
 link_invalid_delay: The delay must be a non-negative whole number of minutes within the allowed range
 link_job_missing: A selected job no longer exists
+link_not_found: Job link rule not found
 link_cycle: Job links cannot form a cycle
 link_target_disabled: The target job is disabled or has been deleted
 link_updating: An application update is in progress

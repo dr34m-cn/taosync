@@ -2,14 +2,15 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Back, Clock, Delete, Link, Plus, Refresh } from '@element-plus/icons-vue';
-import { addJobLink, deleteJobLinkData, getJobLinks } from '@/api/job';
+import { Back, Delete, Link, Plus, Refresh } from '@element-plus/icons-vue';
+import { addJobLink, deleteJobLinkData, getJobLinks, updateJobLink } from '@/api/job';
 import { parseTime } from '@/utils/utils';
+import JobLinkGraph from './jobLinkGraph.vue';
 
 defineProps({ size: String });
 const { t } = useI18n();
-const visible = ref(false), busy = ref(false), view = ref('list');
-const rules = ref([]), jobs = ref([]), active = ref(null);
+const visible = ref(false), busy = ref(false), view = ref('overview');
+const rules = ref([]), jobs = ref([]), active = ref(null), editingId = ref(null);
 const page = ref(1), logs = ref({ rows: [], count: 0 });
 const defaults = () => ({ source: null, targets: [], condition: 'finished', delayed: false, minutes: 5 });
 const form = ref(defaults());
@@ -19,6 +20,18 @@ const condition = value => value === 'success' ? t('jobLinks.success') : t('jobL
 const results = { executed: 'success', skipped: 'warning', failed: 'danger' };
 const valid = computed(() => form.value.source && form.value.targets.length && (!form.value.delayed ||
   (Number.isInteger(form.value.minutes) && form.value.minutes > 0 && form.value.minutes <= 2147483647)));
+
+const dialogTitle = computed(() => {
+  if (view.value === 'form') return editingId.value ? t('jobLinks.edit') : t('jobLinks.add');
+  if (view.value === 'logs') return t('jobLinks.logs');
+  return t('jobLinks.title');
+});
+
+const dialogWidth = computed(() => {
+  if (view.value === 'form') return 'min(700px, 94vw)';
+  if (view.value === 'logs') return 'min(960px, 94vw)';
+  return 'min(1080px, 96vw)';
+});
 
 async function run(action) {
   if (busy.value) return;
@@ -32,21 +45,41 @@ async function loadRules() {
   jobs.value = data.jobs;
 }
 function open() {
-  view.value = 'list';
+  view.value = 'overview';
+  editingId.value = null;
   visible.value = true;
   run(loadRules);
 }
 function newRule() {
+  editingId.value = null;
   form.value = defaults();
-  view.value = 'add';
+  view.value = 'form';
+}
+function editRule(rule) {
+  editingId.value = rule.id;
+  form.value = {
+    source: rule.source,
+    targets: [...(rule.targets || [])],
+    condition: rule.condition === 'success' ? 'success' : 'finished',
+    delayed: Number(rule.minutes) > 0,
+    minutes: Number(rule.minutes) > 0 ? Number(rule.minutes) : 5,
+  };
+  view.value = 'form';
 }
 function save() {
   if (!valid.value) return;
   run(async () => {
-    const { source, targets, condition, delayed, minutes } = form.value;
-    await addJobLink({ source, targets, condition, minutes: delayed ? minutes : 0 });
-    view.value = 'list';
-    ElMessage.success(t('jobLinks.added'));
+    const { source, targets, condition: cond, delayed, minutes } = form.value;
+    const payload = { source, targets, condition: cond, minutes: delayed ? minutes : 0 };
+    if (editingId.value) {
+      await updateJobLink({ id: editingId.value, ...payload });
+      ElMessage.success(t('jobLinks.updated'));
+    } else {
+      await addJobLink(payload);
+      ElMessage.success(t('jobLinks.added'));
+    }
+    editingId.value = null;
+    view.value = 'overview';
     await loadRules();
   });
 }
@@ -77,30 +110,24 @@ async function discard(action, id) {
 
 <template>
   <el-button type="primary" :size="size" :icon="Link" @click="open">{{ t('jobLinks.title') }}</el-button>
-  <el-dialog v-model="visible" append-to-body :width="view === 'add' ? 'min(700px, 94vw)' : 'min(960px, 94vw)'" top="6vh"
-    :title="{ list: t('jobLinks.title'), add: t('jobLinks.add'), logs: t('jobLinks.logs') }[view]">
+  <el-dialog v-model="visible" append-to-body :width="dialogWidth" top="6vh" :title="dialogTitle">
     <div v-loading="busy" class="link-content" :aria-busy="busy">
-      <template v-if="view === 'list'">
+      <template v-if="view === 'overview'">
         <div class="toolbar">
           <el-button type="primary" :icon="Plus" @click="newRule">{{ t('jobLinks.add') }}</el-button>
           <el-button type="warning" :icon="Delete" :disabled="!rules.length" @click="discard('clearAllLogs')">{{ t('jobLinks.clearAll') }}</el-button>
         </div>
-        <el-table :data="rules" row-key="id" stripe :empty-text="t('jobLinks.empty')" max-height="56vh">
-          <el-table-column :label="t('jobLinks.source')" min-width="145"><template #default="{ row }">{{ label(row.source) }}</template></el-table-column>
-          <el-table-column :label="t('jobLinks.condition')" width="130"><template #default="{ row }">{{ condition(row.condition) }}</template></el-table-column>
-          <el-table-column :label="t('jobLinks.timing')" min-width="145"><template #default="{ row }">{{ row.minutes ? t('jobLinks.afterMinutes', { minutes: row.minutes }) : t('jobLinks.immediate') }}</template></el-table-column>
-          <el-table-column :label="t('jobLinks.targets')" min-width="155"><template #default="{ row }">
-            <div class="targets"><el-tag v-for="id in row.targets" :key="id" effect="plain">{{ label(id) }}</el-tag></div>
-          </template></el-table-column>
-          <el-table-column :label="t('common.operate')" width="190"><template #default="{ row }">
-            <div class="tools"><el-button link type="primary" :icon="Clock" @click="showLogs(row)">{{ t('jobLinks.logs') }}</el-button>
-              <el-button link type="danger" :icon="Delete" @click="discard('remove', row.id)">{{ t('jobLinks.remove') }}</el-button></div>
-          </template></el-table-column>
-        </el-table>
+        <JobLinkGraph
+          :rules="rules"
+          :jobs="jobs"
+          @edit-rule="editRule"
+          @view-logs="showLogs"
+          @remove-rule="rule => discard('remove', rule.id)"
+        />
       </template>
-      <el-form v-else-if="view === 'add'" label-position="top" @submit.prevent="save">
+      <el-form v-else-if="view === 'form'" label-position="top" @submit.prevent="save">
         <el-form-item :label="t('jobLinks.source')"><el-select v-model="form.source" filterable :placeholder="t('jobLinks.selectSource')"
-          @change="id => form.targets = form.targets.filter(t => t !== id)">
+          @change="id => form.targets = form.targets.filter(targetId => targetId !== id)">
           <el-option v-for="j in jobs" :key="j.id" :label="label(j.id)" :value="j.id" />
         </el-select></el-form-item>
         <el-form-item :label="t('jobLinks.condition')"><el-radio-group v-model="form.condition">
@@ -132,19 +159,18 @@ async function discard(action, id) {
       </template>
     </div>
     <template #footer>
-      <el-button v-if="view !== 'list'" :disabled="busy" :icon="Back" @click="view = 'list'">{{ t('jobLinks.back') }}</el-button>
-      <el-button v-if="view === 'add'" type="primary" :disabled="!valid" :loading="busy" @click="save">{{ t('jobLinks.save') }}</el-button>
-      <el-button v-if="view === 'list'" @click="visible = false">{{ t('jobLinks.close') }}</el-button>
+      <el-button v-if="view !== 'overview'" :disabled="busy" :icon="Back" @click="view = 'overview'">{{ t('jobLinks.back') }}</el-button>
+      <el-button v-if="view === 'form'" type="primary" :disabled="!valid" :loading="busy" @click="save">{{ t('jobLinks.save') }}</el-button>
+      <el-button v-if="view === 'overview'" @click="visible = false">{{ t('jobLinks.close') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <style scoped>
-.link-content { max-height: 66vh; overflow-y: auto; overflow-wrap: anywhere; }
-.toolbar, .targets, .tools, .minutes { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.link-content { max-height: 70vh; overflow-y: auto; overflow-wrap: anywhere; }
+.toolbar, .minutes { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .toolbar { margin-bottom: 12px; }
-.toolbar .el-button, .tools .el-button { margin-left: 0; }
-.targets .el-tag { max-width: 100%; height: auto; white-space: normal; }
+.toolbar .el-button { margin-left: 0; }
 .result-tag { height: auto; max-width: 100%; white-space: normal; }
 .log-tools { margin-top: 12px; }
 .minutes { margin-left: 8px; }

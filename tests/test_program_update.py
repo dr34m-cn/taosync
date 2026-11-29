@@ -4,6 +4,7 @@ import io
 import json
 import os
 import runpy
+import sys
 import tarfile
 import tempfile
 import threading
@@ -1346,6 +1347,127 @@ class AndroidUpdaterBridgeTest(unittest.IsolatedAsyncioTestCase):
             res = await androidUpdater.trigger_install(apk, 'req-fallback', env=env)
         self.assertEqual(res['status'], 'permission_required')
         self.assertEqual(calls, [('broadcast', 'req-fallback'), ('direct', 'fake-service', 'req-fallback')])
+
+    async def test_trigger_install_resolves_bridge_on_event_loop_thread(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        files_dir = root / 'files'
+        app_dir = files_dir / 'app'
+        app_dir.mkdir(parents=True)
+        env = {'ANDROID_PRIVATE': str(files_dir), 'ANDROID_ARGUMENT': str(app_dir)}
+        apk = androidUpdater.staged_apk_path(env=env)
+        apk.parent.mkdir(parents=True, exist_ok=True)
+        apk.write_bytes(release_archive('zip', ('AndroidManifest.xml', b'manifest')))
+
+        caller_tid = threading.get_ident()
+        observed_tids = []
+
+        class FakeInstaller:
+            @staticmethod
+            def requestInstallFromService(service, apk_path, request_id, state_path):
+                observed_tids.append(('broadcast', threading.get_ident()))
+                Path(state_path).write_text(
+                    json.dumps({'id': request_id, 'status': 'prompted', 'message': ''}),
+                    encoding='utf-8',
+                )
+
+            @staticmethod
+            def installApk(ctx, apk_path, request_id, state_path):
+                return 'committed'
+
+        def fake_resolve():
+            observed_tids.append(('resolve', threading.get_ident()))
+            return None, 'fake-service', FakeInstaller
+
+        with patch.object(androidUpdater, '_resolve_android_bridge', side_effect=fake_resolve), \
+                patch.object(androidUpdater, 'ACTIVITY_HANDOFF_TIMEOUT', 0.2), \
+                patch.object(androidUpdater, 'INSTALL_POLL_INTERVAL', 0.02):
+            res = await androidUpdater.trigger_install(apk, 'req-main-thread', env=env)
+
+        self.assertEqual(res['status'], 'prompted')
+        self.assertEqual(observed_tids, [('resolve', caller_tid), ('broadcast', caller_tid)])
+
+    def test_preload_caches_classes_and_context_classloader_fallback(self):
+        import types
+
+        self.addCleanup(setattr, androidUpdater, '_CACHED_BRIDGE_CLASSES', None)
+        androidUpdater._CACHED_BRIDGE_CLASSES = None
+
+        invoked = []
+
+        class FakeMethod:
+            def __init__(self, name):
+                self._name = name
+
+            def invoke(self, target, *args):
+                invoked.append((self._name, target, args))
+                return 'committed' if self._name == 'installApk' else None
+
+        class FakeJavaClass:
+            def getMethod(self, name, param_types):
+                if len(param_types) != 4:
+                    raise ValueError('bad param count')
+                return FakeMethod(name)
+
+        class FakeClassLoader:
+            def loadClass(self, name):
+                if name != 'com.github.taosync.ApkInstaller':
+                    raise RuntimeError('unexpected class ' + name)
+                return FakeJavaClass()
+
+        class FakeService:
+            def getClassLoader(self):
+                return FakeClassLoader()
+
+        class FakePythonActivity:
+            mActivity = None
+
+        class FakePythonService:
+            mService = FakeService()
+
+        class FakeJavaLangClass:
+            @staticmethod
+            def forName(name):
+                return f'Class<{name}>'
+
+        autoclass_calls = []
+
+        def fake_autoclass(name):
+            autoclass_calls.append(name)
+            if name == 'org.kivy.android.PythonActivity':
+                return FakePythonActivity
+            if name == 'org.kivy.android.PythonService':
+                return FakePythonService
+            if name == 'java.lang.Class':
+                return FakeJavaLangClass
+            if name == 'com.github.taosync.ApkInstaller':
+                raise RuntimeError(
+                    'JVM exception occurred: Didn\'t find class "com.github.taosync.ApkInstaller" '
+                    'on path: DexPathList[[directory "."]] java.lang.ClassNotFoundException'
+                )
+            raise RuntimeError('unknown class ' + name)
+
+        fake_jnius = types.SimpleNamespace(autoclass=fake_autoclass, cast=lambda _cls, obj: obj)
+        with patch.dict(sys.modules, {'jnius': fake_jnius}):
+            activity, service, installer = androidUpdater._resolve_android_bridge()
+            self.assertIsNone(activity)
+            self.assertIs(service, FakePythonService.mService)
+            installer.requestInstallFromService(service, '/apk', 'req-1', '/state')
+            self.assertEqual(installer.installApk(service, '/apk', 'req-1', '/state'), 'committed')
+
+            # Second resolution uses the cached classes without re-invoking autoclass.
+            call_count_before = len(autoclass_calls)
+            activity2, service2, installer2 = androidUpdater._resolve_android_bridge()
+            self.assertIs(service2, service)
+            self.assertIs(installer2, installer)
+            self.assertEqual(len(autoclass_calls), call_count_before)
+
+        self.assertEqual(
+            invoked,
+            [
+                ('requestInstallFromService', None, (FakePythonService.mService, '/apk', 'req-1', '/state')),
+                ('installApk', None, (FakePythonService.mService, '/apk', 'req-1', '/state')),
+            ],
+        )
 
 
 class VersionComparisonTest(unittest.TestCase):

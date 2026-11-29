@@ -24,6 +24,10 @@ export function addJobLink(data) {
   return request({ url: '/job/links', method: 'post', data, headers: { isMask: false } });
 }
 
+export function updateJobLink(data) {
+  return request({ url: '/job/links', method: 'put', data, headers: { isMask: false } });
+}
+
 export function deleteJobLinkData(data) {
   return request({ url: '/job/links', method: 'delete', data, headers: { isMask: false } });
 }

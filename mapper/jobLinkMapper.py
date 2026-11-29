@@ -34,6 +34,28 @@ def overview():
         return {'jobs': jobs, 'rules': list(rules.values())}
 
 
+def _assert_no_cycle(conn, source, targets, exclude_link_id=None):
+    # Following existing edges from any proposed target must never reach the source.
+    edges = {}
+    if exclude_link_id is None:
+        rows = conn.execute('select source,target from job_link join job_link_target on id=linkId')
+    else:
+        rows = conn.execute(
+            'select source,target from job_link join job_link_target on id=linkId where id!=?',
+            (exclude_link_id,),
+        )
+    for a, b in rows:
+        edges.setdefault(a, []).append(b)
+    seen, todo = set(), list(targets)
+    while todo:
+        node = todo.pop()
+        if node == source:
+            raise ValueError(G('link_cycle'))
+        if node not in seen:
+            seen.add(node)
+            todo.extend(edges.get(node, ()))
+
+
 @sqlBase.connect_sql
 def create(conn, source, targets, condition, minutes):
     with conn:
@@ -41,22 +63,37 @@ def create(conn, source, targets, condition, minutes):
         jobs = {row[0] for row in conn.execute('select id from job')}
         if not {source, *targets} <= jobs:
             raise ValueError(G('link_job_missing'))
-        # Following existing edges from any proposed target must never reach the source.
-        edges = {}
-        for a, b in conn.execute('select source,target from job_link join job_link_target on id=linkId'):
-            edges.setdefault(a, []).append(b)
-        seen, todo = set(), list(targets)
-        while todo:
-            node = todo.pop()
-            if node == source:
-                raise ValueError(G('link_cycle'))
-            if node not in seen:
-                seen.add(node)
-                todo.extend(edges.get(node, ()))
+        _assert_no_cycle(conn, source, targets)
         link = conn.execute('insert into job_link(source,condition,minutes) values (?,?,?)',
                             (source, condition, minutes)).lastrowid
         conn.executemany('insert into job_link_target values (?,?)', [(link, target) for target in targets])
         return link
+
+
+@sqlBase.connect_sql
+def update(conn, linkId, source, targets, condition, minutes):
+    with conn:
+        conn.execute('begin immediate')
+        existing = conn.execute('select source from job_link where id=?', (linkId,)).fetchone()
+        if not existing:
+            raise ValueError(G('link_not_found'))
+        jobs = {row[0] for row in conn.execute('select id from job')}
+        if not {source, *targets} <= jobs:
+            raise ValueError(G('link_job_missing'))
+        _assert_no_cycle(conn, source, targets, exclude_link_id=linkId)
+        conn.execute('update job_link set source=?, condition=?, minutes=? where id=?',
+                     (source, condition, minutes, linkId))
+        conn.execute('delete from job_link_target where linkId=?', (linkId,))
+        conn.executemany('insert into job_link_target values (?,?)', [(linkId, target) for target in targets])
+        if existing[0] != source:
+            conn.execute('delete from job_dispatch where linkId=? and result is null', (linkId,))
+        else:
+            placeholders = ','.join('?' for _ in targets)
+            conn.execute(
+                f'delete from job_dispatch where linkId=? and result is null and target not in ({placeholders})',
+                (linkId, *targets),
+            )
+        return linkId
 
 
 @sqlBase.connect_sql

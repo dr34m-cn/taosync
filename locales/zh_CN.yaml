@@ -4,6 +4,7 @@ link_select_jobs: 请选择条件作业和至少一个目标作业
 link_invalid_condition: 请选择有效的完成条件
 link_invalid_delay: 等待分钟数必须是有效范围内的非负整数
 link_job_missing: 所选作业已不存在
+link_not_found: 作业关联规则不存在
 link_cycle: 不能创建循环作业关联
 link_target_disabled: 目标作业已禁用或已删除
 link_updating: 程序正在更新

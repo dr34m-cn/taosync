@@ -55,19 +55,29 @@ export function isNewerVersion(candidate, current = '') {
   return cmp !== null && cmp > 0;
 }
 
-function getNewerVersions(releases, currentVersion = '') {
-  const versions = Array.isArray(releases?.versions) ? releases.versions : [];
-  const current = String(currentVersion || releases?.currentVersion || '').trim();
-  return versions.filter(item => isNewerVersion(item?.version, current));
+export function isDevVersionEntry(item) {
+  if (!item) return false;
+  if (item.channel === 'dev') return true;
+  const parsed = parseVersion(item.version);
+  return Boolean(parsed && !parsed.isStable);
 }
 
-export function buildVersionOptions(releases, currentVersion = '') {
-  const versions = getNewerVersions(releases, currentVersion);
+function getNewerVersions(releases, currentVersion = '', { includeDev = false } = {}) {
+  const versions = Array.isArray(releases?.versions) ? releases.versions : [];
+  const current = String(currentVersion || releases?.currentVersion || '').trim();
+  return versions.filter(item => {
+    if (!includeDev && isDevVersionEntry(item)) return false;
+    return isNewerVersion(item?.version, current);
+  });
+}
+
+export function buildVersionOptions(releases, currentVersion = '', options = {}) {
+  const versions = getNewerVersions(releases, currentVersion, options);
   const latestAvailable = Boolean(releases?.latestAvailable);
   const latestEntry = versions.find(item => item.isLatestStable) || null;
-  const options = [];
+  const optionList = [];
   if (latestEntry) {
-    options.push({
+    optionList.push({
       value: LATEST_STABLE_OPTION,
       isLatestOption: true,
       version: latestEntry.version,
@@ -79,7 +89,7 @@ export function buildVersionOptions(releases, currentVersion = '') {
     });
   }
   for (const item of versions) {
-    options.push({
+    optionList.push({
       value: item.version,
       isLatestOption: false,
       version: item.version,
@@ -91,11 +101,11 @@ export function buildVersionOptions(releases, currentVersion = '') {
       sources: Array.isArray(item.sources) ? item.sources : [],
     });
   }
-  return options;
+  return optionList;
 }
 
-export function resolveSelectedVersionEntry(releases, selectedVersion = LATEST_STABLE_OPTION, currentVersion = '') {
-  const versions = getNewerVersions(releases, currentVersion);
+export function resolveSelectedVersionEntry(releases, selectedVersion = LATEST_STABLE_OPTION, currentVersion = '', options = {}) {
+  const versions = getNewerVersions(releases, currentVersion, options);
   if (!selectedVersion || selectedVersion === LATEST_STABLE_OPTION) {
     return versions.find(item => item.isLatestStable) || null;
   }
@@ -172,8 +182,8 @@ export function resolveOnlinePollErrorAction(
   return { action: 'error' };
 }
 
-export function buildSourceOptions(releases, selectedVersion = LATEST_STABLE_OPTION, currentVersion = '') {
-  const entry = resolveSelectedVersionEntry(releases, selectedVersion, currentVersion);
+export function buildSourceOptions(releases, selectedVersion = LATEST_STABLE_OPTION, currentVersion = '', options = {}) {
+  const entry = resolveSelectedVersionEntry(releases, selectedVersion, currentVersion, options);
   const sources = Array.isArray(entry?.sources) ? entry.sources : [];
   return [
     { value: AUTO_SOURCE_OPTION, isAutoOption: true, id: AUTO_SOURCE_OPTION },
@@ -181,12 +191,12 @@ export function buildSourceOptions(releases, selectedVersion = LATEST_STABLE_OPT
   ];
 }
 
-export function reconcileSelectedSource(releases, selectedVersion, currentSource, currentVersion = '') {
+export function reconcileSelectedSource(releases, selectedVersion, currentSource, currentVersion = '', options = {}) {
   if (!currentSource || currentSource === AUTO_SOURCE_OPTION) {
     return AUTO_SOURCE_OPTION;
   }
-  const options = buildSourceOptions(releases, selectedVersion, currentVersion);
-  return options.some(item => item.value === currentSource) ? currentSource : AUTO_SOURCE_OPTION;
+  const sourceList = buildSourceOptions(releases, selectedVersion, currentVersion, options);
+  return sourceList.some(item => item.value === currentSource) ? currentSource : AUTO_SOURCE_OPTION;
 }
 
 export function formatSourceLabel(source, locale = 'zh-CN') {

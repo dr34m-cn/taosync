@@ -68,19 +68,26 @@ test('parseVersion and compareVersions follow TaoSync stable and DEV build order
   assert.equal(isNewerVersion('v0.5.3-dev-build9', 'v0.5.3'), false);
 });
 
-test('version options place latest stable at top only when newer and filter out older or equal versions', () => {
-  const options = buildVersionOptions(sampleReleases);
-  assert.equal(options[0].value, LATEST_STABLE_OPTION);
-  assert.equal(options[0].isLatestOption, true);
-  assert.equal(options[0].version, 'v0.5.2');
-  assert.deepEqual(options.slice(1).map(item => item.value), ['v0.5.2', 'v0.5.3-dev1']);
+test('version options hide DEV builds by default and include them only when includeDev is enabled', () => {
+  // Default (includeDev: false): only newer stable versions are shown.
+  const stableOnly = buildVersionOptions(sampleReleases);
+  assert.equal(stableOnly[0].value, LATEST_STABLE_OPTION);
+  assert.equal(stableOnly[0].isLatestOption, true);
+  assert.equal(stableOnly[0].version, 'v0.5.2');
+  assert.deepEqual(stableOnly.slice(1).map(item => item.value), ['v0.5.2']);
 
-  // On v0.5.2, latest stable v0.5.2 is not newer, so only newer DEV v0.5.3-dev1 remains.
-  const onLatestStable = buildVersionOptions(sampleReleases, 'v0.5.2');
-  assert.deepEqual(onLatestStable.map(item => item.value), ['v0.5.3-dev1']);
+  // On v0.5.2 (latest stable), newer DEV v0.5.3-dev1 is hidden unless includeDev is checked.
+  assert.deepEqual(buildVersionOptions(sampleReleases, 'v0.5.2'), []);
 
-  // On v0.5.3-dev1, no versions in sampleReleases are newer.
-  assert.deepEqual(buildVersionOptions(sampleReleases, 'v0.5.3-dev1'), []);
+  // With includeDev: true, newer DEV builds are included.
+  const withDev = buildVersionOptions(sampleReleases, 'v0.5.1', { includeDev: true });
+  assert.deepEqual(withDev.map(item => item.value), [LATEST_STABLE_OPTION, 'v0.5.2', 'v0.5.3-dev1']);
+
+  const onLatestStableWithDev = buildVersionOptions(sampleReleases, 'v0.5.2', { includeDev: true });
+  assert.deepEqual(onLatestStableWithDev.map(item => item.value), ['v0.5.3-dev1']);
+
+  // On v0.5.3-dev1, no versions in sampleReleases are newer even with includeDev.
+  assert.deepEqual(buildVersionOptions(sampleReleases, 'v0.5.3-dev1', { includeDev: true }), []);
 
   // Null catalog returns no options.
   assert.deepEqual(buildVersionOptions(null), []);
@@ -90,7 +97,10 @@ test('source options always place auto source at top and follow selected version
   const latestSources = buildSourceOptions(sampleReleases, LATEST_STABLE_OPTION);
   assert.deepEqual(latestSources.map(item => item.value), [AUTO_SOURCE_OPTION, 'github', 'r2']);
 
-  const devSources = buildSourceOptions(sampleReleases, 'v0.5.3-dev1');
+  // Without includeDev, a DEV version resolves no sources.
+  assert.deepEqual(buildSourceOptions(sampleReleases, 'v0.5.3-dev1').map(item => item.value), [AUTO_SOURCE_OPTION]);
+
+  const devSources = buildSourceOptions(sampleReleases, 'v0.5.3-dev1', '', { includeDev: true });
   assert.deepEqual(devSources.map(item => item.value), [AUTO_SOURCE_OPTION, 'r2']);
 
   const extended = {
@@ -113,9 +123,10 @@ test('source options always place auto source at top and follow selected version
 
 test('reconcileSelectedSource resets to auto when chosen source disappears on version change', () => {
   assert.equal(reconcileSelectedSource(sampleReleases, 'v0.5.2', 'github'), 'github');
-  assert.equal(reconcileSelectedSource(sampleReleases, 'v0.5.3-dev1', 'github'), AUTO_SOURCE_OPTION);
-  assert.equal(reconcileSelectedSource(sampleReleases, 'v0.5.3-dev1', 'r2'), 'r2');
-  assert.equal(reconcileSelectedSource(sampleReleases, 'v0.5.3-dev1', AUTO_SOURCE_OPTION), AUTO_SOURCE_OPTION);
+  assert.equal(reconcileSelectedSource(sampleReleases, 'v0.5.3-dev1', 'github', '', { includeDev: true }), AUTO_SOURCE_OPTION);
+  assert.equal(reconcileSelectedSource(sampleReleases, 'v0.5.3-dev1', 'r2', '', { includeDev: true }), 'r2');
+  assert.equal(reconcileSelectedSource(sampleReleases, 'v0.5.3-dev1', 'r2', '', { includeDev: false }), AUTO_SOURCE_OPTION);
+  assert.equal(reconcileSelectedSource(sampleReleases, 'v0.5.3-dev1', AUTO_SOURCE_OPTION, '', { includeDev: true }), AUTO_SOURCE_OPTION);
 });
 
 test('formatByteSize formats readable binary units', () => {

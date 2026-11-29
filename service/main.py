@@ -904,6 +904,12 @@ def make_log_app(shell_auth):
 
 async def main():
     _file_log('INFO', '服务进程正在初始化...')
+    try:
+        from service.system.androidUpdater import preload_android_bridge
+        preload_android_bridge()
+        _file_log('INFO', 'Android 更新安装桥接已预加载')
+    except Exception as e:
+        _file_log('WARNING', f'Android 更新安装桥接预加载失败: {e}')
     onStart.init()
 
     cfg = getConfig()

@@ -34,6 +34,7 @@ const releasesLoading = ref(false);
 const releasesError = ref('');
 const selectedVersion = ref(LATEST_STABLE_OPTION);
 const selectedSource = ref(AUTO_SOURCE_OPTION);
+const includeDev = ref(false);
 const onlineState = ref(null);
 const cancelingOnline = ref(false);
 
@@ -50,12 +51,12 @@ let refreshTimer;
 const onlineSupported = computed(() => Boolean(info.value?.onlineSupported ?? info.value?.supported));
 const manualSupported = computed(() => Boolean(info.value?.manualSupported ?? info.value?.supported));
 const isAndroidMode = computed(() => info.value?.mode === 'android');
-const versionOptions = computed(() => buildVersionOptions(releases.value, info.value?.version));
-const selectedVersionEntry = computed(() => resolveSelectedVersionEntry(releases.value, selectedVersion.value, info.value?.version));
+const versionOptions = computed(() => buildVersionOptions(releases.value, info.value?.version, { includeDev: includeDev.value }));
+const selectedVersionEntry = computed(() => resolveSelectedVersionEntry(releases.value, selectedVersion.value, info.value?.version, { includeDev: includeDev.value }));
 const isDevSelected = computed(() => selectedVersionEntry.value?.channel === 'dev');
 const isCurrentSelected = computed(() => isCurrentVersionSelected(releases.value, selectedVersion.value, info.value?.version));
 const versionStatus = computed(() => resolveCurrentVersionStatus(info.value?.version, props.updateCheck, releases.value));
-const sourceOptions = computed(() => buildSourceOptions(releases.value, selectedVersion.value, info.value?.version));
+const sourceOptions = computed(() => buildSourceOptions(releases.value, selectedVersion.value, info.value?.version, { includeDev: includeDev.value }));
 const onlineBusy = computed(() => ['probing', 'downloading', 'verifying', 'restarting', 'installing'].includes(onlineState.value?.phase));
 const onlineCanCancel = computed(() => ['probing', 'downloading'].includes(onlineState.value?.phase));
 const busy = computed(() => ['confirm', 'upload', 'restart'].includes(phase.value) || onlineBusy.value);
@@ -109,7 +110,7 @@ const onlineStatusText = computed(() => {
   return current.message || '';
 });
 
-watch([releases, selectedVersion, () => info.value?.version], () => {
+watch([releases, selectedVersion, includeDev, () => info.value?.version], () => {
   if (releases.value) {
     if (!versionOptions.value.length) {
       if (selectedVersion.value !== '') {
@@ -127,6 +128,7 @@ watch([releases, selectedVersion, () => info.value?.version], () => {
     selectedVersion.value,
     selectedSource.value,
     info.value?.version,
+    { includeDev: includeDev.value },
   );
 });
 
@@ -520,7 +522,12 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 
           <div class="online-fields">
             <div class="online-field">
-              <label for="update-version-select" class="field-label">{{ t('programUpdate.versionLabel') }}</label>
+              <div class="field-label-row">
+                <label for="update-version-select" class="field-label">{{ t('programUpdate.versionLabel') }}</label>
+                <el-checkbox v-model="includeDev" :disabled="busy" class="preview-checkbox">
+                  {{ t('programUpdate.previewChannel') }}
+                </el-checkbox>
+              </div>
               <el-select
                 id="update-version-select"
                 v-model="selectedVersion"
@@ -745,7 +752,9 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 .panel-desc a { color: var(--el-color-primary); text-underline-offset: 3px; }
 .online-fields { display: grid; gap: 12px; }
 .online-field { display: grid; gap: 6px; }
+.field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .field-label { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.preview-checkbox { height: auto; margin-right: 0; font-weight: 400; color: var(--text-secondary); }
 .full-select { width: 100%; }
 .select-option-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
 .select-option-meta { display: inline-flex; align-items: center; gap: 6px; }

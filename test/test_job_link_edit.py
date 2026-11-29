@@ -73,3 +73,55 @@ class JobLinkEditTest(EngineTestBase):
         jobLinkMapper.clear()
         self.assertEqual(jobLinks.history(second, 1)['count'], 0)
         self.assertEqual(sorted(row['target'] for row in jobLinkMapper.due(321)), sorted([target, other]))
+
+    def test_update_link_modifies_rule_preserves_history_and_validates_cycles(self):
+        a, b, c = [self._job(dst=f'/U/{n}/') for n in range(3)]
+        first = jobLinks.create(dict(source=a, targets=[b, c], condition='finished', minutes=5))
+
+        # Enqueue a completed history row and a pending delivery for each target.
+        task1 = jobMapper.addJobTask(dict(jobId=a, runTime=10))
+        self.assertTrue(jobLinkMapper.finishAndEnqueue(task1, 2, None, 10))
+        for row in jobLinkMapper.due(400):
+            self.assertTrue(jobLinkMapper.claim(row['id'], 400))
+            jobLinkMapper.setResult(row['id'], 'executed')
+
+        task2 = jobMapper.addJobTask(dict(jobId=a, runTime=500))
+        self.assertTrue(jobLinkMapper.finishAndEnqueue(task2, 2, None, 500))
+        self.assertEqual(sorted(r['target'] for r in jobLinkMapper.due(900)), sorted([b, c]))
+
+        # Remove target c and update condition/delay: completed history remains, pending c is dropped, pending b stays.
+        self.assertEqual(
+            jobLinks.update(dict(id=first, source=a, targets=[b], condition='success', minutes=12)),
+            first,
+        )
+        rules = {r['id']: r for r in jobLinkMapper.overview()['rules']}
+        self.assertEqual(rules[first], {'id': first, 'source': a, 'condition': 'success', 'minutes': 12, 'targets': [b]})
+        self.assertEqual(jobLinks.history(first, 1)['count'], 2)
+        self.assertEqual([r['target'] for r in jobLinkMapper.due(900)], [b])
+
+        # Reversing a -> b to b -> a succeeds (own old edge excluded from cycle check) and clears pending dispatches.
+        jobLinks.update(dict(id=first, source=b, targets=[a], condition='finished', minutes=0))
+        self.assertEqual(jobLinkMapper.due(900), [])
+        self.assertEqual(jobLinks.history(first, 1)['count'], 2)
+
+        # Adding a -> c makes b -> a -> c; editing first to c -> a forms cycle a -> c -> a and must fail.
+        second = jobLinks.create(dict(source=a, targets=[c], condition='finished', minutes=0))
+        with self.assertRaises(ValueError):
+            jobLinks.update(dict(id=first, source=c, targets=[a], condition='finished', minutes=0))
+        with self.assertRaises(ValueError):
+            jobLinks.update(dict(id=second, source=a, targets=[a], condition='finished', minutes=0))
+        with self.assertRaises(ValueError):
+            jobLinks.update(dict(id=999999, source=a, targets=[b], condition='finished', minutes=0))
+        with self.assertRaises(ValueError):
+            jobLinks.update(dict(id=True, source=a, targets=[b], condition='finished', minutes=0))
+
+        # Rule remains unchanged after rejected cycle edit.
+        rules_after = {r['id']: r for r in jobLinkMapper.overview()['rules']}
+        self.assertEqual(rules_after[first]['source'], b)
+        self.assertEqual(rules_after[first]['targets'], [a])
+
+        # Replacing b -> a with c -> b leaves acyclic chain a -> c -> b and succeeds.
+        jobLinks.update(dict(id=first, source=c, targets=[b], condition='finished', minutes=0))
+        rules_final = {r['id']: r for r in jobLinkMapper.overview()['rules']}
+        self.assertEqual(rules_final[first]['source'], c)
+        self.assertEqual(rules_final[first]['targets'], [b])
