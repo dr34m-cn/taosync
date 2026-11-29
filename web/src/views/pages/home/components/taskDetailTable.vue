@@ -1,7 +1,7 @@
 <script setup>
-import { ref } from "vue";
 import { parseSize, parseTime } from "@/utils/utils";
 import taskItemStatus from "@/utils/taskItemStatus";
+import { DEFAULT_TASK_DETAIL_PAGE_SIZE, TASK_DETAIL_PAGE_SIZES } from "@/utils/jobPagination";
 import { useMediaQuery } from "@vueuse/core";
 import taskProgress from "./taskProgress.vue";
 import fileRetry from "./fileRetry.vue";
@@ -20,10 +20,10 @@ defineProps({
     default: false,
   },
 });
-const emit = defineEmits(["pageChange", "retry"]);
+const emit = defineEmits(["pageChange", "sizeChange", "retry"]);
 const isMobile = useMediaQuery("(max-width: 768px)");
 const pageNum = defineModel("pageNum", { type: Number, default: 1 });
-const pageSize = ref(10);
+const pageSize = defineModel("pageSize", { type: Number, default: DEFAULT_TASK_DETAIL_PAGE_SIZE });
 
 // Live records can share directories and timestamps; file names distinguish each row across polls.
 const rowKey = (row) => row.id != null ? `id:${row.id}` : JSON.stringify([
@@ -31,6 +31,7 @@ const rowKey = (row) => row.id != null ? `id:${row.id}` : JSON.stringify([
 ]);
 
 const pageChange = () => emit("pageChange", { pageNum: pageNum.value, pageSize: pageSize.value });
+const sizeChange = (val) => emit("sizeChange", val);
 </script>
 
 <template>
@@ -103,9 +104,10 @@ const pageChange = () => emit("pageChange", { pageNum: pageNum.value, pageSize: 
       <el-pagination
         v-model:current-page="pageNum"
         v-model:page-size="pageSize"
-        :page-sizes="[10, 20, 50, 100]"
+        :page-sizes="TASK_DETAIL_PAGE_SIZES"
         :layout="isMobile ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
         :total="taskItemData.count"
+        @size-change="sizeChange"
         @change="pageChange"
       />
     </div>

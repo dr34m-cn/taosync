@@ -6,6 +6,7 @@ import taskDetailTable from "./taskDetailTable.vue";
 import taskProgress from "./taskProgress.vue";
 import { formatDuration, parseSize, parseTime } from "@/utils/utils";
 import { averageSyncSpeed } from "@/utils/syncSpeed";
+import { loadTaskCurrentPageSize, saveTaskCurrentPageSize } from "@/utils/jobPagination";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useI18n } from "vue-i18n";
 import { useMediaQuery } from "@vueuse/core";
@@ -26,7 +27,7 @@ const loadingTask = ref(false);
 const cuTaskSelect = ref(1);
 const cuTaskList = ref([]);
 const toTableParams = ref({
-  pageSize: 10,
+  pageSize: loadTaskCurrentPageSize(),
   pageNum: 1,
 });
 const current = ref(null);
@@ -195,6 +196,10 @@ const changeTaskCu = (status) => {
   }
 };
 
+const sizeChange = (val) => {
+  saveTaskCurrentPageSize(val);
+};
+
 const pageChange = (val) => {
   toTableParams.value = val;
 };
@@ -335,7 +340,15 @@ watch(isMobile, () => {
               {{ $t("current.other") }}
             </div>
           </div>
-          <taskDetailTable :key="cuTaskSelect" class="current-box-task-right" :taskItemData="toTable" @pageChange="pageChange" />
+          <taskDetailTable
+            :key="cuTaskSelect"
+            v-model:page-num="toTableParams.pageNum"
+            v-model:page-size="toTableParams.pageSize"
+            class="current-box-task-right"
+            :taskItemData="toTable"
+            @size-change="sizeChange"
+            @pageChange="pageChange"
+          />
         </div>
       </div>
     </div>

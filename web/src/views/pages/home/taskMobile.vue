@@ -7,6 +7,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { jobDeleteTask, jobGetTask } from "@/api/job";
 import taskStatus from "@/utils/taskStatus";
 import { parseTime } from "@/utils/utils";
+import { loadTaskPageSize } from "@/utils/jobPagination";
 import menuRefresh from "./components/menuRefresh.vue";
 import taskCurrent from "./components/taskCurrent.vue";
 import taskHistoryStats from "./components/taskHistoryStats.vue";
@@ -22,7 +23,7 @@ const taskData = ref({
 });
 const params = ref({
   id: firstQueryValue(route.query.jobId) ?? null,
-  pageSize: 10,
+  pageSize: loadTaskPageSize(),
   pageNum: 1,
 });
 const loading = ref(false);

@@ -2,6 +2,7 @@
 import RetryAllButton from "./components/RetryAllButton.vue";
 import { useRouter } from "vue-router";
 import { useTaskDetail } from "./useTaskDetail";
+import { saveTaskDetailPageSize } from "@/utils/jobPagination";
 import { taskItemStatusKeys } from "@/utils/taskItemStatus";
 import menuRefresh from "./components/menuRefresh.vue";
 import taskDetailTable from "./components/taskDetailTable.vue";
@@ -14,6 +15,10 @@ const { params, taskItemData, loading, getTaskItemList, filterChange, submitting
 
 const goback = () => {
   router.go(-1);
+};
+
+const sizeChange = (val) => {
+  saveTaskDetailPageSize(val);
 };
 
 const pageChange = (val) => {
@@ -45,7 +50,17 @@ const pageChange = (val) => {
       <div class="top-box-title">{{ t("taskDetail.title") }}</div>
       <menuRefresh :freshInterval="9973" :autoRefresh="false" :loading="loading" :needShow="1" @getData="getTaskItemList" />
     </div>
-    <taskDetailTable v-model:page-num="params.pageNum" class="table-page-box table-fill" :loading="loading" :taskItemData="taskItemData" :submitting="submitting" @retry="retryFile" @pageChange="pageChange" />
+    <taskDetailTable
+      v-model:page-num="params.pageNum"
+      v-model:page-size="params.pageSize"
+      class="table-page-box table-fill"
+      :loading="loading"
+      :taskItemData="taskItemData"
+      :submitting="submitting"
+      @retry="retryFile"
+      @size-change="sizeChange"
+      @pageChange="pageChange"
+    />
   </div>
 </template>
 

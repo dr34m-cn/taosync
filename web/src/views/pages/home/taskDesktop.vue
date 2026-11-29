@@ -7,6 +7,7 @@ import taskCurrent from "./components/taskCurrent.vue";
 import taskHistoryStats from "./components/taskHistoryStats.vue";
 import taskStatus from "@/utils/taskStatus";
 import { parseTime } from "@/utils/utils";
+import { TASK_PAGE_SIZES, loadTaskPageSize, saveTaskPageSize } from "@/utils/jobPagination";
 import { Back, Delete, View } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useI18n } from "vue-i18n";
@@ -24,7 +25,7 @@ const taskData = ref({
 });
 const params = ref({
   id: firstQueryValue(route.query.jobId) ?? null,
-  pageSize: 10,
+  pageSize: loadTaskPageSize(),
   pageNum: 1,
 });
 const loading = ref(false);
@@ -79,6 +80,7 @@ const goback = () => {
 
 const handleSizeChange = (val) => {
   params.value.pageSize = val;
+  saveTaskPageSize(val);
   getTaskList();
 };
 
@@ -173,7 +175,7 @@ const currentChange = (val) => {
         v-model:page-size="params.pageSize"
         :total="taskData.count"
         :layout="isMobile ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
-        :page-sizes="[10, 20, 50, 100]"
+        :page-sizes="TASK_PAGE_SIZES"
         @size-change="handleSizeChange"
         @current-change="handleCurrentChange"
       />

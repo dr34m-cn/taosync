@@ -1,10 +1,11 @@
 import { onBeforeUnmount, ref } from "vue";
 import { useRoute } from "vue-router";
 import { jobGetTaskItem, jobPut } from "@/api/job";
+import { loadTaskDetailPageSize } from "@/utils/jobPagination";
 
 export function useTaskDetail() {
   const { taskId } = useRoute().query;
-  const params = ref({ taskId: Array.isArray(taskId) ? taskId[0] : taskId, pageSize: 10, pageNum: 1,
+  const params = ref({ taskId: Array.isArray(taskId) ? taskId[0] : taskId, pageSize: loadTaskDetailPageSize(), pageNum: 1,
     status: null, type: null, rapidUpload: "all" });
   const taskItemData = ref({ dataList: [], count: 0 });
   const loading = ref(false);
