@@ -234,6 +234,15 @@
             "zh-CN": "Cloudflare R2",
             "en": "Cloudflare R2"
           }
+        },
+        {
+          "id": "cnb",
+          "name": "CNB",
+          "urlTemplate": "https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}",
+          "labels": {
+            "zh-CN": "CNB 国内源",
+            "en": "CNB China Mirror"
+          }
         }
       ],
       "dev": [
@@ -244,6 +253,15 @@
           "labels": {
             "zh-CN": "Cloudflare R2",
             "en": "Cloudflare R2"
+          }
+        },
+        {
+          "id": "cnb",
+          "name": "CNB",
+          "urlTemplate": "https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}",
+          "labels": {
+            "zh-CN": "CNB 国内源",
+            "en": "CNB China Mirror"
           }
         }
       ]
