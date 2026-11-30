@@ -100,6 +100,7 @@ jobs:
     needs: publish-auth
     if: ${{ !cancelled() && needs.publish-auth.outputs.revision != '' }}
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write

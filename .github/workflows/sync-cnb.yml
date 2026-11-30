@@ -12,6 +12,9 @@ concurrency:
   group: sync-cnb-code
   cancel-in-progress: false
 
+env:
+  CNB_REPO: dr34m/taosync
+
 jobs:
   sync-code:
     name: 推送最新代码到 CNB
@@ -25,16 +28,10 @@ jobs:
       - name: 同步分支到 CNB
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-          CNB_REPO: ${{ secrets.CNB_REPO || vars.CNB_REPO || 'dr34m/taosync' }}
         run: |
           set -euo pipefail
           : "${CNB_TOKEN:?Missing CNB_TOKEN}"
-          repo="${CNB_REPO#https://cnb.cool/}"
-          repo="${repo#http://cnb.cool/}"
-          repo="${repo#/}"
-          repo="${repo%/}"
-          repo="${repo%.git}"
-          cnb_url="https://cnb@cnb.cool/${repo}.git"
+          cnb_url="https://cnb@cnb.cool/${CNB_REPO}.git"
           askpass="${RUNNER_TEMP}/cnb-askpass.sh"
           cat <<'EOF' > "$askpass"
           #!/usr/bin/env bash

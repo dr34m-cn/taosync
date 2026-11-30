@@ -10,6 +10,7 @@ env:
   APP_NAME: taoSync
   DOCKER_USER: dr34m
   DOCKER_NAME: tao-sync
+  CNB_REPO: dr34m/taosync
   WHEEL_CACHE_BRANCH: wheels
   STATICX_WHEEL_CACHE_KEY: py311-glibc2.31
 
@@ -216,17 +217,11 @@ jobs:
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-          CNB_REPO: ${{ secrets.CNB_REPO || vars.CNB_REPO || 'dr34m/taosync' }}
         run: |
           set -euo pipefail
           : "${DOCKERHUB_TOKEN:?Missing DOCKERHUB_TOKEN}"
           : "${CNB_TOKEN:?Missing CNB_TOKEN}"
-          repo="${CNB_REPO#https://cnb.cool/}"
-          repo="${repo#http://cnb.cool/}"
-          repo="${repo#/}"
-          repo="${repo%/}"
-          repo="${repo%.git}"
-          repo=$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')
+          repo=$(printf '%s' "$CNB_REPO" | tr '[:upper:]' '[:lower:]')
           cnb_image="docker.cnb.cool/${repo}"
           hub_image="docker.io/${DOCKER_USER}/${DOCKER_NAME}"
 
@@ -944,16 +939,10 @@ jobs:
       - name: 同步代码与版本标签到 CNB
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-          CNB_REPO: ${{ secrets.CNB_REPO || vars.CNB_REPO || 'dr34m/taosync' }}
         run: |
           set -euo pipefail
           : "${CNB_TOKEN:?Missing CNB_TOKEN}"
-          repo="${CNB_REPO#https://cnb.cool/}"
-          repo="${repo#http://cnb.cool/}"
-          repo="${repo#/}"
-          repo="${repo%/}"
-          repo="${repo%.git}"
-          cnb_url="https://cnb@cnb.cool/${repo}.git"
+          cnb_url="https://cnb@cnb.cool/${CNB_REPO}.git"
           askpass="${RUNNER_TEMP}/cnb-askpass.sh"
           cat <<'EOF' > "$askpass"
           #!/usr/bin/env bash
@@ -996,7 +985,6 @@ jobs:
       - name: 同步发布包到 CNB Release 并按版本保留策略清理
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-          CNB_REPO: ${{ secrets.CNB_REPO || vars.CNB_REPO || 'dr34m/taosync' }}
         run: |
           set -euo pipefail
           extra_args=()

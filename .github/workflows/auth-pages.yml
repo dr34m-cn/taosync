@@ -8,6 +8,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -30,5 +31,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/site
+      - name: 等待 Pages 产物元数据生效
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..12}; do
+            count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages" --jq '.total_count // 0' || echo 0)
+            if [ "${count:-0}" -ge 1 ]; then
+              echo "github-pages artifact metadata ready (attempt ${attempt})"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Proceeding to deploy-pages after waiting for artifact metadata"
       - id: deployment
         uses: actions/deploy-pages@v4
