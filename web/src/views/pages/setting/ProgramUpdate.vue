@@ -8,6 +8,7 @@ import {
   AUTO_SOURCE_OPTION,
   LATEST_STABLE_OPTION,
   buildSourceOptions,
+  buildUpdateCheckFromReleases,
   buildVersionOptions,
   formatByteSize,
   formatSourceLabel,
@@ -25,6 +26,8 @@ const props = defineProps({
     default: null,
   },
 });
+
+const emit = defineEmits(['update-check', 'check-update']);
 
 const { t, locale } = useI18n();
 const endpoint = '/svr/settings/update';
@@ -173,6 +176,8 @@ async function loadReleases() {
     });
     if (data.code !== 200) throw new Error(data.msg || t('programUpdate.releasesError'));
     releases.value = data.data;
+    const checkSummary = buildUpdateCheckFromReleases(data.data, info.value?.version);
+    if (checkSummary) emit('update-check', checkSummary);
   } catch (error) {
     if (!signal.aborted) {
       releasesError.value = error.response?.data?.msg || error.message || t('programUpdate.releasesError');
@@ -310,6 +315,8 @@ async function load() {
           onlineState.value = current;
         }
       } catch { /* Online update status is optional during initial load. */ }
+    } else {
+      emit('check-update');
     }
   } catch (error) {
     phase.value = 'error';

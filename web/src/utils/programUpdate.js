@@ -132,6 +132,23 @@ export function resolveCurrentVersionStatus(currentVersion = '', updateCheck = n
   };
 }
 
+export function buildUpdateCheckFromReleases(releases, currentVersion = '') {
+  if (!releases || typeof releases !== 'object') return null;
+  const releaseCurrent = String(releases.currentVersion || '').trim();
+  const current = String(currentVersion || releaseCurrent).trim();
+  const latest = String(releases.latestVersion || '').trim() || null;
+  const sameCurrent = !currentVersion || current === releaseCurrent;
+  const hasUpdate = sameCurrent && typeof releases.hasUpdate === 'boolean'
+    ? releases.hasUpdate
+    : Boolean(latest && current && isNewerVersion(latest, current));
+  return {
+    currentVersion: current,
+    latestVersion: latest,
+    hasUpdate,
+    checked: true,
+  };
+}
+
 export function resolveOnlinePollAction(state, activeId = null) {
   const phase = state?.phase || 'idle';
   if (phase === 'restarting') {

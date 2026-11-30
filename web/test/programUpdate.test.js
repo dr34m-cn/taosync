@@ -5,6 +5,7 @@ import {
   AUTO_SOURCE_OPTION,
   LATEST_STABLE_OPTION,
   buildSourceOptions,
+  buildUpdateCheckFromReleases,
   buildVersionOptions,
   compareVersions,
   formatByteSize,
@@ -178,6 +179,34 @@ test('resolveCurrentVersionStatus reports up-to-date or latest version from chec
   assert.deepEqual(
     resolveCurrentVersionStatus('', null, { ...sampleReleases, currentVersion: 'v0.5.2', latestVersion: 'v0.5.2' }),
     { isLatest: true, latestVersion: 'v0.5.2' },
+  );
+});
+
+test('buildUpdateCheckFromReleases derives check state without a duplicate check request', () => {
+  assert.equal(buildUpdateCheckFromReleases(null), null);
+  assert.deepEqual(
+    buildUpdateCheckFromReleases({ ...sampleReleases, hasUpdate: true }),
+    { currentVersion: 'v0.5.1', latestVersion: 'v0.5.2', hasUpdate: true, checked: true },
+  );
+  assert.deepEqual(
+    buildUpdateCheckFromReleases(sampleReleases, 'v0.5.1'),
+    { currentVersion: 'v0.5.1', latestVersion: 'v0.5.2', hasUpdate: true, checked: true },
+  );
+  assert.deepEqual(
+    buildUpdateCheckFromReleases(sampleReleases, 'v0.5.2'),
+    { currentVersion: 'v0.5.2', latestVersion: 'v0.5.2', hasUpdate: false, checked: true },
+  );
+  assert.deepEqual(
+    buildUpdateCheckFromReleases(sampleReleases, 'v0.5.3-dev-test-build0'),
+    { currentVersion: 'v0.5.3-dev-test-build0', latestVersion: 'v0.5.2', hasUpdate: false, checked: true },
+  );
+  assert.deepEqual(
+    buildUpdateCheckFromReleases(sampleReleases, 'v0.5.2-pre-build1'),
+    { currentVersion: 'v0.5.2-pre-build1', latestVersion: 'v0.5.2', hasUpdate: true, checked: true },
+  );
+  assert.deepEqual(
+    buildUpdateCheckFromReleases({ currentVersion: 'v0.5.2', latestVersion: null }),
+    { currentVersion: 'v0.5.2', latestVersion: null, hasUpdate: false, checked: true },
   );
 });
 

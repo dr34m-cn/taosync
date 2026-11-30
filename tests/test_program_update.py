@@ -940,6 +940,7 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
         self.assertEqual(res.code, 200, res.body)
         data = json.loads(res.body)['data']
         self.assertEqual(data['latestVersion'], 'v0.5.2')
+        self.assertTrue(data['hasUpdate'])
         self.assertTrue(data['latestAvailable'])
         # v0.5.1 equals current_version and must be excluded from online releases.
         self.assertEqual([v['version'] for v in data['versions']], ['v0.5.2', 'v0.5.3-dev1'])
@@ -996,12 +997,14 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
         data = json.loads(res.body)['data']
         self.assertEqual(len(data['versions']), 1)
         self.assertEqual(data['versions'][0]['version'], 'v0.5.2')
+        self.assertTrue(data['hasUpdate'])
         self.assertEqual([s['id'] for s in data['versions'][0]['sources']], ['github'])
 
         with patch.object(update, 'current_version', return_value='v0.5.2'), \
                 patch.object(update, 'fetch_manifest_bytes', fetch_legacy):
             same = json.loads(self.fetch('/releases').body)['data']
         self.assertEqual(same['versions'], [])
+        self.assertFalse(same['hasUpdate'])
         self.assertFalse(same['latestAvailable'])
 
     def test_online_releases_and_selection_enforce_strict_version_ordering(self):
@@ -1115,14 +1118,21 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
 
     def test_online_update_dev_version_uses_r2_and_rejects_version_mismatch(self):
         dev_archive = release_archive('tar.gz', ('taoSync', self.dev_payload))
-        wrong_archive = release_archive('tar.gz', ('taoSync', self.old_payload))
+        latest_stable_archive = release_archive('tar.gz', ('taoSync', self.stable_payload))
+        old_stable_archive = release_archive('tar.gz', ('taoSync', self.old_payload))
+        base_fetch = self._manifest_fetcher()
+        requested_manifests = []
 
-        async def download_wrong(url, destination, **_kwargs):
-            Path(destination).write_bytes(wrong_archive)
-            return hashlib.sha256(wrong_archive).hexdigest()
+        async def tracking_fetch(url):
+            requested_manifests.append(url)
+            return await base_fetch(url)
 
-        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher()), \
-                patch.object(update, 'download_package', download_wrong):
+        async def download_latest_stable(url, destination, **_kwargs):
+            Path(destination).write_bytes(latest_stable_archive)
+            return hashlib.sha256(latest_stable_archive).hexdigest()
+
+        with patch.object(update, 'fetch_manifest_bytes', tracking_fetch), \
+                patch.object(update, 'download_package', download_latest_stable):
             res = self.fetch(
                 '/online', method='POST',
                 headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json'},
@@ -1133,14 +1143,38 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
             status = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
         self.assertEqual(status['phase'], 'error')
         self.assertIn('does not match the selected version', status['message'])
+        self.assertFalse(any(url.endswith('/auth.json') for url in requested_manifests), requested_manifests)
         self.restart.assert_not_called()
+
+        requested_manifests.clear()
+
+        async def download_old_stable(url, destination, **_kwargs):
+            Path(destination).write_bytes(old_stable_archive)
+            return hashlib.sha256(old_stable_archive).hexdigest()
+
+        with patch.object(update, 'fetch_manifest_bytes', tracking_fetch), \
+                patch.object(update, 'download_package', download_old_stable):
+            res = self.fetch(
+                '/online', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json'},
+                body=json.dumps({'version': 'v0.5.3-dev1', 'source': 'r2'}),
+            )
+            self.assertEqual(res.code, 200)
+            self._wait_online_done()
+            status = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
+        self.assertEqual(status['phase'], 'error')
+        self.assertIn('not trusted', status['message'])
+        self.assertFalse(any(url.endswith('/auth.json') for url in requested_manifests), requested_manifests)
+        self.restart.assert_not_called()
+
+        requested_manifests.clear()
 
         async def download_dev(url, destination, **_kwargs):
             self.assertIn('/taosync-release/dev/v0.5.3-dev1/', url)
             Path(destination).write_bytes(dev_archive)
             return hashlib.sha256(dev_archive).hexdigest()
 
-        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher()), \
+        with patch.object(update, 'fetch_manifest_bytes', tracking_fetch), \
                 patch.object(update, 'download_package', download_dev):
             res = self.fetch(
                 '/online', method='POST',
@@ -1149,6 +1183,8 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
             )
             self.assertEqual(res.code, 200)
             self._wait_online_done()
+        self.assertFalse(any(url.endswith('/auth.json') for url in requested_manifests), requested_manifests)
+        self.assertTrue(any(url.endswith('/auth-dev.json') for url in requested_manifests), requested_manifests)
         self.assertEqual(launcher.slot(self.directory, self.dev_digest).read_bytes(), self.dev_payload)
         self.restart.assert_called_once()
 
@@ -1294,6 +1330,135 @@ class TrustRaceTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError) as caught:
                 await update.verify_digest('0' * 64)
             self.assertEqual(str(caught.exception), 'update_trust_unavailable')
+
+    async def test_verify_digest_latest_stable_reads_only_latest_even_on_failure(self):
+        latest_sha, wrong_arch_sha, old_stable_sha, dev_sha = '1' * 64, '2' * 64, '3' * 64, '4' * 64
+        winning = update.TRUST_ORIGINS[0]
+
+        for channel in ('stable', None):
+            for digest, expected_exc, expected_msg in (
+                (latest_sha, None, None),
+                (wrong_arch_sha, update.ArchitectureMismatch, 'update_wrong_arch'),
+                (old_stable_sha, ValueError, 'update_not_trusted'),
+                (dev_sha, ValueError, 'update_not_trusted'),
+                ('f' * 64, ValueError, 'update_not_trusted'),
+            ):
+                with self.subTest(channel=channel, digest=digest):
+                    followups = []
+
+                    async def fetch(url):
+                        if url == f'{winning}/latest.json':
+                            return encode_manifest(
+                                [('v0.5.2', 'target', latest_sha), ('v0.5.2', 'other', wrong_arch_sha)],
+                                version='v0.5.2',
+                            )
+                        if url.endswith('/latest.json'):
+                            await asyncio.Future()
+                        followups.append(url)
+                        raise AssertionError(f'unexpected manifest fetch: {url}')
+
+                    with patch.object(update, 'fetch_manifest_bytes', fetch), \
+                            patch.object(update, 'platform_target', return_value='target'):
+                        if expected_exc is None:
+                            await update.verify_digest(digest, expected_version='v0.5.2', channel=channel)
+                        else:
+                            with self.assertRaises(expected_exc) as caught:
+                                await update.verify_digest(digest, expected_version='v0.5.2', channel=channel)
+                            self.assertEqual(str(caught.exception), expected_msg)
+                    self.assertEqual(followups, [])
+
+    async def test_verify_digest_non_latest_stable_reads_auth_but_never_auth_dev(self):
+        latest_sha, old_stable_sha, other_stable_sha, dev_sha = '1' * 64, '2' * 64, '3' * 64, '4' * 64
+        winning = update.TRUST_ORIGINS[0]
+
+        for digest, fail_auth, expected_exc, expected_msg in (
+            (old_stable_sha, False, None, None),
+            (latest_sha, False, ValueError, 'update_version_mismatch'),
+            (other_stable_sha, False, ValueError, 'update_version_mismatch'),
+            (dev_sha, False, ValueError, 'update_not_trusted'),
+            ('f' * 64, False, ValueError, 'update_not_trusted'),
+            ('f' * 64, True, ValueError, 'update_trust_unavailable'),
+        ):
+            with self.subTest(digest=digest, fail_auth=fail_auth):
+                followups = []
+
+                async def fetch(url):
+                    if url == f'{winning}/latest.json':
+                        return encode_manifest([('v0.5.2', 'target', latest_sha)], version='v0.5.2')
+                    if url.endswith('/latest.json'):
+                        await asyncio.Future()
+                    followups.append(url)
+                    if url == f'{winning}/auth.json':
+                        if fail_auth:
+                            raise ValueError('manifest unavailable')
+                        return encode_manifest([
+                            ('v0.5.0', 'target', other_stable_sha),
+                            ('v0.5.1', 'target', old_stable_sha),
+                            ('v0.5.2', 'target', latest_sha),
+                        ])
+                    raise AssertionError(f'unexpected manifest fetch: {url}')
+
+                with patch.object(update, 'fetch_manifest_bytes', fetch), \
+                        patch.object(update, 'platform_target', return_value='target'):
+                    if expected_exc is None:
+                        await update.verify_digest(digest, expected_version='v0.5.1', channel='stable')
+                    else:
+                        with self.assertRaises(expected_exc) as caught:
+                            await update.verify_digest(digest, expected_version='v0.5.1', channel='stable')
+                        self.assertEqual(str(caught.exception), expected_msg)
+                self.assertEqual(followups, [f'{winning}/auth.json'])
+
+    async def test_verify_digest_dev_channel_skips_auth_and_reads_auth_dev_only(self):
+        latest_sha, old_stable_sha, dev_sha, other_dev_sha = '1' * 64, '2' * 64, '3' * 64, '4' * 64
+        winning = update.TRUST_ORIGINS[0]
+
+        for channel in ('dev', None):
+            for digest, fail_dev, expected_exc, expected_msg in (
+                (dev_sha, False, None, None),
+                (other_dev_sha, False, ValueError, 'update_version_mismatch'),
+                (latest_sha, False, ValueError, 'update_version_mismatch'),
+                (old_stable_sha, False, ValueError, 'update_not_trusted'),
+                ('f' * 64, True, ValueError, 'update_trust_unavailable'),
+            ):
+                with self.subTest(channel=channel, digest=digest, fail_dev=fail_dev):
+                    followups = []
+
+                    async def fetch(url):
+                        if url == f'{winning}/latest.json':
+                            return encode_manifest([('v0.5.2', 'target', latest_sha)], version='v0.5.2')
+                        if url.endswith('/latest.json'):
+                            await asyncio.Future()
+                        followups.append(url)
+                        if url == f'{winning}/auth-dev.json':
+                            if fail_dev:
+                                raise ValueError('manifest unavailable')
+                            return encode_manifest([
+                                ('v0.5.3-dev1', 'target', dev_sha),
+                                ('v0.5.3-dev2', 'target', other_dev_sha),
+                            ])
+                        raise AssertionError(f'unexpected manifest fetch: {url}')
+
+                    with patch.object(update, 'fetch_manifest_bytes', fetch), \
+                            patch.object(update, 'platform_target', return_value='target'):
+                        if expected_exc is None:
+                            await update.verify_digest(digest, expected_version='v0.5.3-dev1', channel=channel)
+                        else:
+                            with self.assertRaises(expected_exc) as caught:
+                                await update.verify_digest(digest, expected_version='v0.5.3-dev1', channel=channel)
+                            self.assertEqual(str(caught.exception), expected_msg)
+                    self.assertEqual(followups, [f'{winning}/auth-dev.json'])
+
+        called = []
+
+        async def should_not_fetch(url):
+            called.append(url)
+            raise AssertionError(url)
+
+        with patch.object(update, 'fetch_manifest_bytes', should_not_fetch):
+            with self.assertRaises(ValueError) as caught:
+                await update.verify_digest(dev_sha, expected_version='v0.5.3-dev1', channel='invalid')
+        self.assertEqual(str(caught.exception), 'update_not_trusted')
+        self.assertEqual(called, [])
 
     async def test_check_latest_version_cancels_slower_origin(self):
         started, cancelled = asyncio.Event(), asyncio.Event()
@@ -1663,12 +1828,19 @@ class AndroidOnlineUpdateTest(AsyncHTTPTestCase):
         self.assertFalse(status['packageReady'])
         self.assertFalse(androidUpdater.staged_apk_path().exists())
 
-        async def download_wrong_version(url, destination, **_kwargs):
-            Path(destination).write_bytes(self.apk_v1)
-            return self.apk_v1_digest
+        base_fetch = self._manifest_fetcher()
+        requested_manifests = []
 
-        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher()), \
-                patch.object(update, 'download_package', download_wrong_version), \
+        async def tracking_fetch(url):
+            requested_manifests.append(url)
+            return await base_fetch(url)
+
+        async def download_wrong_latest_version(url, destination, **_kwargs):
+            Path(destination).write_bytes(self.apk_v2)
+            return self.apk_v2_digest
+
+        with patch.object(update, 'fetch_manifest_bytes', tracking_fetch), \
+                patch.object(update, 'download_package', download_wrong_latest_version), \
                 patch.object(androidUpdater, 'trigger_install', trigger):
             res = self.fetch(
                 '/online', method='POST',
@@ -1680,6 +1852,30 @@ class AndroidOnlineUpdateTest(AsyncHTTPTestCase):
             status = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
         self.assertEqual(status['phase'], 'error')
         self.assertIn('does not match the selected version', status['message'])
+        self.assertFalse(any(url.endswith('/auth.json') for url in requested_manifests), requested_manifests)
+        self.assertFalse(androidUpdater.staged_apk_path().exists())
+        trigger.assert_not_called()
+
+        requested_manifests.clear()
+
+        async def download_old_stable_version(url, destination, **_kwargs):
+            Path(destination).write_bytes(self.apk_v1)
+            return self.apk_v1_digest
+
+        with patch.object(update, 'fetch_manifest_bytes', tracking_fetch), \
+                patch.object(update, 'download_package', download_old_stable_version), \
+                patch.object(androidUpdater, 'trigger_install', trigger):
+            res = self.fetch(
+                '/online', method='POST',
+                headers={'X-TaoSync-Update': '1', 'Content-Type': 'application/json', 'Accept-Language': 'en'},
+                body=json.dumps({'version': 'v0.5.3-dev1', 'source': 'r2'}),
+            )
+            self.assertEqual(res.code, 200)
+            self._wait_online_done()
+            status = json.loads(self.fetch('/online', headers={'Accept-Language': 'en'}).body)['data']
+        self.assertEqual(status['phase'], 'error')
+        self.assertIn('not trusted', status['message'])
+        self.assertFalse(any(url.endswith('/auth.json') for url in requested_manifests), requested_manifests)
         self.assertFalse(androidUpdater.staged_apk_path().exists())
         trigger.assert_not_called()
 

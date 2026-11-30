@@ -20,7 +20,9 @@ const saving = ref(false);
 const ready = ref(false);
 const updateCheck = ref(null);
 const updateNotice = ref(null);
+const dismissedUpdateVersion = ref('');
 const updateCheckController = new AbortController();
+let checkingUpdate = false;
 const numericFields = ["task_save", "timeout", "source_full_scan_days"];
 const rules = Object.fromEntries(numericFields.map(key => [key, [{ type: "number", required: true, min: 0, message: t(`setting.${key}`), trigger: "blur" }]]));
 
@@ -51,20 +53,38 @@ const save = async () => {
   }
 };
 
+const applyUpdateCheck = (result) => {
+  if (!result) return;
+  updateCheck.value = result;
+  if (result.hasUpdate && result.latestVersion) {
+    if (dismissedUpdateVersion.value !== result.latestVersion) {
+      updateNotice.value = result;
+    }
+  } else {
+    updateNotice.value = null;
+  }
+};
+
+const dismissUpdateNotice = () => {
+  dismissedUpdateVersion.value = updateNotice.value?.latestVersion || '';
+  updateNotice.value = null;
+};
+
 const checkUpdate = async () => {
+  if (checkingUpdate) return;
+  checkingUpdate = true;
   try {
     const { data } = await axios.get("/svr/settings/update/check", {
       signal: updateCheckController.signal,
       timeout: 25000,
     });
     if (data?.code === 200 && data.data) {
-      updateCheck.value = data.data;
-      if (data.data.hasUpdate && data.data.latestVersion) {
-        updateNotice.value = data.data;
-      }
+      applyUpdateCheck(data.data);
     }
   } catch {
     // Ignore offline, unauthorized, or aborted checks when opening Settings.
+  } finally {
+    checkingUpdate = false;
   }
 };
 
@@ -74,7 +94,6 @@ const scrollToProgramUpdate = () => {
 
 onMounted(() => {
   load();
-  checkUpdate();
 });
 onBeforeUnmount(() => updateCheckController.abort());
 </script>
@@ -95,7 +114,7 @@ onBeforeUnmount(() => updateCheckController.abort());
       type="warning"
       show-icon
       :title="$t('setting.updateAvailableTitle', { latest: updateNotice.latestVersion })"
-      @close="updateNotice = null"
+      @close="dismissUpdateNotice"
     >
       <div class="update-banner-body">
         <span>{{ $t('setting.updateAvailableDesc', { current: updateNotice.currentVersion, latest: updateNotice.latestVersion }) }}</span>
@@ -159,7 +178,12 @@ onBeforeUnmount(() => updateCheckController.abort());
 
     <HttpsSettings class="settings-section" />
     <ApiKey class="settings-section" />
-    <ProgramUpdate class="settings-section" :update-check="updateCheck" />
+    <ProgramUpdate
+      class="settings-section"
+      :update-check="updateCheck"
+      @update-check="applyUpdateCheck"
+      @check-update="checkUpdate"
+    />
     <footer class="setting-footer">
       <span>{{ $t('setting.version') }}</span>
       <a href="https://github.com/dr34m-cn/taosync/issues" target="_blank" rel="noopener noreferrer">{{ $t('setting.issues') }}</a>

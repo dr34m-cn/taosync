@@ -16,6 +16,7 @@ from apiServer.trust_manifest import (
     artifact_filename,
     compare_versions,
     is_newer_version,
+    is_stable_version,
     parse_latest_details,
     parse_manifest,
     render_download_url,
@@ -258,6 +259,7 @@ def build_online_releases(latest_version, latest_rows, downloads, *, target=None
     return {
         'currentVersion': current,
         'latestVersion': latest_version,
+        'hasUpdate': bool(latest_version and current and is_newer_version(latest_version, current)),
         'latestAvailable': latest_available,
         'target': target,
         'versions': versions,
@@ -617,9 +619,14 @@ class ArchitectureMismatch(ValueError):
         self.details = {'system': target, 'package': ', '.join(sorted(packages))}
 
 
-async def verify_digest(digest, expected_version=None):
+async def verify_digest(digest, expected_version=None, *, channel=None):
+    if channel is not None and channel not in ('stable', 'dev'):
+        raise ValueError('update_not_trusted')
+    effective_channel = channel
+    if effective_channel is None and expected_version is not None:
+        effective_channel = 'stable' if is_stable_version(expected_version) else 'dev'
     target = platform_target()
-    origin, _version, latest_rows = await fetch_first_latest()
+    origin, latest_version, latest_rows = await fetch_first_latest()
     packages = set()
     other_versions = set()
 
@@ -635,8 +642,17 @@ async def verify_digest(digest, expected_version=None):
     collect(latest_rows)
     if target in packages:
         return
+    if effective_channel is None:
+        followups = ('auth.json', 'auth-dev.json')
+    elif effective_channel == 'stable':
+        if expected_version is not None and latest_version is not None and expected_version == latest_version:
+            followups = ()
+        else:
+            followups = ('auth.json',)
+    else:
+        followups = ('auth-dev.json',)
     incomplete = False
-    for name in ('auth.json', 'auth-dev.json'):
+    for name in followups:
         try:
             rows = await fetch_manifest(f"{origin.rstrip('/')}/{name}")
         except ValueError:

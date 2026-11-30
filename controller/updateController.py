@@ -387,7 +387,11 @@ class OnlineUpdate(BaseHandler):
             cls._set_state(phase='verifying')
             if mode == 'android':
                 await asyncio.to_thread(androidUpdater.validate_apk_file, temporary, update.MAX_BYTES)
-                await update.verify_digest(raw_digest, expected_version=selected_version['version'])
+                await update.verify_digest(
+                    raw_digest,
+                    expected_version=selected_version['version'],
+                    channel=selected_version.get('channel'),
+                )
                 staged = await asyncio.to_thread(androidUpdater.stage_verified_apk, temporary)
                 temporary = None
                 cls._set_state(
@@ -403,7 +407,11 @@ class OnlineUpdate(BaseHandler):
                 return
 
             digest = await asyncio.to_thread(prepare_payload, temporary, raw_digest, update.MAX_BYTES)
-            await update.verify_digest(digest, expected_version=selected_version['version'])
+            await update.verify_digest(
+                digest,
+                expected_version=selected_version['version'],
+                channel=selected_version.get('channel'),
+            )
             jobClient.beginProgramUpdate()
             try:
                 update.install_verified(temporary, digest, attempt)
