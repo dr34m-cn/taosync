@@ -16,9 +16,11 @@ test("normalizeRemoteRoot cleans separators and rejects dot segments", () => {
   assert.equal(normalizeRemoteRoot("/./photos"), "/");
 });
 
-test("formatRemoteRootLabel prefixes SMB share and keeps FTP/SFTP root clean", () => {
+test("formatRemoteRootLabel prefixes SMB share and S3 bucket and keeps FTP/SFTP root clean", () => {
   assert.equal(formatRemoteRootLabel("smb", "Media", "/"), "Media:/");
   assert.equal(formatRemoteRootLabel("smb", "Media", "/photos/2026"), "Media:/photos/2026");
+  assert.equal(formatRemoteRootLabel("s3", "my-bucket", "/"), "my-bucket:/");
+  assert.equal(formatRemoteRootLabel("s3", "my-bucket", "/photos/2026"), "my-bucket:/photos/2026");
   assert.equal(formatRemoteRootLabel("ftp", "", "/"), "/");
   assert.equal(formatRemoteRootLabel("ftp", "", "/incoming/"), "/incoming");
   assert.equal(formatRemoteRootLabel("sftp", "", "/srv/data"), "/srv/data");

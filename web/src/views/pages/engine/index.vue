@@ -16,6 +16,7 @@ import {
   storageSmbDiscover,
   storageSmbShares,
   storageFolder,
+  storageS3Test,
   storageSftpTest,
   storagePut,
 } from "@/api/job";
@@ -40,6 +41,15 @@ import { useI18n } from "vue-i18n";
 import CloudFiles from "./CloudFiles.vue";
 import PathSelect from '../home/components/pathSelect.vue';
 import { formatRemoteRootLabel, joinRemotePath, normalizeRemoteRoot } from "@/utils/remoteFolderPicker";
+import {
+  S3_PROVIDERS,
+  applyS3ProviderDefaults,
+  getS3Provider,
+  isValidS3Bucket,
+  isValidS3Endpoint,
+  isValidS3Region,
+  s3CredentialIdentity,
+} from "@/utils/s3Providers";
 
 const { t } = useI18n();
 const alistList = ref([]);
@@ -82,6 +92,10 @@ const sftpTestSignature = ref("");
 const sftpTestRootPath = ref("");
 const sftpDirectoryOptions = ref([]);
 const sftpOriginalCredentialIdentity = ref("");
+const s3TestLoading = ref(false);
+const s3TestSignature = ref("");
+const s3OriginalCredentialIdentity = ref("");
+const s3GuideActive = ref(["guide"]);
 const folderPicker = ref();
 const folderBrowseBase = ref("/");
 const aliyunAuthLoading = ref(false);
@@ -99,8 +113,9 @@ let smbDiscoverRequestId = 0;
 let smbShareDiscoverRequestId = 0;
 let sftpTestRequestId = 0;
 let sftpApplyingTestResult = false;
+let s3TestRequestId = 0;
 
-const driverTypes = ["local", "smb", "ftp", "sftp", "aliyun", "crypt"];
+const driverTypes = ["local", "smb", "ftp", "sftp", "aliyun", "s3", "crypt"];
 const driverConfigKeys = {
   crypt: ["target_mount_id", "target_path", "encryption_key", "encrypt_dir_names"],
   local: ["root_path"],
@@ -133,6 +148,16 @@ const driverConfigKeys = {
     "remove_way",
     "rapid_upload",
     "rapid_upload_threshold",
+  ],
+  s3: [
+    "provider",
+    "endpoint",
+    "region",
+    "bucket",
+    "access_key_id",
+    "secret_access_key",
+    "root_path",
+    "force_path_style",
   ],
 };
 
@@ -192,6 +217,16 @@ const driverDefaults = (driverType) => {
       rapid_upload: true,
       rapid_upload_threshold: rapidUploadThreshold(),
     },
+    s3: {
+      provider: "oss",
+      endpoint: "",
+      region: "",
+      bucket: "",
+      access_key_id: "",
+      secret_access_key: "",
+      root_path: "/",
+      force_path_style: false,
+    },
   };
   return { ...defaults[driverType] };
 };
@@ -219,6 +254,41 @@ const hostKeyFingerprintRule = (_rule, value, callback) => {
   }
   callback(new Error(t("engine.hostKeyFingerprintRule")));
 };
+
+const s3EndpointValidator = (_rule, value, callback) => {
+  if (isValidS3Endpoint(value, mountData.value?.config?.provider)) {
+    callback();
+    return;
+  }
+  callback(new Error(t("engine.s3EndpointRule")));
+};
+
+const s3RegionValidator = (_rule, value, callback) => {
+  if (isValidS3Region(value, mountData.value?.config?.provider)) {
+    callback();
+    return;
+  }
+  callback(new Error(t("engine.s3RegionRule")));
+};
+
+const s3BucketValidator = (_rule, value, callback) => {
+  if (isValidS3Bucket(value, mountData.value?.config?.force_path_style)) {
+    callback();
+    return;
+  }
+  callback(new Error(t("engine.s3BucketRule")));
+};
+
+const currentS3Provider = computed(() => getS3Provider(mountData.value?.config?.provider));
+
+const hasUsableStoredS3Secret = () =>
+  mountEditFlag.value &&
+  Boolean(s3OriginalCredentialIdentity.value) &&
+  s3OriginalCredentialIdentity.value === s3CredentialIdentity(mountData.value?.config) &&
+  Boolean(mountData.value?.secretState?.secret_access_key);
+
+const hasS3Secret = () =>
+  Boolean(String(mountData.value?.config?.secret_access_key || "")) || hasUsableStoredS3Secret();
 
 const sftpCredentialIdentity = (config = {}) =>
   JSON.stringify({
@@ -287,22 +357,25 @@ watch(
 
 const configuredRemoteRoot = computed(() => {
   const { driverType, config } = mountData.value || {};
-  if (!['smb', 'ftp', 'sftp'].includes(driverType)) return '/';
+  if (!['smb', 'ftp', 'sftp', 's3'].includes(driverType)) return '/';
   return normalizeRemoteRoot(config?.root_path);
 });
+
+const remoteRootScope = (driverType, config) => (driverType === 's3' ? config?.bucket : config?.share);
 
 const folderRoot = computed(() => {
   const { driverType, config } = mountData.value || {};
   if (driverType === 'crypt' || driverType === 'aliyun') return { path: '/', id: 'root', label: '/' };
-  const label = formatRemoteRootLabel(driverType, config?.share, folderBrowseBase.value);
+  const label = formatRemoteRootLabel(driverType, remoteRootScope(driverType, config), folderBrowseBase.value);
   return { path: '/', id: 'root', label, title: label };
 });
 
 const remotePickerToolbar = computed(() => {
   const { driverType, config } = mountData.value || {};
-  if (!['smb', 'ftp', 'sftp'].includes(driverType)) return null;
+  if (!['smb', 'ftp', 'sftp', 's3'].includes(driverType)) return null;
+  const scope = remoteRootScope(driverType, config);
   if (folderBrowseBase.value !== '/') {
-    const currentLabel = formatRemoteRootLabel(driverType, config?.share, folderBrowseBase.value);
+    const currentLabel = formatRemoteRootLabel(driverType, scope, folderBrowseBase.value);
     return {
       currentLabel,
       currentText: t('pathSelect.browsingFrom', { path: currentLabel }),
@@ -312,7 +385,7 @@ const remotePickerToolbar = computed(() => {
   }
   const configured = configuredRemoteRoot.value;
   if (configured !== '/') {
-    const configuredLabel = formatRemoteRootLabel(driverType, config?.share, configured);
+    const configuredLabel = formatRemoteRootLabel(driverType, scope, configured);
     return {
       currentLabel: configuredLabel,
       currentText: t('pathSelect.currentPath', { path: configuredLabel }),
@@ -334,6 +407,7 @@ const folderReady = computed(() => {
     || !!(config.client_id?.trim() && (config.client_secret || hasStoredAliyunSecret('client_secret'))));
   if (driverType === 'crypt') return !!cryptTarget.value && !cryptLocked.value;
   if (driverType === 'sftp') return sftpTestReady.value && !sftpTestLoading.value;
+  if (driverType === 's3') return s3TestReady.value && !s3TestLoading.value;
   return ['ftp', 'smb'].includes(driverType) && !!config.host?.trim() && Number.isInteger(config.port)
     && config.port > 0 && config.port <= 65535 && (driverType !== 'smb' || !!config.share?.trim());
 });
@@ -371,7 +445,7 @@ async function folderOperation(parent, name) {
     const relPath = item.path || childPath(item.name);
     const title = kind === 'aliyun'
       ? relPath
-      : formatRemoteRootLabel(kind, mount.config?.share, joinRemotePath(browseBase, relPath));
+      : formatRemoteRootLabel(kind, remoteRootScope(kind, mount.config), joinRemotePath(browseBase, relPath));
     return { label: item.name, path: relPath, title, id: item.id };
   };
   return name === undefined ? data.directories.map(node) : node(data.directory);
@@ -445,6 +519,23 @@ const mountRules = computed(() => {
     if (!mountEditFlag.value || !hasStoredSecret) {
       const messageKey = authType === "private_key" ? "engine.privateKeyRule" : "engine.passwordRule";
       rules[`config.${secretField}`] = [requiredRule(messageKey)];
+    }
+  }
+  if (driverType === "s3") {
+    const provider = currentS3Provider.value;
+    rules["config.provider"] = [requiredRule("engine.s3ProviderRule", "change")];
+    rules["config.endpoint"] = [
+      ...(provider.endpointOptional ? [] : [requiredRule("engine.s3EndpointRule")]),
+      { validator: s3EndpointValidator, trigger: "blur" },
+    ];
+    rules["config.region"] = [
+      ...(provider.regionOptional ? [] : [requiredRule("engine.s3RegionRule")]),
+      { validator: s3RegionValidator, trigger: "blur" },
+    ];
+    rules["config.bucket"] = [requiredRule("engine.s3BucketRule"), { validator: s3BucketValidator, trigger: "blur" }];
+    rules["config.access_key_id"] = [requiredRule("engine.s3AccessKeyRule")];
+    if (!hasUsableStoredS3Secret()) {
+      rules["config.secret_access_key"] = [requiredRule("engine.s3SecretKeyRule")];
     }
   }
   return rules;
@@ -525,6 +616,38 @@ const sftpConnectionTestSucceeded = computed(
 
 const sftpTestSucceeded = computed(
   () => sftpConnectionTestSucceeded.value && sftpDirectoryOptions.value.some((option) => option.value === sftpRootPath.value)
+);
+
+const s3ConnectionSignature = computed(() => {
+  if (mountData.value?.driverType !== "s3") return "";
+  const config = mountData.value.config || {};
+  const secretValue = String(config.secret_access_key || "");
+  const secret = secretValue ? ["input", secretValue] : hasUsableStoredS3Secret() ? ["stored"] : ["missing"];
+  return JSON.stringify({
+    provider: getS3Provider(config.provider).id,
+    endpoint: String(config.endpoint || "").trim(),
+    region: String(config.region || "").trim(),
+    bucket: String(config.bucket || "").trim(),
+    accessKeyId: String(config.access_key_id || "").trim(),
+    secret,
+    pathStyle: Boolean(config.force_path_style),
+  });
+});
+
+const s3TestReady = computed(() => {
+  if (mountData.value?.driverType !== "s3") return false;
+  const config = mountData.value.config || {};
+  return (
+    isValidS3Endpoint(config.endpoint, config.provider) &&
+    isValidS3Region(config.region, config.provider) &&
+    isValidS3Bucket(config.bucket, config.force_path_style) &&
+    Boolean(String(config.access_key_id || "").trim()) &&
+    hasS3Secret()
+  );
+});
+
+const s3TestSucceeded = computed(
+  () => Boolean(s3TestSignature.value) && s3TestSignature.value === s3ConnectionSignature.value
 );
 
 const resetAliyunAuth = ({ keepStatus = false } = {}) => {
@@ -624,6 +747,12 @@ const cancelActiveSftpTest = () => {
   sftpTestLoading.value = false;
 };
 
+const cancelActiveS3Test = () => {
+  if (!s3TestLoading.value) return;
+  s3TestRequestId += 1;
+  s3TestLoading.value = false;
+};
+
 watch(
   sftpConnectionSignature,
   (signature, previousSignature) => {
@@ -641,6 +770,16 @@ watch(
   (rootPath, previousRootPath) => {
     if (sftpApplyingTestResult || rootPath === previousRootPath) return;
     cancelActiveSftpTest();
+  },
+  { flush: "sync" }
+);
+
+watch(
+  s3ConnectionSignature,
+  (signature, previousSignature) => {
+    if (signature === previousSignature) return;
+    cancelActiveS3Test();
+    s3TestSignature.value = "";
   },
   { flush: "sync" }
 );
@@ -792,10 +931,19 @@ const resetSftpTest = () => {
   sftpOriginalCredentialIdentity.value = "";
 };
 
+const resetS3Test = () => {
+  s3TestRequestId += 1;
+  s3TestLoading.value = false;
+  s3TestSignature.value = "";
+  s3OriginalCredentialIdentity.value = "";
+};
+
 const addMount = () => {
   resetSftpTest();
+  resetS3Test();
   resetAliyunAuth();
   setFolderBrowseBase("/");
+  s3GuideActive.value = ["guide"];
   mountEditFlag.value = false;
   privateKeyVisible.value = false;
   mountData.value = {
@@ -811,8 +959,10 @@ const addMount = () => {
 
 const editMount = (mount) => {
   resetSftpTest();
+  resetS3Test();
   resetAliyunAuth();
   setFolderBrowseBase("/");
+  s3GuideActive.value = [];
   mountEditFlag.value = true;
   privateKeyVisible.value = false;
   mountData.value = {
@@ -832,6 +982,10 @@ const editMount = (mount) => {
         auth_mode: mount.config?.auth_mode || (mount.config?.auth_service_url ? "service" : "direct"),
         root_folder_path: mount.config?.root_folder_path || (mount.config?.root_folder_id && mount.config.root_folder_id !== "root" ? "" : "/"),
       } : {}),
+      ...(mount.driverType === "s3" ? {
+        provider: getS3Provider(mount.config?.provider).id,
+        secret_access_key: "",
+      } : {}),
     },
   };
   if (mount.driverType === "aliyun") {
@@ -840,20 +994,35 @@ const editMount = (mount) => {
   if (mount.driverType === "sftp") {
     sftpOriginalCredentialIdentity.value = sftpCredentialIdentity(mountData.value.config);
   }
+  if (mount.driverType === "s3") {
+    s3OriginalCredentialIdentity.value = s3CredentialIdentity(mountData.value.config);
+  }
   mountShow.value = true;
 };
 
 const handleDriverChange = (driverType) => {
   if (mountEditFlag.value) return;
   resetSftpTest();
+  resetS3Test();
   resetAliyunAuth();
   setFolderBrowseBase("/");
   localBrowseShow.value = false;
   smbDiscoverShow.value = false;
   smbShareDiscoverShow.value = false;
   privateKeyVisible.value = false;
+  s3GuideActive.value = driverType === "s3" ? ["guide"] : [];
   mountData.value.config = driverDefaults(driverType);
   nextTick(() => mountFormRef.value?.clearValidate());
+};
+
+const handleS3ProviderChange = (nextProvider) => {
+  if (mountData.value?.driverType !== "s3") return;
+  const previousProvider = mountData.value.config.provider;
+  mountData.value.config = applyS3ProviderDefaults(mountData.value.config, nextProvider, previousProvider);
+  if (!mountEditFlag.value) s3GuideActive.value = ["guide"];
+  nextTick(() =>
+    mountFormRef.value?.clearValidate(["config.endpoint", "config.region", "config.bucket", "config.secret_access_key"])
+  );
 };
 
 const handleSftpAuthChange = () => {
@@ -864,6 +1033,7 @@ const handleSftpAuthChange = () => {
 
 const closeMount = () => {
   resetSftpTest();
+  resetS3Test();
   resetAliyunAuth();
   setFolderBrowseBase("/");
   localBrowseShow.value = false;
@@ -956,6 +1126,46 @@ const testSftpConnection = async () => {
     }
   } finally {
     if (requestId === sftpTestRequestId) sftpTestLoading.value = false;
+  }
+};
+
+const testS3Connection = async () => {
+  if (!s3TestReady.value || s3TestLoading.value) return false;
+  try {
+    await mountFormRef.value?.validateField([
+      "config.provider",
+      "config.endpoint",
+      "config.region",
+      "config.bucket",
+      "config.access_key_id",
+      ...(hasUsableStoredS3Secret() ? [] : ["config.secret_access_key"]),
+    ]);
+  } catch {
+    return false;
+  }
+
+  const requestId = ++s3TestRequestId;
+  const requestSignature = s3ConnectionSignature.value;
+  const payload = {
+    action: "s3Test",
+    engineId: mountData.value.engineId,
+    ...(mountEditFlag.value ? { mountId: mountData.value.id } : {}),
+    config: pickDriverConfig("s3", mountData.value.config),
+  };
+  s3TestLoading.value = true;
+  try {
+    await storageS3Test(payload);
+    if (requestId !== s3TestRequestId || requestSignature !== s3ConnectionSignature.value) return false;
+    s3TestSignature.value = s3ConnectionSignature.value;
+    ElMessage.success(t("engine.s3TestSuccess"));
+    return true;
+  } catch {
+    if (requestId === s3TestRequestId) {
+      s3TestSignature.value = "";
+      return false;
+    }
+  } finally {
+    if (requestId === s3TestRequestId) s3TestLoading.value = false;
   }
 };
 
@@ -1169,6 +1379,11 @@ const mountSummary = (mount) => {
   if (mount.driverType === "aliyun") {
     const root = config.root_folder_path || (config.root_folder_id && config.root_folder_id !== "root" ? t("engine.rootFolder") : "/");
     return `${t(`engine.driveTypes.${config.drive_type || "resource"}`)} ${root}`;
+  }
+  if (mount.driverType === "s3") {
+    const provider = getS3Provider(config.provider).id;
+    const root = normalizeRemoteRoot(config.root_path);
+    return `${t(`engine.s3Providers.${provider}`)} · ${config.bucket || "-"}${root === "/" ? "" : root}`;
   }
   return "-";
 };
@@ -1718,6 +1933,130 @@ onBeforeUnmount(() => {
               </el-radio-group>
             </el-form-item>
           </template>
+
+          <template v-else-if="mountData.driverType === 's3'">
+            <el-form-item class="form-span-2" prop="config.provider" :label="$t('engine.s3Provider')">
+              <el-select
+                :model-value="mountData.config.provider"
+                @update:model-value="handleS3ProviderChange"
+              >
+                <el-option
+                  v-for="item in S3_PROVIDERS"
+                  :key="item.id"
+                  :label="$t(`engine.s3Providers.${item.id}`)"
+                  :value="item.id"
+                />
+              </el-select>
+            </el-form-item>
+
+            <div class="form-span-2 s3-guide-wrap">
+              <el-collapse v-model="s3GuideActive" class="s3-guide-collapse">
+                <el-collapse-item name="guide">
+                  <template #title>
+                    <span class="s3-guide-title">
+                      {{ $t("engine.s3GuideTitle", { provider: $t(`engine.s3Providers.${currentS3Provider.id}`) }) }}
+                    </span>
+                  </template>
+                  <dl class="s3-guide-list">
+                    <div class="s3-guide-row">
+                      <dt>{{ $t("engine.s3GuideCredentials") }}</dt>
+                      <dd>{{ $t(`engine.s3Guides.${currentS3Provider.id}.credentials`) }}</dd>
+                    </div>
+                    <div class="s3-guide-row">
+                      <dt>{{ $t("engine.s3GuideEndpoint") }}</dt>
+                      <dd>{{ $t(`engine.s3Guides.${currentS3Provider.id}.endpoint`) }}</dd>
+                    </div>
+                    <div class="s3-guide-row">
+                      <dt>{{ $t("engine.s3GuideBucketRegion") }}</dt>
+                      <dd>{{ $t(`engine.s3Guides.${currentS3Provider.id}.bucketRegion`) }}</dd>
+                    </div>
+                  </dl>
+                </el-collapse-item>
+              </el-collapse>
+            </div>
+
+            <el-form-item
+              prop="config.endpoint"
+              :label="currentS3Provider.endpointOptional ? $t('engine.s3EndpointOptional') : $t('engine.s3Endpoint')"
+            >
+              <el-input
+                v-model="mountData.config.endpoint"
+                autocomplete="off"
+                :placeholder="currentS3Provider.endpointPlaceholder"
+              />
+            </el-form-item>
+            <el-form-item
+              prop="config.region"
+              :label="currentS3Provider.regionOptional ? $t('engine.s3RegionOptional') : $t('engine.s3Region')"
+            >
+              <el-input
+                v-model="mountData.config.region"
+                autocomplete="off"
+                :placeholder="currentS3Provider.regionPlaceholder"
+              />
+            </el-form-item>
+            <el-form-item prop="config.bucket" :label="$t('engine.s3Bucket')">
+              <el-input
+                v-model="mountData.config.bucket"
+                autocomplete="off"
+                :placeholder="currentS3Provider.bucketPlaceholder"
+              />
+            </el-form-item>
+            <el-form-item prop="config.root_path" :label="$t('engine.rootPath')">
+              <el-input v-model="mountData.config.root_path" autocomplete="off" :placeholder="$t('engine.s3RootPlaceholder')">
+                <template #append>
+                  <el-button
+                    :icon="Search"
+                    :disabled="!folderReady"
+                    :title="$t('pathSelect.title')"
+                    :aria-label="$t('pathSelect.title')"
+                    @click="openFolderPicker"
+                  />
+                </template>
+              </el-input>
+            </el-form-item>
+            <el-form-item prop="config.access_key_id" :label="$t('engine.s3AccessKeyId')">
+              <el-input
+                v-model="mountData.config.access_key_id"
+                autocomplete="off"
+                :placeholder="$t('engine.s3AccessKeyPlaceholder')"
+              />
+            </el-form-item>
+            <el-form-item prop="config.secret_access_key" :label="$t('engine.s3SecretAccessKey')">
+              <el-input
+                v-model="mountData.config.secret_access_key"
+                show-password
+                autocomplete="new-password"
+                :placeholder="
+                  hasUsableStoredS3Secret() ? $t('engine.secretPlaceholderEdit') : $t('engine.s3SecretKeyPlaceholder')
+                "
+              />
+            </el-form-item>
+            <el-form-item prop="config.force_path_style" :label="$t('engine.s3PathStyle')">
+              <template #label>
+                {{ $t("engine.s3PathStyle") }}
+                <el-tooltip :content="$t('engine.s3PathStyleHint')" placement="top">
+                  <el-button link :icon="QuestionFilled" :aria-label="$t('engine.s3PathStyleHint')" />
+                </el-tooltip>
+              </template>
+              <el-switch v-model="mountData.config.force_path_style" :aria-label="$t('engine.s3PathStyle')" />
+            </el-form-item>
+            <el-form-item class="sftp-test-form-item s3-test-form-item">
+              <div class="sftp-test-actions">
+                <el-button
+                  type="primary"
+                  plain
+                  :icon="Connection"
+                  :loading="s3TestLoading"
+                  :disabled="!s3TestReady"
+                  @click="testS3Connection"
+                >
+                  {{ $t("engine.testS3Connection") }}
+                </el-button>
+                <el-tag v-if="s3TestSucceeded" type="success" effect="plain">{{ $t("engine.s3ConnectionTested") }}</el-tag>
+              </div>
+            </el-form-item>
+          </template>
         </div>
       </el-form>
       <template #footer>
@@ -2263,6 +2602,70 @@ onBeforeUnmount(() => {
 
 :global(.mount-editor-dialog .sftp-test-form-item .el-form-item__content) {
   min-height: 32px;
+}
+
+:global(.mount-editor-dialog .s3-test-form-item) {
+  display: flex;
+  align-items: flex-end;
+}
+
+:global(.mount-editor-dialog .s3-guide-wrap) {
+  margin-bottom: 18px;
+}
+
+:global(.mount-editor-dialog .s3-guide-collapse) {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  overflow: hidden;
+  --el-collapse-header-bg-color: var(--home-item-background-color);
+  --el-collapse-content-bg-color: var(--home-item-background-color);
+  --el-collapse-border-color: var(--border-color);
+}
+
+:global(.mount-editor-dialog .s3-guide-collapse .el-collapse-item__header) {
+  min-height: 38px;
+  height: auto;
+  padding: 6px 12px;
+  line-height: 1.4;
+}
+
+:global(.mount-editor-dialog .s3-guide-collapse .el-collapse-item__wrap) {
+  border-bottom: none;
+}
+
+:global(.mount-editor-dialog .s3-guide-collapse .el-collapse-item__content) {
+  padding: 10px 12px 12px;
+}
+
+:global(.mount-editor-dialog .s3-guide-title) {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+:global(.mount-editor-dialog .s3-guide-list) {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+:global(.mount-editor-dialog .s3-guide-row) {
+  display: grid;
+  gap: 2px;
+}
+
+:global(.mount-editor-dialog .s3-guide-row dt) {
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:global(.mount-editor-dialog .s3-guide-row dd) {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 :global(.mount-editor-dialog .sftp-test-actions) {

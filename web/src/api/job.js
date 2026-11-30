@@ -139,6 +139,15 @@ export function storageSftpTest(data) {
   });
 }
 
+export function storageS3Test(data) {
+  return request({
+    url: "/storage",
+    headers: { isMask: false },
+    method: "post",
+    data,
+  });
+}
+
 export function storageFolder(data) {
   return request({ url: '/storage', method: 'post', headers: { isMask: false }, data });
 }

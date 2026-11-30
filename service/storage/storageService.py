@@ -364,6 +364,63 @@ def browseSftp(data):
     return createDriver("sftp", _sftpRequestConfig(data)).browse(data["path"])
 
 
+def _s3CredentialIdentity(config):
+    """Endpoint/provider/key a stored S3 secret authenticates against."""
+    from service.storage.drivers.s3 import endpoint_identity
+
+    provider = str(config.get("provider") or "other").strip().lower()
+    return (
+        provider,
+        endpoint_identity(config),
+        str(config.get("access_key_id") or "").strip(),
+    )
+
+
+def _prepareS3Config(rawConfig, old=None):
+    oldConfig = dict((old or {}).get("config") or {})
+    config = {**oldConfig, **dict(rawConfig)}
+    sameIdentity = old is not None and _s3CredentialIdentity(config) == _s3CredentialIdentity(oldConfig)
+    secret = str(rawConfig.get("secret_access_key") or "")
+    if not secret and old is not None:
+        if sameIdentity:
+            secret = str(oldConfig.get("secret_access_key") or "")
+        elif oldConfig.get("secret_access_key"):
+            raise ValueError(t("s3_secret_required_on_change", get_context_lang()))
+    config["secret_access_key"] = secret
+    return config
+
+
+def _s3RequestConfig(data):
+    engineId = int(data["engineId"])
+    _requireTaoSync(engineId)
+    rawConfig = data.get("config")
+    if rawConfig is None:
+        rawConfig = {}
+    if not isinstance(rawConfig, dict):
+        raise ValueError("storage configuration must be an object")
+
+    old = None
+    mountId = data.get("mountId")
+    if mountId not in (None, ""):
+        old = storageMapper.getMountById(int(mountId))
+        if int(old["engineId"]) != engineId:
+            raise ValueError("storage directory does not belong to the selected engine")
+        if old["driverType"] != "s3":
+            raise ValueError(t("picker_mount_type_mismatch", get_context_lang()))
+
+    mountConfig.checkDriverFields("s3", rawConfig)
+    return _prepareS3Config(rawConfig, old=old)
+
+
+def testS3(data):
+    """Probe S3 credentials and bucket read access without persisting a mount."""
+    driver = createDriver("s3", _s3RequestConfig(data))
+    try:
+        return driver.probe()
+    finally:
+        driver.close()
+
+
 def _folderName(name):
     if (not isinstance(name, str) or not name.strip() or name in ('.', '..')
             or '/' in name or '\\' in name or any(ord(c) < 32 or ord(c) == 127 for c in name)):
@@ -499,13 +556,18 @@ def discoverSmbShares(data):
 
 def remoteFolder(data, create=False):
     kind = data.get('driverType')
-    if kind not in ('smb', 'ftp', 'sftp'):
+    if kind not in ('smb', 'ftp', 'sftp', 's3'):
         raise ValueError(t('picker_mount_type_mismatch', get_context_lang()))
     parent = data.get('path')
     if not isinstance(parent, str) or not parent.startswith('/') or normalize_path(parent) != parent:
         raise ValueError(t('picker_invalid_parent', get_context_lang()))
     name = _folderName(data.get('name')) if create else None
-    config = _sftpRequestConfig(data) if kind == 'sftp' else _networkRequestConfig(data, kind)
+    if kind == 'sftp':
+        config = _sftpRequestConfig(data)
+    elif kind == 's3':
+        config = _s3RequestConfig(data)
+    else:
+        config = _networkRequestConfig(data, kind)
     driver = createDriver(kind, config)
     try:
         entries = driver.list_filtered(parent, lambda child, is_dir: is_dir or child == name)
@@ -525,7 +587,7 @@ def remoteFolder(data, create=False):
             raise ValueError(t('picker_smb_share_unavailable', get_context_lang())) from exc
         raise
     finally:
-        if kind == 'smb':
+        if kind in ('smb', 's3'):
             driver.close()
 
 
@@ -549,6 +611,8 @@ def addMount(data):
         config = _prepareSftpConfig(raw_config)
     elif driverType == "aliyun":
         config = _prepareAliyunConfig(raw_config)
+    elif driverType == "s3":
+        config = _prepareS3Config(raw_config)
     else:
         config = dict(raw_config)
     mount = {
@@ -604,6 +668,8 @@ def updateMount(data):
         config = _prepareSftpConfig(raw_config, old=old)
     elif driverType == "aliyun":
         config = _prepareAliyunConfig(raw_config, old=old)
+    elif driverType == "s3":
+        config = _prepareS3Config(raw_config, old=old)
     else:
         config = {**old["config"], **dict(raw_config)}
         identityChanged = _networkIdentity(driverType, config) != _networkIdentity(

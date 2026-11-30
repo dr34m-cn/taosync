@@ -6,11 +6,11 @@ export function normalizeRemoteRoot(value) {
   return "/" + parts.join("/");
 }
 
-export function formatRemoteRootLabel(driverType, share, basePath) {
+export function formatRemoteRootLabel(driverType, scope, basePath) {
   const normalized = normalizeRemoteRoot(basePath);
-  const cleanShare = String(share || "").trim();
-  if (driverType === "smb" && cleanShare) {
-    return `${cleanShare}:${normalized}`;
+  const cleanScope = String(scope || "").trim();
+  if ((driverType === "smb" || driverType === "s3") && cleanScope) {
+    return `${cleanScope}:${normalized}`;
   }
   return normalized;
 }

@@ -101,6 +101,18 @@ def _remote_descriptor(driver_type, config, relative):
     return (driver_type, host, port, username), path
 
 
+def _s3_descriptor(config, relative):
+    from service.storage.drivers.s3 import endpoint_identity, normalize_root
+
+    endpoint = endpoint_identity(config)
+    bucket = str(config.get("bucket") or "").strip()
+    if not endpoint or not bucket:
+        return None
+    root = normalize_root(config.get("root_path"))
+    path = posixpath.normpath(posixpath.join(root, normalize_path(relative).lstrip("/")))
+    return ("s3", endpoint, bucket), path
+
+
 def _api_identity(value):
     value = str(value or "https://openapi.alipan.com").strip().rstrip("/")
     parsed = urlsplit(value)
@@ -204,9 +216,14 @@ def alias_path(source, path, other):
         if count:
             rel[-count:] = parts[-count:]
         return '/' + '/'.join(rel)
-    if kind not in ('smb', 'sftp', 'ftp'):
+    if kind not in ('smb', 'sftp', 'ftp', 's3'):
         return None
-    descriptor = _smb_descriptor if kind == 'smb' else lambda cfg, rel: _remote_descriptor(kind, cfg, rel)
+    if kind == 'smb':
+        descriptor = _smb_descriptor
+    elif kind == 's3':
+        descriptor = _s3_descriptor
+    else:
+        descriptor = lambda cfg, rel: _remote_descriptor(kind, cfg, rel)
     left, right = descriptor(a, path), descriptor(b, '/')
     if not left or not right or left[0] != right[0]:
         return None
@@ -270,6 +287,9 @@ def mount_paths_overlap(mounts, first_path, second_path):
     elif first_type in ("ftp", "sftp"):
         first = _remote_descriptor(first_type, first_config, first_relative)
         second = _remote_descriptor(second_type, second_config, second_relative)
+    elif first_type == "s3":
+        first = _s3_descriptor(first_config, first_relative)
+        second = _s3_descriptor(second_config, second_relative)
     elif first_type == "aliyun":
         return _aliyun_paths_overlap(
             first_config, first_relative, second_config, second_relative

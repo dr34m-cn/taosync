@@ -455,6 +455,99 @@ engine:
   sftpConnectionTested: Connection tested
   sftpTestSuccess: SFTP connection test succeeded
   sftpRootSelectPlaceholder: Select or enter a remote root path
+  s3Provider: Provider
+  s3Endpoint: Endpoint
+  s3EndpointOptional: Endpoint (Optional)
+  s3Region: Region
+  s3RegionOptional: Region (Optional)
+  s3Bucket: Bucket
+  s3AccessKeyId: Access Key ID
+  s3SecretAccessKey: Secret Access Key
+  s3AccessKeyPlaceholder: Enter Access Key ID
+  s3SecretKeyPlaceholder: Enter Secret Access Key
+  s3RootPlaceholder: Key prefix inside the bucket; leave blank for bucket root
+  s3PathStyle: Path-Style Access
+  s3PathStyleHint: When enabled, requests use Endpoint/Bucket paths; when disabled, requests use Bucket.Endpoint virtual-hosted URLs. Defaults are preselected per provider.
+  testS3Connection: Test Connection
+  s3ConnectionTested: Connection tested
+  s3TestSuccess: Object storage connection test succeeded
+  s3ProviderRule: Select an object storage provider
+  s3EndpointRule: Enter a valid http:// or https:// endpoint domain or IP without path or query (do not paste a key or bucket name)
+  s3RegionRule: Enter a valid region
+  s3BucketRule: Enter a valid bucket name
+  s3AccessKeyRule: Enter Access Key ID
+  s3SecretKeyRule: Enter Secret Access Key
+  s3GuideTitle: "{provider} setup guide"
+  s3GuideCredentials: Credentials
+  s3GuideEndpoint: Endpoint
+  s3GuideBucketRegion: Bucket & Region
+  s3Providers:
+    oss: Alibaba Cloud OSS
+    cos: Tencent Cloud COS
+    obs: Huawei Cloud OBS
+    bos: Baidu Cloud BOS
+    qiniu: Qiniu Kodo
+    aws: AWS S3
+    gcp: Google Cloud Storage (GCP)
+    oci: Oracle Cloud (OCI)
+    ibm: IBM Cloud Object Storage
+    r2: Cloudflare R2
+    b2: Backblaze B2
+    minio: MinIO
+    other: Other S3-Compatible
+  s3Guides:
+    oss:
+      credentials: "In Alibaba Cloud Console, go to RAM → Identities → Users, create a dedicated user with list/read/write/delete permissions for the target bucket, and create an AccessKey pair (AccessKey ID and AccessKey Secret)."
+      endpoint: "In OSS → Buckets → select bucket → Overview → Domain Names, copy the regional endpoint without the bucket name, e.g. https://oss-cn-hangzhou.aliyuncs.com or https://s3.oss-cn-hangzhou.aliyuncs.com (use -internal on same-region ECS)."
+      bucketRegion: "Enter the bucket name and its region ID without the oss- prefix (e.g. cn-hangzhou, cn-shanghai). Alibaba Cloud OSS requires virtual-hosted style, so keep Path-Style Access off."
+    cos:
+      credentials: "In Tencent Cloud Console, create a CAM sub-user with bucket read/write/list/delete permissions, then create an API key under API Key Management. Use SecretId as Access Key ID and SecretKey as Secret Access Key."
+      endpoint: "Check the bucket region under COS → Bucket List → Overview and enter the regional domain without the bucket name: https://cos.<region>.myqcloud.com (e.g. https://cos.ap-guangzhou.myqcloud.com)."
+      bucketRegion: "Bucket must include the APPID suffix (<bucket>-<APPID>, e.g. my-bucket-1250000000). Region is the region code (e.g. ap-guangzhou). Keep Path-Style Access off."
+    obs:
+      credentials: "In Huawei Cloud Console, open My Credentials → Access Keys (or create a scoped IAM user with bucket permissions) and add an access key to download AK (Access Key ID) and SK (Secret Access Key)."
+      endpoint: "In OBS → Buckets → select bucket → Overview, copy the regional endpoint without the bucket name, e.g. https://obs.cn-north-4.myhuaweicloud.com."
+      bucketRegion: "Enter the bucket name and matching region ID (e.g. cn-north-4, cn-east-3). Keep Path-Style Access off."
+    bos:
+      credentials: "In Baidu Cloud Console, open Account → Security Authentication → Access Key to create or copy your Access Key (AK) and Secret Key (SK). Using a least-privilege sub-user is recommended."
+      endpoint: "Use the BOS S3-compatible endpoint without the bucket name: https://s3.<region>.bcebos.com (e.g. https://s3.bj.bcebos.com, https://s3.gz.bcebos.com, https://s3.su.bcebos.com)."
+      bucketRegion: "Enter the BOS bucket name and short region code (e.g. bj, gz, su, bd). BOS requires virtual-hosted style, so keep Path-Style Access off."
+    qiniu:
+      credentials: "In Qiniu Console, open Account → Key Management (or IAM sub-account settings) and copy your AccessKey (AK) and SecretKey (SK)."
+      endpoint: "Check the bucket region under Kodo → Buckets and use Qiniu's S3 endpoint https://s3.<region>.qiniucs.com (e.g. https://s3.cn-east-1.qiniucs.com, https://s3.cn-south-1.qiniucs.com) without the bucket name."
+      bucketRegion: "Enter the Kodo bucket name and region ID (e.g. cn-east-1, cn-east-2, cn-north-1, cn-south-1, ap-southeast-1). Keep Path-Style Access off."
+    aws:
+      credentials: "In AWS IAM → Users, create a dedicated user with s3:ListBucket, s3:GetObject, s3:PutObject, and s3:DeleteObject on your bucket, then create an Access Key under Security credentials."
+      endpoint: "Leave blank for standard AWS global regions (auto-derived as https://s3.<region>.amazonaws.com). Enter a custom endpoint for AWS China (e.g. https://s3.cn-north-1.amazonaws.com.cn) or custom proxies."
+      bucketRegion: "Find the bucket name and AWS region code (e.g. us-east-1, ap-northeast-1, eu-central-1) in the S3 console. Keep Path-Style Access off."
+    gcp:
+      credentials: "In Google Cloud Console, go to Cloud Storage → Settings → Interoperability and create an HMAC key for a user or service account (Access Key and Secret). Do not use a JSON private key file."
+      endpoint: "Leave blank or use the default global XML API endpoint: https://storage.googleapis.com."
+      bucketRegion: "Enter your GCS bucket name. Region can stay auto (or the bucket's region such as us-central1). Keep Path-Style Access on to support bucket names containing dots."
+    oci:
+      credentials: "In Oracle Cloud Console, open Profile → User Settings → Customer Secret Keys and click Generate Secret Key to obtain the Secret Key, then copy the generated Access Key from the list (do not use OCI API keys)."
+      endpoint: "Use https://<namespace>.compat.objectstorage.<region>.oraclecloud.com (without the bucket name). Find your Object Storage Namespace under Governance & Administration → Tenancy Details."
+      bucketRegion: "Enter the bucket name and OCI region identifier (e.g. ap-tokyo-1, us-ashburn-1) matching the endpoint. OCI compatibility endpoints require Path-Style Access enabled."
+    ibm:
+      credentials: "In IBM Cloud Console, open your Object Storage instance → Service credentials → New credential and enable 'Include HMAC Credential' in advanced options. Copy cos_hmac_keys.access_key_id and secret_access_key from the credential JSON."
+      endpoint: "In the instance's Endpoints tab, copy the public or private endpoint matching your bucket's resiliency and location, e.g. https://s3.us-south.cloud-object-storage.appdomain.cloud (without the bucket name)."
+      bucketRegion: "Enter the bucket name and matching region identifier (e.g. us-south, eu-gb, jp-tok). Keep Path-Style Access off."
+    r2:
+      credentials: "In Cloudflare Dashboard, go to R2 Object Storage → Manage R2 API Tokens → Create API token with Object Read & Write permissions, then copy the Access Key ID and Secret Access Key."
+      endpoint: "Copy the S3 API endpoint from R2 Overview or bucket settings: https://<account_id>.r2.cloudflarestorage.com (without the bucket name)."
+      bucketRegion: "Enter your R2 bucket name and keep Region set to auto. Path-Style Access is enabled by default."
+    b2:
+      credentials: "In Backblaze Console, go to Application Keys → Add a New Application Key, grant read/write access to the target bucket, and use keyID as Access Key ID and applicationKey as Secret Access Key."
+      endpoint: "Copy the bucket's S3 Endpoint from the Buckets page, e.g. https://s3.us-west-004.backblazeb2.com (without the bucket name)."
+      bucketRegion: "Enter the bucket name and the region segment from its endpoint (e.g. us-west-004, eu-central-003)."
+    minio:
+      credentials: "In MinIO Console, go to Access Keys → Create access key to generate an Access Key and Secret Key (or use your root credentials)."
+      endpoint: "Enter the MinIO S3 API URL (typically port 9000, not the web console port), e.g. http://192.168.1.10:9000 or https://s3.example.com."
+      bucketRegion: "Enter an existing bucket name and leave Region as us-east-1 (or match MINIO_SITE_REGION). Self-hosted MinIO typically requires Path-Style Access enabled."
+    other:
+      credentials: "Obtain an AWS Signature V4 compatible Access Key ID and Secret Access Key from your provider or self-hosted S3 server (such as Ceph RGW, Wasabi, DigitalOcean Spaces, or Volcengine TOS)."
+      endpoint: "Enter the http(s):// service endpoint without bucket name or path, e.g. https://s3.example.com."
+      bucketRegion: "Enter the bucket name and region (use us-east-1 or auto if not enforced), and toggle Path-Style Access according to your provider."
   optional: Optional
   anonymousPlaceholder: Leave blank to use anonymous
   passiveMode: Passive Mode
@@ -509,6 +602,7 @@ engine:
     ftp: FTP
     sftp: SFTP (SSH)
     aliyun: Aliyun Drive
+    s3: Object Storage (S3)
   driveTypes:
     resource: Resource Drive
     default: Default Drive

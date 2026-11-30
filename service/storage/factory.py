@@ -1,6 +1,7 @@
 from service.storage.drivers.aliyun import AliyunDriveDriver
 from service.storage.drivers.ftp import FtpDriver
 from service.storage.drivers.local import LocalDriver
+from service.storage.drivers.s3 import S3Driver
 from service.storage.drivers.sftp import SftpDriver
 from service.storage.drivers.smb import SmbDriver
 
@@ -11,6 +12,7 @@ DRIVER_TYPES = {
     "ftp": FtpDriver,
     "sftp": SftpDriver,
     "aliyun": AliyunDriveDriver,
+    "s3": S3Driver,
 }
 
 SECRET_FIELDS = {
@@ -19,6 +21,7 @@ SECRET_FIELDS = {
     "ftp": {"password"},
     "sftp": {"password", "private_key", "private_key_passphrase"},
     "aliyun": {"client_secret", "refresh_token", "refresh_proof", "access_token"},
+    "s3": {"secret_access_key"},
 }
 
 

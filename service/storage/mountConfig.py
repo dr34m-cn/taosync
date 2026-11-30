@@ -96,5 +96,13 @@ def backingLocation(driverType, config, runtime=False):
         if driverType == "sftp":
             return (*location, user.strip(), str(config.get("host_key_fingerprint") or "").strip())
         return (*location, user, bool(config.get("tls")))
+    if driverType == "s3":
+        from service.storage.drivers.s3 import endpoint_identity, normalize_root
+
+        return (
+            endpoint_identity(config),
+            str(config.get("bucket") or "").strip(),
+            normalize_root(config.get("root_path")),
+        )
     # Future regular drivers can be targets before their identity fields are known.
     return config

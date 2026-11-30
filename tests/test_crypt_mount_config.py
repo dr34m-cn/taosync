@@ -195,7 +195,7 @@ class CryptMountConfigTests(unittest.TestCase):
 
     def test_configuration_browsers_cannot_receive_crypt_keys(self):
         mount = self.crypt()
-        for browse in (storage.testSftp, storage.browseSftp, storage.discoverSmbShares, storage.browseAliyun):
+        for browse in (storage.testSftp, storage.browseSftp, storage.testS3, storage.discoverSmbShares, storage.browseAliyun):
             for request in ({"mountId": mount}, {"config": {"encryption_key": self.passphrase}}):
                 with self.subTest(browse=browse.__name__), patch.object(storage, "createDriver") as create, \
                         patch.object(storage.discoveryService, "list_smb_shares") as discover:
