@@ -243,6 +243,27 @@ jobs:
               "docker://${cnb_image}:${tag}"
           done
 
+      - name: 检出清理脚本
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts
+            apiServer
+
+      - name: 设置python环境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 按保留策略清理 CNB 旧 DEV 镜像标签
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: >-
+          python3 scripts/prune-cnb-docker.py
+          --keep-dev 3
+          --current-tags "$VERSION_TAGS"
+
   build-windows:
     name: 构建windows
     strategy:

@@ -735,6 +735,137 @@ class PublishCnbTest(unittest.TestCase):
         self.assertTrue(any(m == 'DELETE' and u.endswith('/assets/asset-stale') for m, u, _ in recorded))
 
 
+class PruneCnbDockerTest(unittest.TestCase):
+    def setUp(self):
+        self.mod = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/prune-cnb-docker.py'))
+
+    def test_tag_classification_keeps_stable_latest_and_non_version_tags(self):
+        is_dev = self.mod['is_dev_docker_tag']
+        for permanent in ('v0.5.0', 'v0.5.3', '1.2.3', 'latest', 'api-server', ''):
+            self.assertFalse(is_dev(permanent), f'{permanent} must be kept permanently')
+        for dev_tag in ('v0.5.3-dev-test-build7', 'v0.5.3-dev-build1', 'v0.5.3-pre-build0', 'v0.5.3-beta.1'):
+            self.assertTrue(is_dev(dev_tag), f'{dev_tag} must be classified as DEV')
+
+    def test_retention_keeps_all_stable_and_latest_3_dev_only(self):
+        tags = [
+            {'name': 'latest', 'last_pusher': {'push_at': '2026-11-01T00:00:00Z'}},
+            {'name': 'api-server', 'last_pusher': {'push_at': '2026-11-01T00:00:00Z'}},
+            {'name': 'v0.5.0', 'last_pusher': {'push_at': '2026-10-01T00:00:00Z'}},
+            {'name': 'v0.5.1', 'last_pusher': {'push_at': '2026-10-10T00:00:00Z'}},
+            {'name': 'v0.5.2', 'last_pusher': {'push_at': '2026-10-20T00:00:00Z'}},
+            {'name': 'v0.5.3', 'last_pusher': {'push_at': '2026-10-30T00:00:00Z'}},
+            {'name': 'v0.5.4-dev-build1', 'last_pusher': {'push_at': '2026-11-01T08:00:00+08:00'}},
+            {'name': 'v0.5.4-dev-build2', 'last_pusher': {'push_at': '2026-11-02T00:00:00Z'}},
+            {'name': 'v0.5.4-beta.1', 'last_pusher': {'push_at': '2026-11-03T00:00:00Z'}},
+            {'name': 'v0.5.4-pre-build3', 'last_pusher': {'push_at': '2026-11-04T00:00:00Z'}},
+            {'name': 'v0.5.4-dev-test-build4', 'last_pusher': {'push_at': '2026-11-05T08:00:00+08:00'}},
+            {'name': 'v0.5.4-dev-guarded', 'guarded': True, 'last_pusher': {'push_at': '2026-10-01T00:00:00Z'}},
+        ]
+        pruned, kept_dev = self.mod['select_pruned_dev_tags'](
+            tags,
+            keep_dev=3,
+            current_tags=['v0.5.4-dev-test-build4'],
+        )
+        self.assertEqual(kept_dev, ['v0.5.4-dev-test-build4', 'v0.5.4-pre-build3', 'v0.5.4-beta.1'])
+        self.assertEqual(pruned, ['v0.5.4-dev-build2', 'v0.5.4-dev-build1'])
+
+    def test_prune_cnb_docker_resolves_package_lists_tags_and_deletes_old_dev_only(self):
+        import urllib.error
+
+        recorded = []
+        retried = {'tags': False}
+
+        def fake_urlopen(req, timeout=None):
+            method = req.get_method()
+            url = req.full_url
+            headers = {k.lower(): v for k, v in req.header_items()}
+            recorded.append((method, url, headers))
+
+            if method == 'GET' and '/-/packages?' in url:
+                return _FakeHttpResponse(200, json.dumps([
+                    {'name': 'taosync', 'package': 'taosync', 'package_type': 'docker', 'count': 6},
+                ]).encode('utf-8'))
+            if method == 'GET' and '/-/packages/docker/taosync/-/tags?' in url:
+                if not retried['tags']:
+                    retried['tags'] = True
+                    raise urllib.error.HTTPError(url, 503, 'Busy', {}, io.BytesIO(b'retry'))
+                return _FakeHttpResponse(200, json.dumps({
+                    'package': 'taosync',
+                    'docker': [
+                        {'name': 'latest', 'last_pusher': {'push_at': '2026-11-01T00:00:00Z'}},
+                        {'name': 'v0.5.1', 'last_pusher': {'push_at': '2026-11-01T00:00:00Z'}},
+                        {'name': 'v0.5.2', 'last_pusher': {'push_at': '2026-11-02T00:00:00Z'}},
+                        {'name': 'v0.5.3-dev-test-build4', 'last_pusher': {'push_at': '2026-11-03T00:00:00Z'}},
+                        {'name': 'v0.5.3-dev-test-build5', 'last_pusher': {'push_at': '2026-11-04T00:00:00Z'}},
+                        {'name': 'v0.5.3-dev-test-build6', 'last_pusher': {'push_at': '2026-11-05T00:00:00Z'}},
+                        {'name': 'v0.5.3-dev-test-build7', 'last_pusher': {'push_at': '2026-11-06T00:00:00Z'}},
+                    ],
+                }).encode('utf-8'))
+            if method == 'DELETE' and '/-/packages/docker/taosync/-/tag/' in url:
+                return _FakeHttpResponse(200, b'')
+            raise AssertionError(f'Unexpected CNB Docker request: {method} {url}')
+
+        client = self.mod['CnbDockerClient']('dr34m/taosync', 'cnb-secret', urlopen=fake_urlopen, sleep_fn=lambda _s: None)
+        pkg, pruned, kept = self.mod['prune_cnb_docker_dev_tags'](
+            repo='dr34m/taosync',
+            token='cnb-secret',
+            keep_dev=3,
+            current_tags=['v0.5.3-dev-test-build7'],
+            client=client,
+        )
+        self.assertEqual(pkg, 'taosync')
+        self.assertEqual(kept, ['v0.5.3-dev-test-build7', 'v0.5.3-dev-test-build6', 'v0.5.3-dev-test-build5'])
+        self.assertEqual(pruned, ['v0.5.3-dev-test-build4'])
+        delete_urls = [url for method, url, _h in recorded if method == 'DELETE']
+        self.assertEqual(
+            delete_urls,
+            ['https://api.cnb.cool/dr34m/taosync/-/packages/docker/taosync/-/tag/v0.5.3-dev-test-build4'],
+        )
+        for _method, _url, headers in recorded:
+            self.assertEqual(headers.get('authorization'), 'Bearer cnb-secret')
+            self.assertEqual(headers.get('accept'), 'application/vnd.cnb.api+json')
+
+    def test_delete_403_includes_permission_hint(self):
+        import urllib.error
+
+        def fake_urlopen(req, timeout=None):
+            method = req.get_method()
+            url = req.full_url
+            if method == 'GET' and '/-/packages?' in url:
+                return _FakeHttpResponse(200, json.dumps([{'name': 'taosync', 'package_type': 'docker'}]).encode('utf-8'))
+            if method == 'GET' and '/-/tags?' in url:
+                return _FakeHttpResponse(200, json.dumps({
+                    'docker': [
+                        {'name': 'v0.5.3-dev1', 'last_pusher': {'push_at': '2026-11-01T00:00:00Z'}},
+                        {'name': 'v0.5.3-dev2', 'last_pusher': {'push_at': '2026-11-02T00:00:00Z'}},
+                        {'name': 'v0.5.3-dev3', 'last_pusher': {'push_at': '2026-11-03T00:00:00Z'}},
+                        {'name': 'v0.5.3-dev4', 'last_pusher': {'push_at': '2026-11-04T00:00:00Z'}},
+                    ],
+                }).encode('utf-8'))
+            if method == 'DELETE':
+                raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, io.BytesIO(b'denied'))
+            raise AssertionError(f'Unexpected request: {method} {url}')
+
+        client = self.mod['CnbDockerClient']('dr34m/taosync', 'cnb-secret', urlopen=fake_urlopen, sleep_fn=lambda _s: None)
+        with self.assertRaises(RuntimeError) as ctx:
+            self.mod['prune_cnb_docker_dev_tags'](repo='dr34m/taosync', token='cnb-secret', keep_dev=3, client=client)
+        self.assertIn('registry-package-delete:rw', str(ctx.exception))
+
+    def test_cli_parses_keep_dev_and_current_tags(self):
+        captured = {}
+
+        def fake_prune(**kwargs):
+            captured.update(kwargs)
+
+        with patch.dict(self.mod['main'].__globals__, {'prune_cnb_docker_dev_tags': fake_prune}), \
+                patch.dict(os.environ, {'CNB_REPO': 'dr34m/taosync', 'CNB_TOKEN': 'tok'}):
+            self.mod['main'](['--keep-dev', '3', '--current-tags', 'v0.5.3,latest'])
+        self.assertEqual(captured['repo'], 'dr34m/taosync')
+        self.assertEqual(captured['token'], 'tok')
+        self.assertEqual(captured['keep_dev'], 3)
+        self.assertEqual(captured['current_tags'], ['v0.5.3', 'latest'])
+
+
 class OnlineUpdateTest(AsyncHTTPTestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
