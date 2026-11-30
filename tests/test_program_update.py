@@ -374,6 +374,26 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(with_receipt['v0.5.3-dev1'], [])
         self.assertFalse(any('cdn.20240303.xyz' in u for u in probed_urls))
 
+        # 3. Authoritative CNB receipt covers both stable and dev without probing cnb.cool URLs.
+        probed_urls.clear()
+        with_cnb_receipt = mod['resolve_version_sources'](
+            stable_rows,
+            dev_rows,
+            sources,
+            receipts=[
+                {'source': 'github', 'version': 'v0.5.2'},
+                {'source': 'r2', 'version': 'v0.5.2', 'presentVersions': ['v0.5.2', 'v0.5.3-dev2']},
+                {'source': 'cnb', 'version': 'v0.5.2', 'presentVersions': ['v0.5.2', 'v0.5.3-dev2']},
+            ],
+            probe=True,
+            probe_fn=fake_probe,
+        )
+        self.assertEqual(with_cnb_receipt['v0.5.2'], ['cnb', 'github', 'r2'])
+        self.assertEqual(with_cnb_receipt['v0.5.1'], ['github'])
+        self.assertEqual(with_cnb_receipt['v0.5.3-dev2'], ['cnb', 'r2'])
+        self.assertEqual(with_cnb_receipt['v0.5.3-dev1'], [])
+        self.assertFalse(any('cnb.cool' in u for u in probed_urls))
+
 
 class PublishR2Test(unittest.TestCase):
     def setUp(self):
@@ -444,6 +464,245 @@ class PublishR2Test(unittest.TestCase):
         self.assertEqual(calls[0][0][4], 's3://my-bucket/taosync-release/dev/v0.5.2-dev3/')
         self.assertEqual(calls[0][1]['AWS_REQUEST_CHECKSUM_CALCULATION'], 'when_required')
         self.assertEqual(calls[2][0][:4], ['aws', 's3', 'rm', 's3://my-bucket/taosync-release/dev/v0.5.2-dev1/'])
+
+
+class _FakeHttpResponse:
+    def __init__(self, status=200, body=b''):
+        self.status = status
+        self._body = body
+
+    def getcode(self):
+        return self.status
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class PublishCnbTest(unittest.TestCase):
+    def setUp(self):
+        self.mod = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/publish-cnb.py'))
+
+    def test_repo_slug_and_version_validation(self):
+        self.assertEqual(self.mod['normalize_repo_slug']('dr34m/taosync'), 'dr34m/taosync')
+        self.assertEqual(self.mod['normalize_repo_slug']('https://cnb.cool/dr34m/taosync.git'), 'dr34m/taosync')
+        self.assertEqual(self.mod['normalize_repo_slug']('/dr34m/sub/taosync/'), 'dr34m/sub/taosync')
+        for bad_repo in ('', 'single', 'dr34m/../evil', 'dr34m/bad repo'):
+            with self.assertRaises(ValueError):
+                self.mod['normalize_repo_slug'](bad_repo)
+
+        self.assertEqual(self.mod['classify_version']('v0.5.2'), 'stable')
+        self.assertEqual(self.mod['classify_version']('v0.5.3-dev-test-build6'), 'dev')
+        self.assertEqual(self.mod['classify_version']('v0.5.3-pre-build0'), 'dev')
+        for bad_ver in ('dev', 'DEV', '../bad', 'not-a-version'):
+            with self.assertRaises(ValueError):
+                self.mod['classify_version'](bad_ver)
+
+    def test_verify_url_validation(self):
+        build_verify = self.mod['_build_verify_url']
+        self.assertEqual(
+            build_verify('https://api.cnb.cool', '/dr34m/taosync/-/releases/1/asset-upload-confirmation/tok/a.zip'),
+            'https://api.cnb.cool/dr34m/taosync/-/releases/1/asset-upload-confirmation/tok/a.zip?ttl=0',
+        )
+        self.assertEqual(
+            build_verify('https://api.cnb.cool', 'https://cnb.cool/verify/tok?foo=1'),
+            'https://cnb.cool/verify/tok?foo=1&ttl=0',
+        )
+        self.assertEqual(
+            build_verify('https://api.cnb.cool', 'https://api.cnb.cool/verify/tok?ttl=0'),
+            'https://api.cnb.cool/verify/tok?ttl=0',
+        )
+        for bad_url in ('http://api.cnb.cool/verify', 'https://evil.example/verify', ''):
+            with self.assertRaises(ValueError):
+                build_verify('https://api.cnb.cool', bad_url)
+
+    def test_retention_keeps_latest_3_stable_and_2_dev_only(self):
+        releases = [
+            {'id': 's0', 'tag_name': 'v0.5.0', 'published_at': '2026-11-01T00:00:00Z', 'draft': False},
+            {'id': 's1', 'tag_name': 'v0.5.1', 'published_at': '2026-11-02T00:00:00Z', 'draft': False},
+            {'id': 's2', 'tag_name': 'v0.5.2', 'published_at': '2026-11-03T00:00:00Z', 'draft': False},
+            {'id': 's3', 'tag_name': 'v0.5.3', 'published_at': '2026-11-04T00:00:00Z', 'draft': False},
+            {'id': 'd1', 'tag_name': 'v0.5.4-dev-build1', 'published_at': '2026-11-05T00:00:00Z', 'draft': False},
+            {'id': 'd2', 'tag_name': 'v0.5.4-beta.1', 'published_at': '2026-11-06T00:00:00Z', 'draft': False},
+            {'id': 'd3', 'tag_name': 'v0.5.4-pre-build2', 'published_at': '2026-11-07T00:00:00Z', 'draft': False},
+            {'id': 'dr', 'tag_name': 'v0.5.5', 'published_at': '2026-11-08T00:00:00Z', 'draft': True},
+            {'id': 'nv', 'tag_name': 'manual-notes', 'published_at': '2026-11-01T00:00:00Z', 'draft': False},
+        ]
+        pruned, present = self.mod['select_retention_state'](releases, current_version='v0.5.4-pre-build2')
+        self.assertEqual(
+            pruned,
+            [
+                {'id': 's0', 'tag_name': 'v0.5.0', 'channel': 'stable'},
+                {'id': 'd1', 'tag_name': 'v0.5.4-dev-build1', 'channel': 'dev'},
+            ],
+        )
+        self.assertEqual(present, ['v0.5.3', 'v0.5.2', 'v0.5.1', 'v0.5.4-pre-build2', 'v0.5.4-beta.1'])
+
+    def test_publish_to_cnb_creates_uploads_prunes_and_writes_receipt(self):
+        import urllib.error
+
+        recorded = []
+        uploaded_bytes = {}
+        transient_fired = {'upload_url': False}
+
+        def fake_urlopen(req, timeout=None):
+            method = req.get_method()
+            url = req.full_url
+            headers = {k.lower(): v for k, v in req.header_items()}
+            raw_data = req.data
+            if hasattr(raw_data, 'read'):
+                body = raw_data.read()
+            elif isinstance(raw_data, bytes):
+                body = raw_data
+            else:
+                body = b''
+            recorded.append((method, url, headers, body))
+
+            if method == 'GET' and url.endswith('/-/releases/tags/v0.5.3-dev3'):
+                raise urllib.error.HTTPError(url, 404, 'Not Found', {}, io.BytesIO(b'not found'))
+            if method == 'POST' and url.endswith('/-/releases'):
+                return _FakeHttpResponse(201, json.dumps({'id': 'rel-dev3', 'tag_name': 'v0.5.3-dev3'}).encode('utf-8'))
+            if method == 'POST' and url.endswith('/-/releases/rel-dev3/asset-upload-url'):
+                if not transient_fired['upload_url']:
+                    transient_fired['upload_url'] = True
+                    raise urllib.error.HTTPError(url, 503, 'Busy', {}, io.BytesIO(b'retry'))
+                payload = json.loads(body.decode('utf-8'))
+                name = payload['asset_name']
+                return _FakeHttpResponse(
+                    201,
+                    json.dumps({
+                        'upload_url': f'https://cos.example.com/upload/{name}',
+                        'verify_url': f'/dr34m/taosync/-/releases/rel-dev3/asset-upload-confirmation/tok/{name}',
+                    }).encode('utf-8'),
+                )
+            if method == 'PUT' and url.startswith('https://cos.example.com/upload/'):
+                self.assertNotIn('authorization', headers)
+                uploaded_bytes[url.rsplit('/', 1)[-1]] = body
+                return _FakeHttpResponse(200, b'')
+            if method == 'POST' and '/asset-upload-confirmation/' in url:
+                self.assertEqual(headers.get('authorization'), 'Bearer cnb-secret')
+                self.assertIn('ttl=0', url)
+                self.assertEqual(headers.get('content-length'), '0')
+                return _FakeHttpResponse(200, b'')
+            if method == 'GET' and '/-/releases?' in url:
+                items = [
+                    {'id': 's0', 'tag_name': 'v0.5.0', 'published_at': '2026-11-01T00:00:00Z'},
+                    {'id': 's1', 'tag_name': 'v0.5.1', 'published_at': '2026-11-02T00:00:00Z'},
+                    {'id': 's2', 'tag_name': 'v0.5.2', 'published_at': '2026-11-03T00:00:00Z'},
+                    {'id': 's3', 'tag_name': 'v0.5.3', 'published_at': '2026-11-04T00:00:00Z'},
+                    {'id': 'd1', 'tag_name': 'v0.5.3-dev1', 'published_at': '2026-11-05T00:00:00Z'},
+                    {'id': 'd2', 'tag_name': 'v0.5.3-dev2', 'published_at': '2026-11-06T00:00:00Z'},
+                    {'id': 'rel-dev3', 'tag_name': 'v0.5.3-dev3', 'published_at': '2026-11-07T00:00:00Z'},
+                ]
+                return _FakeHttpResponse(200, json.dumps(items).encode('utf-8'))
+            if method == 'DELETE':
+                return _FakeHttpResponse(204, b'')
+            raise AssertionError(f'Unexpected CNB request: {method} {url}')
+
+        client = self.mod['CnbClient']('dr34m/taosync', 'cnb-secret', urlopen=fake_urlopen, sleep_fn=lambda _s: None)
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / 'dist'
+            dist.mkdir()
+            (dist / 'taoSync-v0.5.3-dev3-linux-amd64.tar.gz').write_bytes(b'archive-payload')
+            receipt = Path(tmp) / 'receipt-cnb.json'
+            release_id, pruned = self.mod['publish_to_cnb'](
+                dist,
+                'v0.5.3-dev3',
+                repo='dr34m/taosync',
+                token='cnb-secret',
+                target_commitish='abc1234',
+                receipt_path=receipt,
+                client=client,
+            )
+            receipt_data = json.loads(receipt.read_text(encoding='utf-8'))
+
+        self.assertEqual(release_id, 'rel-dev3')
+        self.assertEqual(pruned, ['v0.5.0', 'v0.5.3-dev1'])
+        self.assertEqual(uploaded_bytes, {'taoSync-v0.5.3-dev3-linux-amd64.tar.gz': b'archive-payload'})
+        self.assertEqual(receipt_data, {
+            'source': 'cnb',
+            'version': 'v0.5.3-dev3',
+            'presentVersions': ['v0.5.3', 'v0.5.2', 'v0.5.1', 'v0.5.3-dev3', 'v0.5.3-dev2'],
+        })
+        create_call = next(item for item in recorded if item[0] == 'POST' and item[1].endswith('/-/releases'))
+        create_body = json.loads(create_call[3].decode('utf-8'))
+        self.assertTrue(create_body['prerelease'])
+        self.assertEqual(create_body['make_latest'], 'false')
+        self.assertEqual(create_body['target_commitish'], 'abc1234')
+        self.assertEqual(create_call[2].get('accept'), 'application/vnd.cnb.api+json')
+
+        delete_urls = [url for method, url, _h, _b in recorded if method == 'DELETE']
+        self.assertIn('https://api.cnb.cool/dr34m/taosync/-/releases/s0', delete_urls)
+        self.assertIn('https://api.cnb.cool/dr34m/taosync/-/releases/d1', delete_urls)
+        self.assertIn('https://api.cnb.cool/dr34m/taosync/-/git/tags/v0.5.3-dev1', delete_urls)
+        # Pruned stable release keeps its git tag in history.
+        self.assertNotIn('https://api.cnb.cool/dr34m/taosync/-/git/tags/v0.5.0', delete_urls)
+
+    def test_publish_to_cnb_updates_existing_release_and_removes_stale_assets(self):
+        recorded = []
+
+        def fake_urlopen(req, timeout=None):
+            method = req.get_method()
+            url = req.full_url
+            raw_data = req.data
+            body = raw_data.read() if hasattr(raw_data, 'read') else (raw_data or b'')
+            recorded.append((method, url, body))
+
+            if method == 'GET' and url.endswith('/-/releases/tags/v0.5.2'):
+                return _FakeHttpResponse(200, json.dumps({
+                    'id': 'rel-52',
+                    'tag_name': 'v0.5.2',
+                    'assets': [
+                        {'id': 'asset-keep', 'name': 'taoSync-v0.5.2-linux-amd64.tar.gz'},
+                        {'id': 'asset-stale', 'name': 'taoSync-v0.5.2-old.zip'},
+                    ],
+                }).encode('utf-8'))
+            if method == 'PATCH' and url.endswith('/-/releases/rel-52'):
+                return _FakeHttpResponse(200, b'')
+            if method == 'POST' and url.endswith('/-/releases/rel-52/asset-upload-url'):
+                return _FakeHttpResponse(201, json.dumps({
+                    'upload_url': 'https://cos.example.com/upload/new',
+                    'verify_url': 'https://api.cnb.cool/dr34m/taosync/-/releases/rel-52/asset-upload-confirmation/tok/new',
+                }).encode('utf-8'))
+            if method == 'PUT':
+                return _FakeHttpResponse(200, b'')
+            if method == 'POST' and '/asset-upload-confirmation/' in url:
+                return _FakeHttpResponse(200, b'')
+            if method == 'DELETE' and url.endswith('/-/releases/rel-52/assets/asset-stale'):
+                return _FakeHttpResponse(200, b'')
+            if method == 'GET' and '/-/releases?' in url:
+                return _FakeHttpResponse(200, json.dumps([
+                    {'id': 'rel-52', 'tag_name': 'v0.5.2', 'published_at': '2026-11-10T00:00:00Z'},
+                ]).encode('utf-8'))
+            raise AssertionError(f'Unexpected CNB request: {method} {url}')
+
+        client = self.mod['CnbClient']('dr34m/taosync', 'cnb-secret', urlopen=fake_urlopen, sleep_fn=lambda _s: None)
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / 'dist'
+            dist.mkdir()
+            (dist / 'taoSync-v0.5.2-linux-amd64.tar.gz').write_bytes(b'fresh')
+            release_id, pruned = self.mod['publish_to_cnb'](
+                dist,
+                'v0.5.2',
+                repo='dr34m/taosync',
+                token='cnb-secret',
+                body='changelog text',
+                client=client,
+            )
+
+        self.assertEqual(release_id, 'rel-52')
+        self.assertEqual(pruned, [])
+        patch_call = next(item for item in recorded if item[0] == 'PATCH')
+        patch_body = json.loads(patch_call[2].decode('utf-8'))
+        self.assertFalse(patch_body['prerelease'])
+        self.assertEqual(patch_body['make_latest'], 'true')
+        self.assertEqual(patch_body['body'], 'changelog text')
+        self.assertTrue(any(m == 'DELETE' and u.endswith('/assets/asset-stale') for m, u, _ in recorded))
 
 
 class OnlineUpdateTest(AsyncHTTPTestCase):
@@ -532,6 +791,28 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
         self.assertEqual(
             data['versions'][1]['sources'][0]['url'],
             'https://cdn.20240303.xyz/taosync-release/dev/v0.5.3-dev1/taoSync-v0.5.3-dev1-linux-amd64.tar.gz',
+        )
+
+        # When CNB is also recorded for stable and dev versions, its URLs resolve for both channels.
+        with_cnb = {
+            'v0.5.2': ['github', 'r2', 'cnb'],
+            'v0.5.1': ['github'],
+            'v0.5.3-dev1': ['r2', 'cnb'],
+            'v0.5.3-dev2': ['r2', 'cnb'],
+        }
+        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher(version_sources=with_cnb)):
+            cnb_res = self.fetch('/releases')
+        self.assertEqual(cnb_res.code, 200, cnb_res.body)
+        cnb_data = json.loads(cnb_res.body)['data']
+        self.assertEqual([s['id'] for s in cnb_data['versions'][0]['sources']], ['github', 'r2', 'cnb'])
+        self.assertEqual(
+            cnb_data['versions'][0]['sources'][2]['url'],
+            'https://cnb.cool/dr34m/taosync/-/releases/download/v0.5.2/taoSync-v0.5.2-linux-amd64.tar.gz',
+        )
+        self.assertEqual([s['id'] for s in cnb_data['versions'][1]['sources']], ['r2', 'cnb'])
+        self.assertEqual(
+            cnb_data['versions'][1]['sources'][1]['url'],
+            'https://cnb.cool/dr34m/taosync/-/releases/download/v0.5.3-dev1/taoSync-v0.5.3-dev1-linux-amd64.tar.gz',
         )
 
     def test_releases_legacy_manifest_without_downloads_falls_back_to_github_only(self):

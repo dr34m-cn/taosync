@@ -37,6 +37,12 @@ DEFAULT_DOWNLOAD_SOURCES = {
             'labels': {'zh-CN': 'Cloudflare R2', 'en': 'Cloudflare R2'},
             'urlTemplate': 'https://cdn.20240303.xyz/taosync-release/{version}/{filename}',
         },
+        {
+            'id': 'cnb',
+            'name': 'CNB',
+            'labels': {'zh-CN': 'CNB 国内源', 'en': 'CNB China Mirror'},
+            'urlTemplate': 'https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}',
+        },
     ],
     'dev': [
         {
@@ -44,6 +50,12 @@ DEFAULT_DOWNLOAD_SOURCES = {
             'name': 'Cloudflare R2',
             'labels': {'zh-CN': 'Cloudflare R2', 'en': 'Cloudflare R2'},
             'urlTemplate': 'https://cdn.20240303.xyz/taosync-release/dev/{version}/{filename}',
+        },
+        {
+            'id': 'cnb',
+            'name': 'CNB',
+            'labels': {'zh-CN': 'CNB 国内源', 'en': 'CNB China Mirror'},
+            'urlTemplate': 'https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}',
         },
     ],
 }

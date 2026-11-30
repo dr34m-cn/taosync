@@ -20,6 +20,7 @@ jobs:
     outputs:
       TAG_LIST: ${{ steps.getVersion.outputs.TAG_LIST }}
       VERSION: ${{ steps.getVersion.outputs.VERSION }}
+      VERSION_TAGS: ${{ steps.getVersion.outputs.VERSION_TAGS }}
       DOCKER_PLATFORMS: ${{ steps.getVersion.outputs.DOCKER_PLATFORMS }}
       STATICX_TARGETS: ${{ steps.getVersion.outputs.STATICX_TARGETS }}
 
@@ -30,10 +31,11 @@ jobs:
       - id: getVersion
         name: 获取版本号
         run: |
-          versions=$(head -n 1 version.txt)
+          versions=$(head -n 1 version.txt | tr -d '\r')
           tagList=""
+          versionTags=""
           IFS=',' read -ra versionList <<< "$versions"
-          cuVersion="${versionList[0]}"
+          cuVersion=$(printf '%s' "${versionList[0]}" | xargs)
           if [[ "$cuVersion" == *dev-test* ]]; then
             dockerPlatforms='["linux/amd64"]'
           else
@@ -47,9 +49,13 @@ jobs:
           ] | map(select(("linux/" + .target_arch) as $target | $platforms | index($target)))')
           echo "STATICX_TARGETS=$staticxTargets" >> "$GITHUB_OUTPUT"
           for version in "${versionList[@]}"; do
+            version=$(printf '%s' "$version" | xargs)
+            [ -n "$version" ] || continue
             tagList+="-t $DOCKER_USER/$DOCKER_NAME:$version "
+            versionTags+="${versionTags:+ }$version"
           done
           echo "TAG_LIST=$tagList" >> "$GITHUB_OUTPUT"
+          echo "VERSION_TAGS=$versionTags" >> "$GITHUB_OUTPUT"
           echo "VERSION=$cuVersion" >> "$GITHUB_OUTPUT"
 
   build-frontend:
@@ -189,6 +195,58 @@ jobs:
         working-directory: /tmp/digests
         run: |
           docker buildx imagetools create ${{ env.TAG_LIST }}$(printf '${{ env.DOCKER_USER }}/${{ env.DOCKER_NAME }}@sha256:%s ' *)
+
+  sync-docker-cnb:
+    name: 同步Docker镜像到CNB
+    runs-on: ubuntu-latest
+    needs: [get-version, merge-docker]
+    concurrency:
+      group: cnb-docker-sync
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.get-version.outputs.VERSION }}
+      VERSION_TAGS: ${{ needs.get-version.outputs.VERSION_TAGS }}
+    steps:
+      - name: 安装 skopeo
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends skopeo
+
+      - name: 同步多架构镜像到 CNB 制品库
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ secrets.CNB_REPO || vars.CNB_REPO || 'dr34m/taosync' }}
+        run: |
+          set -euo pipefail
+          : "${DOCKERHUB_TOKEN:?Missing DOCKERHUB_TOKEN}"
+          : "${CNB_TOKEN:?Missing CNB_TOKEN}"
+          repo="${CNB_REPO#https://cnb.cool/}"
+          repo="${repo#http://cnb.cool/}"
+          repo="${repo#/}"
+          repo="${repo%/}"
+          repo="${repo%.git}"
+          repo=$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')
+          cnb_image="docker.cnb.cool/${repo}"
+          hub_image="docker.io/${DOCKER_USER}/${DOCKER_NAME}"
+
+          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --username "$DOCKER_USER" --password-stdin docker.io
+          printf '%s' "$CNB_TOKEN" | skopeo login --username cnb --password-stdin docker.cnb.cool
+
+          echo "Copying ${hub_image}:${VERSION} -> ${cnb_image}:${VERSION}"
+          skopeo copy --all --retry-times 3 \
+            "docker://${hub_image}:${VERSION}" \
+            "docker://${cnb_image}:${VERSION}"
+
+          for tag in $VERSION_TAGS; do
+            if [ "$tag" = "$VERSION" ]; then
+              continue
+            fi
+            echo "Tagging ${cnb_image}:${VERSION} -> ${cnb_image}:${tag}"
+            skopeo copy --all --retry-times 3 \
+              "docker://${cnb_image}:${VERSION}" \
+              "docker://${cnb_image}:${tag}"
+          done
 
   build-windows:
     name: 构建windows
@@ -857,5 +915,107 @@ jobs:
         with:
           name: publish-receipt-r2
           path: ${{ runner.temp }}/receipt-r2.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-cnb:
+    name: 推送构建产物到 CNB
+    runs-on: ubuntu-latest
+    needs: [get-version, build-windows, build-darwin, build-docker, build-staticx, build-android]
+    if: >-
+      always() && !cancelled() &&
+      needs.get-version.result == 'success' &&
+      needs.build-docker.result == 'success' &&
+      needs.build-staticx.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
+      (needs.build-darwin.result == 'success' || needs.build-darwin.result == 'skipped')
+    concurrency:
+      group: cnb-release-publish
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.get-version.outputs.VERSION }}
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 同步代码与版本标签到 CNB
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ secrets.CNB_REPO || vars.CNB_REPO || 'dr34m/taosync' }}
+        run: |
+          set -euo pipefail
+          : "${CNB_TOKEN:?Missing CNB_TOKEN}"
+          repo="${CNB_REPO#https://cnb.cool/}"
+          repo="${repo#http://cnb.cool/}"
+          repo="${repo#/}"
+          repo="${repo%/}"
+          repo="${repo%.git}"
+          cnb_url="https://cnb@cnb.cool/${repo}.git"
+          askpass="${RUNNER_TEMP}/cnb-askpass.sh"
+          cat <<'EOF' > "$askpass"
+          #!/usr/bin/env bash
+          case "$1" in
+            *Username*|*username*) printf '%s\n' "cnb" ;;
+            *) printf '%s\n' "$CNB_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$askpass"
+          trap 'rm -f "$askpass"' EXIT
+          export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass"
+          # Fast-forward branch if CNB is behind, without rewinding newer commits.
+          git push "$cnb_url" "HEAD:refs/heads/${GITHUB_REF_NAME}" || true
+          for attempt in 1 2 3; do
+            if git push --force "$cnb_url" "HEAD:refs/tags/${VERSION}"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 3))
+          done
+
+      - name: 设置python环境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 下载全部平台构建结果
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: 生成各平台可执行文件更新校验清单（正式版）
+        if: ${{ !contains(needs.get-version.outputs.VERSION, 'dev') }}
+        run: python3 scripts/release-checksums.py dist "$VERSION" > dist/taoSync-checksums.txt
+
+      - name: 同步发布包到 CNB Release 并按版本保留策略清理
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ secrets.CNB_REPO || vars.CNB_REPO || 'dr34m/taosync' }}
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [[ "$VERSION" != *dev* ]]; then
+            version_first=$(echo "$VERSION" | cut -d'-' -f1)
+            log_file="doc/changelog/${version_first}.md"
+            if [ -f "$log_file" ]; then
+              extra_args+=(--body-file "$log_file")
+            fi
+          fi
+          python3 scripts/publish-cnb.py dist "$VERSION" \
+            --target "$GITHUB_SHA" \
+            --receipt "$RUNNER_TEMP/receipt-cnb.json" \
+            ${extra_args[@]+"${extra_args[@]}"}
+
+      - name: 上传 CNB 发布回执
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-receipt-cnb
+          path: ${{ runner.temp }}/receipt-cnb.json
           if-no-files-found: error
           retention-days: 1

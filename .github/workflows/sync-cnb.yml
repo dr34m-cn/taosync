@@ -1,0 +1,57 @@
+name: 同步代码到 CNB
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'main' ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-cnb-code
+  cancel-in-progress: false
+
+jobs:
+  sync-code:
+    name: 推送最新代码到 CNB
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出完整仓库历史
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 同步分支到 CNB
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ secrets.CNB_REPO || vars.CNB_REPO || 'dr34m/taosync' }}
+        run: |
+          set -euo pipefail
+          : "${CNB_TOKEN:?Missing CNB_TOKEN}"
+          repo="${CNB_REPO#https://cnb.cool/}"
+          repo="${repo#http://cnb.cool/}"
+          repo="${repo#/}"
+          repo="${repo%/}"
+          repo="${repo%.git}"
+          cnb_url="https://cnb@cnb.cool/${repo}.git"
+          askpass="${RUNNER_TEMP}/cnb-askpass.sh"
+          cat <<'EOF' > "$askpass"
+          #!/usr/bin/env bash
+          case "$1" in
+            *Username*|*username*) printf '%s\n' "cnb" ;;
+            *) printf '%s\n' "$CNB_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$askpass"
+          trap 'rm -f "$askpass"' EXIT
+          export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass"
+          for attempt in 1 2 3; do
+            if git push --force "$cnb_url" "HEAD:refs/heads/${GITHUB_REF_NAME}"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 3))
+          done
