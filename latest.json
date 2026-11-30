@@ -173,6 +173,36 @@
         "publishedAt": "2026-11-22T06:01:10Z"
       },
       {
+        "version": "v0.5.3-dev-test-build7",
+        "channel": "dev",
+        "assets": {
+          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.3-dev-test-build7-android-debug.apk",
+          "linux-StaticX-amd64": "taoSync-v0.5.3-dev-test-build7-linux-StaticX-amd64.zip",
+          "linux-amd64": "taoSync-v0.5.3-dev-test-build7-linux-amd64.tar.gz"
+        },
+        "sources": [
+          {
+            "id": "r2",
+            "name": "Cloudflare R2",
+            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/dev/{version}/{filename}",
+            "labels": {
+              "zh-CN": "Cloudflare R2",
+              "en": "Cloudflare R2"
+            }
+          },
+          {
+            "id": "cnb",
+            "name": "CNB",
+            "urlTemplate": "https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}",
+            "labels": {
+              "zh-CN": "CNB 国内源",
+              "en": "CNB China Mirror"
+            }
+          }
+        ],
+        "publishedAt": "2026-11-30T03:20:24Z"
+      },
+      {
         "version": "v0.5.3-dev-test-build6",
         "channel": "dev",
         "assets": {
@@ -192,27 +222,6 @@
           }
         ],
         "publishedAt": "2026-11-29T13:55:35Z"
-      },
-      {
-        "version": "v0.5.3-dev-test-build5",
-        "channel": "dev",
-        "assets": {
-          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.3-dev-test-build5-android-debug.apk",
-          "linux-StaticX-amd64": "taoSync-v0.5.3-dev-test-build5-linux-StaticX-amd64.zip",
-          "linux-amd64": "taoSync-v0.5.3-dev-test-build5-linux-amd64.tar.gz"
-        },
-        "sources": [
-          {
-            "id": "r2",
-            "name": "Cloudflare R2",
-            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/dev/{version}/{filename}",
-            "labels": {
-              "zh-CN": "Cloudflare R2",
-              "en": "Cloudflare R2"
-            }
-          }
-        ],
-        "publishedAt": "2026-11-29T12:52:37Z"
       }
     ],
     "sources": {
