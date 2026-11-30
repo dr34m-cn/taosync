@@ -135,8 +135,22 @@ def list_objects(bucket, endpoint, prefix, env):
     return objects
 
 
+def _write_receipt(path, source_id, version, present_versions):
+    if not isinstance(source_id, str) or not LABEL.fullmatch(source_id) or source_id.lower() == 'auto':
+        raise ValueError(f'Invalid receipt source id: {source_id!r}')
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    receipt = {
+        'source': source_id,
+        'version': version,
+        'presentVersions': present_versions,
+    }
+    target.write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+
+
 def publish_to_r2(dist_dir, version, *, endpoint, bucket, access_key_id, secret_access_key,
-                  base_prefix=BASE_PREFIX, keep_stable=KEEP_STABLE, keep_dev=KEEP_DEV, receipt_path=None):
+                  base_prefix=BASE_PREFIX, keep_stable=KEEP_STABLE, keep_dev=KEEP_DEV,
+                  receipt_path=None, mirror_receipts=None):
     dist_path = Path(dist_dir)
     if not dist_path.is_dir() or not any(dist_path.iterdir()):
         raise ValueError(f'No release files found in {dist_dir}')
@@ -175,29 +189,41 @@ def publish_to_r2(dist_dir, version, *, endpoint, bucket, access_key_id, secret_
             '--endpoint-url', endpoint,
         ], env)
     if receipt_path:
-        target = Path(receipt_path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        receipt = {
-            'source': 'r2',
-            'version': version,
-            'presentVersions': present_versions,
-        }
-        target.write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+        _write_receipt(receipt_path, 'r2', version, present_versions)
+    if mirror_receipts:
+        items = mirror_receipts.items() if isinstance(mirror_receipts, dict) else mirror_receipts
+        for source_id, path in items:
+            _write_receipt(path, source_id, version, present_versions)
     return prefix, pruned
 
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    usage = 'Usage: publish-r2.py <dist_dir> <version> [--receipt <path>] [--mirror-receipt <source>=<path>]'
     receipt_path = None
-    if '--receipt' in args:
-        idx = args.index('--receipt')
-        if idx + 1 >= len(args):
-            raise SystemExit('Usage: publish-r2.py <dist_dir> <version> [--receipt <path>]')
-        receipt_path = args[idx + 1]
-        del args[idx:idx + 2]
-    if len(args) != 2:
-        raise SystemExit('Usage: publish-r2.py <dist_dir> <version> [--receipt <path>]')
-    dist_dir, version = args
+    mirror_receipts = []
+    positional = []
+    i = 0
+    while i < len(args):
+        if args[i] == '--receipt':
+            if i + 1 >= len(args):
+                raise SystemExit(usage)
+            receipt_path = args[i + 1]
+            i += 2
+        elif args[i] == '--mirror-receipt':
+            if i + 1 >= len(args) or '=' not in args[i + 1]:
+                raise SystemExit(usage)
+            source_id, path = args[i + 1].split('=', 1)
+            if not source_id or not path:
+                raise SystemExit(usage)
+            mirror_receipts.append((source_id, path))
+            i += 2
+        else:
+            positional.append(args[i])
+            i += 1
+    if len(positional) != 2:
+        raise SystemExit(usage)
+    dist_dir, version = positional
     publish_to_r2(
         dist_dir,
         version,
@@ -206,6 +232,7 @@ def main(argv=None):
         access_key_id=os.environ.get('R2_ACCESS_KEY_ID', ''),
         secret_access_key=os.environ.get('R2_SECRET_ACCESS_KEY', ''),
         receipt_path=receipt_path,
+        mirror_receipts=mirror_receipts,
     )
 
 

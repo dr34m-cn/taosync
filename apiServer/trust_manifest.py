@@ -43,6 +43,12 @@ DEFAULT_DOWNLOAD_SOURCES = {
             'labels': {'zh-CN': 'CNB 国内源', 'en': 'CNB China Mirror'},
             'urlTemplate': 'https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}',
         },
+        {
+            'id': 'esa',
+            'name': 'Alibaba Cloud ESA',
+            'labels': {'zh-CN': '阿里云 ESA', 'en': 'Alibaba Cloud ESA'},
+            'urlTemplate': 'https://tao-release.dr34m.cn/taosync-release/{version}/{filename}',
+        },
     ],
     'dev': [
         {
@@ -56,6 +62,12 @@ DEFAULT_DOWNLOAD_SOURCES = {
             'name': 'CNB',
             'labels': {'zh-CN': 'CNB 国内源', 'en': 'CNB China Mirror'},
             'urlTemplate': 'https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}',
+        },
+        {
+            'id': 'esa',
+            'name': 'Alibaba Cloud ESA',
+            'labels': {'zh-CN': '阿里云 ESA', 'en': 'Alibaba Cloud ESA'},
+            'urlTemplate': 'https://tao-release.dr34m.cn/taosync-release/dev/{version}/{filename}',
         },
     ],
 }

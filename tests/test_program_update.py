@@ -374,9 +374,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(with_receipt['v0.5.3-dev1'], [])
         self.assertFalse(any('cdn.20240303.xyz' in u for u in probed_urls))
 
-        # 3. Authoritative CNB receipt covers both stable and dev without probing cnb.cool URLs.
+        # 3. Authoritative CNB and ESA receipts cover both stable and dev without probing those origins.
         probed_urls.clear()
-        with_cnb_receipt = mod['resolve_version_sources'](
+        with_mirror_receipts = mod['resolve_version_sources'](
             stable_rows,
             dev_rows,
             sources,
@@ -384,15 +384,16 @@ class ReleaseTest(unittest.TestCase):
                 {'source': 'github', 'version': 'v0.5.2'},
                 {'source': 'r2', 'version': 'v0.5.2', 'presentVersions': ['v0.5.2', 'v0.5.3-dev2']},
                 {'source': 'cnb', 'version': 'v0.5.2', 'presentVersions': ['v0.5.2', 'v0.5.3-dev2']},
+                {'source': 'esa', 'version': 'v0.5.2', 'presentVersions': ['v0.5.2', 'v0.5.3-dev2']},
             ],
             probe=True,
             probe_fn=fake_probe,
         )
-        self.assertEqual(with_cnb_receipt['v0.5.2'], ['cnb', 'github', 'r2'])
-        self.assertEqual(with_cnb_receipt['v0.5.1'], ['github'])
-        self.assertEqual(with_cnb_receipt['v0.5.3-dev2'], ['cnb', 'r2'])
-        self.assertEqual(with_cnb_receipt['v0.5.3-dev1'], [])
-        self.assertFalse(any('cnb.cool' in u for u in probed_urls))
+        self.assertEqual(with_mirror_receipts['v0.5.2'], ['cnb', 'esa', 'github', 'r2'])
+        self.assertEqual(with_mirror_receipts['v0.5.1'], ['github'])
+        self.assertEqual(with_mirror_receipts['v0.5.3-dev2'], ['cnb', 'esa', 'r2'])
+        self.assertEqual(with_mirror_receipts['v0.5.3-dev1'], [])
+        self.assertFalse(any('cnb.cool' in u or 'tao-release.dr34m.cn' in u for u in probed_urls))
 
 
 class PublishR2Test(unittest.TestCase):
@@ -444,6 +445,7 @@ class PublishR2Test(unittest.TestCase):
             dist.mkdir()
             (dist / 'taoSync-v0.5.2-dev3-linux-amd64.tar.gz').write_bytes(b'data')
             receipt = Path(tmp) / 'receipt-r2.json'
+            esa_receipt = Path(tmp) / 'receipt-esa.json'
             prefix, pruned = self.mod['publish_to_r2'](
                 dist, 'v0.5.2-dev3',
                 endpoint='https://example.r2.cloudflarestorage.com',
@@ -451,8 +453,10 @@ class PublishR2Test(unittest.TestCase):
                 access_key_id='key',
                 secret_access_key='secret',
                 receipt_path=receipt,
+                mirror_receipts={'esa': esa_receipt},
             )
             receipt_data = json.loads(receipt.read_text(encoding='utf-8'))
+            esa_receipt_data = json.loads(esa_receipt.read_text(encoding='utf-8'))
         self.assertEqual(prefix, 'taosync-release/dev/v0.5.2-dev3/')
         self.assertEqual(pruned, ['taosync-release/dev/v0.5.2-dev1/'])
         self.assertEqual(receipt_data, {
@@ -460,10 +464,36 @@ class PublishR2Test(unittest.TestCase):
             'version': 'v0.5.2-dev3',
             'presentVersions': ['v0.5.2-dev3', 'v0.5.2-dev2'],
         })
+        self.assertEqual(esa_receipt_data, {
+            'source': 'esa',
+            'version': 'v0.5.2-dev3',
+            'presentVersions': ['v0.5.2-dev3', 'v0.5.2-dev2'],
+        })
         self.assertEqual(calls[0][0][:3], ['aws', 's3', 'sync'])
         self.assertEqual(calls[0][0][4], 's3://my-bucket/taosync-release/dev/v0.5.2-dev3/')
         self.assertEqual(calls[0][1]['AWS_REQUEST_CHECKSUM_CALCULATION'], 'when_required')
         self.assertEqual(calls[2][0][:4], ['aws', 's3', 'rm', 's3://my-bucket/taosync-release/dev/v0.5.2-dev1/'])
+
+    def test_main_cli_parses_mirror_receipt_flag(self):
+        captured = {}
+
+        def fake_publish(dist_dir, version, **kwargs):
+            captured['dist_dir'] = dist_dir
+            captured['version'] = version
+            captured['kwargs'] = kwargs
+
+        with patch.dict(self.mod['main'].__globals__, {'publish_to_r2': fake_publish}), \
+                patch.dict(os.environ, {'R2_ENDPOINT': 'https://r2.example', 'R2_BUCKET': 'b',
+                                        'R2_ACCESS_KEY_ID': 'k', 'R2_SECRET_ACCESS_KEY': 's'}):
+            self.mod['main']([
+                'dist', 'v0.5.3',
+                '--receipt', '/tmp/r2.json',
+                '--mirror-receipt', 'esa=/tmp/esa.json',
+            ])
+        self.assertEqual(captured['dist_dir'], 'dist')
+        self.assertEqual(captured['version'], 'v0.5.3')
+        self.assertEqual(captured['kwargs']['receipt_path'], '/tmp/r2.json')
+        self.assertEqual(captured['kwargs']['mirror_receipts'], [('esa', '/tmp/esa.json')])
 
 
 class _FakeHttpResponse:
@@ -793,26 +823,34 @@ class OnlineUpdateTest(AsyncHTTPTestCase):
             'https://cdn.20240303.xyz/taosync-release/dev/v0.5.3-dev1/taoSync-v0.5.3-dev1-linux-amd64.tar.gz',
         )
 
-        # When CNB is also recorded for stable and dev versions, its URLs resolve for both channels.
-        with_cnb = {
-            'v0.5.2': ['github', 'r2', 'cnb'],
+        # When CNB and ESA are also recorded for stable and dev versions, their URLs resolve for both channels.
+        with_mirrors = {
+            'v0.5.2': ['github', 'r2', 'cnb', 'esa'],
             'v0.5.1': ['github'],
-            'v0.5.3-dev1': ['r2', 'cnb'],
-            'v0.5.3-dev2': ['r2', 'cnb'],
+            'v0.5.3-dev1': ['r2', 'cnb', 'esa'],
+            'v0.5.3-dev2': ['r2', 'cnb', 'esa'],
         }
-        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher(version_sources=with_cnb)):
-            cnb_res = self.fetch('/releases')
-        self.assertEqual(cnb_res.code, 200, cnb_res.body)
-        cnb_data = json.loads(cnb_res.body)['data']
-        self.assertEqual([s['id'] for s in cnb_data['versions'][0]['sources']], ['github', 'r2', 'cnb'])
+        with patch.object(update, 'fetch_manifest_bytes', self._manifest_fetcher(version_sources=with_mirrors)):
+            mirror_res = self.fetch('/releases')
+        self.assertEqual(mirror_res.code, 200, mirror_res.body)
+        mirror_data = json.loads(mirror_res.body)['data']
+        self.assertEqual([s['id'] for s in mirror_data['versions'][0]['sources']], ['github', 'r2', 'cnb', 'esa'])
         self.assertEqual(
-            cnb_data['versions'][0]['sources'][2]['url'],
+            mirror_data['versions'][0]['sources'][2]['url'],
             'https://cnb.cool/dr34m/taosync/-/releases/download/v0.5.2/taoSync-v0.5.2-linux-amd64.tar.gz',
         )
-        self.assertEqual([s['id'] for s in cnb_data['versions'][1]['sources']], ['r2', 'cnb'])
         self.assertEqual(
-            cnb_data['versions'][1]['sources'][1]['url'],
+            mirror_data['versions'][0]['sources'][3]['url'],
+            'https://tao-release.dr34m.cn/taosync-release/v0.5.2/taoSync-v0.5.2-linux-amd64.tar.gz',
+        )
+        self.assertEqual([s['id'] for s in mirror_data['versions'][1]['sources']], ['r2', 'cnb', 'esa'])
+        self.assertEqual(
+            mirror_data['versions'][1]['sources'][1]['url'],
             'https://cnb.cool/dr34m/taosync/-/releases/download/v0.5.3-dev1/taoSync-v0.5.3-dev1-linux-amd64.tar.gz',
+        )
+        self.assertEqual(
+            mirror_data['versions'][1]['sources'][2]['url'],
+            'https://tao-release.dr34m.cn/taosync-release/dev/v0.5.3-dev1/taoSync-v0.5.3-dev1-linux-amd64.tar.gz',
         )
 
     def test_releases_legacy_manifest_without_downloads_falls_back_to_github_only(self):

@@ -903,13 +903,24 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: python3 scripts/publish-r2.py dist "$VERSION" --receipt "$RUNNER_TEMP/receipt-r2.json"
+        run: >-
+          python3 scripts/publish-r2.py dist "$VERSION"
+          --receipt "$RUNNER_TEMP/receipt-r2.json"
+          --mirror-receipt "esa=$RUNNER_TEMP/receipt-esa.json"
 
       - name: 上传 R2 发布回执
         uses: actions/upload-artifact@v4
         with:
           name: publish-receipt-r2
           path: ${{ runner.temp }}/receipt-r2.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: 上传 ESA 镜像回执
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-receipt-esa
+          path: ${{ runner.temp }}/receipt-esa.json
           if-no-files-found: error
           retention-days: 1
 
