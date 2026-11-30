@@ -942,22 +942,16 @@ jobs:
         run: |
           set -euo pipefail
           : "${CNB_TOKEN:?Missing CNB_TOKEN}"
-          cnb_url="https://cnb@cnb.cool/${CNB_REPO}.git"
-          askpass="${RUNNER_TEMP}/cnb-askpass.sh"
-          cat <<'EOF' > "$askpass"
-          #!/usr/bin/env bash
-          case "$1" in
-            *Username*|*username*) printf '%s\n' "cnb" ;;
-            *) printf '%s\n' "$CNB_TOKEN" ;;
-          esac
-          EOF
-          chmod 700 "$askpass"
-          trap 'rm -f "$askpass"' EXIT
-          export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass"
+          cnb_url="https://cnb.cool/${CNB_REPO}.git"
+          export GIT_TERMINAL_PROMPT=0
           # Fast-forward branch if CNB is behind, without rewinding newer commits.
-          git push "$cnb_url" "HEAD:refs/heads/${GITHUB_REF_NAME}" || true
+          git -c credential.helper= \
+            -c 'credential.helper=!f() { test "$1" = get && printf "username=cnb\npassword=%s\n" "$CNB_TOKEN"; }; f' \
+            push "$cnb_url" "HEAD:refs/heads/${GITHUB_REF_NAME}" || true
           for attempt in 1 2 3; do
-            if git push --force "$cnb_url" "HEAD:refs/tags/${VERSION}"; then
+            if git -c credential.helper= \
+              -c 'credential.helper=!f() { test "$1" = get && printf "username=cnb\npassword=%s\n" "$CNB_TOKEN"; }; f' \
+              push --force "$cnb_url" "HEAD:refs/tags/${VERSION}"; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
