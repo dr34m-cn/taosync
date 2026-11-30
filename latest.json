@@ -1,102 +1,162 @@
 {
   "schema": 1,
-  "version": "v0.5.2",
+  "version": "v0.5.3",
   "entries": [
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "android-arm64-v8a+armeabi-v7a",
-      "sha256": "0bcb94ac5ecf0ec2a32e397236dad120b4df25dd52bf9836d0a5373fb50e3183"
+      "sha256": "d532422bc9e7b00d1e10f32bbc4354df01705899ba1a4ec4d4b568c51beeec24"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "darwin-amd64",
-      "sha256": "bda393c4404914f6eefa83651d3bd9fa50c5cb59f570c8a03c5f027e18097b98"
+      "sha256": "6b1822cc4c2caa0679150758e75f8fd9226a2c58cce9bbebc45fb4330cb69117"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "darwin-arm64",
-      "sha256": "33874c5384d70821e04f7d35d449d33961f239c23c3f42c70a245b31eea53bb8"
+      "sha256": "5d58bbb70a061a3126d2733dc6f1ebdd6fdade75e503b47e172677786f4d2b03"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-386",
-      "sha256": "3d4608e3b36841895f8fe8473f527b9f2551470d0a2926650bcce6fc24fb60a6"
+      "sha256": "bf60a735925ae73d6706c88c75aed3101267ab45f51483c5f2691a1fc850dbb3"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-StaticX-amd64",
-      "sha256": "0d8c453b43ad0f1f931d6c6fcad4696a400c505273f614725a68016334784db5"
+      "sha256": "9f9b7fed11c8670c23193885e347ba39504607834f756bf1ad19b0d9db51a7b0"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-StaticX-arm32",
-      "sha256": "f9ad7dcb2f8a94928898b567d41f942f6dcfbe0069cd0e6db37a4200ac25bdb2"
+      "sha256": "87848a8060a852a612d579ffd83c9a7005491c2ec2ed34ecd10b1ae4e66727b4"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-StaticX-arm64",
-      "sha256": "22e295efe40c58b7115e126e507f13d12577bed3971930bce0a52da9e21c767f"
+      "sha256": "d89223b78015fdc8da6aa24df40b52ed014dd44512976287ab6901df0c29a1c2"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-amd64",
-      "sha256": "3026b7b50c16cf8893b9afbdaf47ff6bb8176f126171c43a27d8545ce8d92b9c"
+      "sha256": "611750228214437c6ef920f334a8253fa175aab1b23fbcd7f43a6c2abb7ff1c6"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-arm-v6",
-      "sha256": "92743cd5ca5d16e1df1e5c6a039b4a7c89f5b0d746426fa909b8136b55b64ebd"
+      "sha256": "d036265a9456246fe7f6c2bfbbaa2b995878a26147e76e37accbf8be7f9990ca"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-arm-v7",
-      "sha256": "2847aa40ebdff000d0d73b019ab3b681f13c7db513c545133c53512fe4b052f0"
+      "sha256": "efe6d25028081215fe41b7f8687e782fd5ba8b1ac7261c68049c56090dd213ec"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-arm64",
-      "sha256": "0f37df96fc4f61de3ce5f8c1ad55d4d066fd7dae735d751b5b99bc9109a35548"
+      "sha256": "c7820dfa1ec6703a3b4a9dc7cab866aa2d89d437965a643bc8126118189cfffb"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-ppc64le",
-      "sha256": "34bcd85a022ee5defc7f980437df5edd6a2787207ebfd80b2439021f99e99d4b"
+      "sha256": "07b522228186bd19fbec5556825486928ca61e0ab396a9fe2bf94e3f9cebad9a"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "linux-s390x",
-      "sha256": "b60cddf33b0001db3176bbf318fc836baf9505a914c8b7ac8042e515226c7644"
+      "sha256": "f5b0b4b1923deb4c4991eb47b848f60754a3d00dec0ff7468a97c2b221d4e9d3"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "windows-amd64",
-      "sha256": "657f83f292d43d338e6093c88fcf62b85c4dce8b7eefb91f32b13a152ed79d57"
+      "sha256": "c55e1ce844977d05f49bd031be4f3eb114c3001f444c664e0dd8b83742450ae5"
     },
     {
-      "version": "v0.5.2",
+      "version": "v0.5.3",
       "arch": "windows-arm64",
-      "sha256": "a9dcb823043d4d901d52a7aa5266ca887d383dfb190c0354a7d52a2e500bc08b"
+      "sha256": "ff42905e7ad23e24c161f325bfaaa611f8d97e68d62e844417438df05356cf7a"
     }
   ],
   "publishedAt": {
-    "v0.5.2/android-arm64-v8a+armeabi-v7a/0bcb94ac5ecf0ec2a32e397236dad120b4df25dd52bf9836d0a5373fb50e3183": "2026-11-28T15:08:42Z",
-    "v0.5.2/darwin-amd64/bda393c4404914f6eefa83651d3bd9fa50c5cb59f570c8a03c5f027e18097b98": "2026-11-28T15:08:42Z",
-    "v0.5.2/darwin-arm64/33874c5384d70821e04f7d35d449d33961f239c23c3f42c70a245b31eea53bb8": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-386/3d4608e3b36841895f8fe8473f527b9f2551470d0a2926650bcce6fc24fb60a6": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-StaticX-amd64/0d8c453b43ad0f1f931d6c6fcad4696a400c505273f614725a68016334784db5": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-StaticX-arm32/f9ad7dcb2f8a94928898b567d41f942f6dcfbe0069cd0e6db37a4200ac25bdb2": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-StaticX-arm64/22e295efe40c58b7115e126e507f13d12577bed3971930bce0a52da9e21c767f": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-amd64/3026b7b50c16cf8893b9afbdaf47ff6bb8176f126171c43a27d8545ce8d92b9c": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-arm-v6/92743cd5ca5d16e1df1e5c6a039b4a7c89f5b0d746426fa909b8136b55b64ebd": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-arm-v7/2847aa40ebdff000d0d73b019ab3b681f13c7db513c545133c53512fe4b052f0": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-arm64/0f37df96fc4f61de3ce5f8c1ad55d4d066fd7dae735d751b5b99bc9109a35548": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-ppc64le/34bcd85a022ee5defc7f980437df5edd6a2787207ebfd80b2439021f99e99d4b": "2026-11-28T15:08:42Z",
-    "v0.5.2/linux-s390x/b60cddf33b0001db3176bbf318fc836baf9505a914c8b7ac8042e515226c7644": "2026-11-28T15:08:42Z",
-    "v0.5.2/windows-amd64/657f83f292d43d338e6093c88fcf62b85c4dce8b7eefb91f32b13a152ed79d57": "2026-11-28T15:08:42Z",
-    "v0.5.2/windows-arm64/a9dcb823043d4d901d52a7aa5266ca887d383dfb190c0354a7d52a2e500bc08b": "2026-11-28T15:08:42Z"
+    "v0.5.3/android-arm64-v8a+armeabi-v7a/d532422bc9e7b00d1e10f32bbc4354df01705899ba1a4ec4d4b568c51beeec24": "2026-11-30T13:05:54Z",
+    "v0.5.3/darwin-amd64/6b1822cc4c2caa0679150758e75f8fd9226a2c58cce9bbebc45fb4330cb69117": "2026-11-30T13:05:54Z",
+    "v0.5.3/darwin-arm64/5d58bbb70a061a3126d2733dc6f1ebdd6fdade75e503b47e172677786f4d2b03": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-386/bf60a735925ae73d6706c88c75aed3101267ab45f51483c5f2691a1fc850dbb3": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-StaticX-amd64/9f9b7fed11c8670c23193885e347ba39504607834f756bf1ad19b0d9db51a7b0": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-StaticX-arm32/87848a8060a852a612d579ffd83c9a7005491c2ec2ed34ecd10b1ae4e66727b4": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-StaticX-arm64/d89223b78015fdc8da6aa24df40b52ed014dd44512976287ab6901df0c29a1c2": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-amd64/611750228214437c6ef920f334a8253fa175aab1b23fbcd7f43a6c2abb7ff1c6": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-arm-v6/d036265a9456246fe7f6c2bfbbaa2b995878a26147e76e37accbf8be7f9990ca": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-arm-v7/efe6d25028081215fe41b7f8687e782fd5ba8b1ac7261c68049c56090dd213ec": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-arm64/c7820dfa1ec6703a3b4a9dc7cab866aa2d89d437965a643bc8126118189cfffb": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-ppc64le/07b522228186bd19fbec5556825486928ca61e0ab396a9fe2bf94e3f9cebad9a": "2026-11-30T13:05:54Z",
+    "v0.5.3/linux-s390x/f5b0b4b1923deb4c4991eb47b848f60754a3d00dec0ff7468a97c2b221d4e9d3": "2026-11-30T13:05:54Z",
+    "v0.5.3/windows-amd64/c55e1ce844977d05f49bd031be4f3eb114c3001f444c664e0dd8b83742450ae5": "2026-11-30T13:05:54Z",
+    "v0.5.3/windows-arm64/ff42905e7ad23e24c161f325bfaaa611f8d97e68d62e844417438df05356cf7a": "2026-11-30T13:05:54Z"
   },
   "downloads": {
     "versions": [
+      {
+        "version": "v0.5.3",
+        "channel": "stable",
+        "assets": {
+          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.3-android-debug.apk",
+          "darwin-amd64": "taoSync-v0.5.3-darwin-amd64.tar.gz",
+          "darwin-arm64": "taoSync-v0.5.3-darwin-arm64.tar.gz",
+          "linux-386": "taoSync-v0.5.3-linux-386.tar.gz",
+          "linux-StaticX-amd64": "taoSync-v0.5.3-linux-StaticX-amd64.zip",
+          "linux-StaticX-arm32": "taoSync-v0.5.3-linux-StaticX-arm32.zip",
+          "linux-StaticX-arm64": "taoSync-v0.5.3-linux-StaticX-arm64.zip",
+          "linux-amd64": "taoSync-v0.5.3-linux-amd64.tar.gz",
+          "linux-arm-v6": "taoSync-v0.5.3-linux-arm-v6.tar.gz",
+          "linux-arm-v7": "taoSync-v0.5.3-linux-arm-v7.tar.gz",
+          "linux-arm64": "taoSync-v0.5.3-linux-arm64.tar.gz",
+          "linux-ppc64le": "taoSync-v0.5.3-linux-ppc64le.tar.gz",
+          "linux-s390x": "taoSync-v0.5.3-linux-s390x.tar.gz",
+          "windows-amd64": "taoSync-v0.5.3-windows-amd64.zip",
+          "windows-arm64": "taoSync-v0.5.3-windows-arm64.zip"
+        },
+        "sources": [
+          {
+            "id": "github",
+            "name": "GitHub Release",
+            "urlTemplate": "https://github.com/dr34m-cn/taosync/releases/download/{version}/{filename}",
+            "labels": {
+              "zh-CN": "GitHub Release",
+              "en": "GitHub Release"
+            }
+          },
+          {
+            "id": "r2",
+            "name": "Cloudflare R2",
+            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/{version}/{filename}",
+            "labels": {
+              "zh-CN": "Cloudflare R2",
+              "en": "Cloudflare R2"
+            }
+          },
+          {
+            "id": "cnb",
+            "name": "CNB",
+            "urlTemplate": "https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}",
+            "labels": {
+              "zh-CN": "CNB 国内源",
+              "en": "CNB China Mirror"
+            }
+          },
+          {
+            "id": "esa",
+            "name": "Alibaba Cloud ESA",
+            "urlTemplate": "https://tao-release.dr34m.cn/taosync-release/{version}/{filename}",
+            "labels": {
+              "zh-CN": "阿里云 ESA",
+              "en": "Alibaba Cloud ESA"
+            }
+          }
+        ],
+        "publishedAt": "2026-11-30T13:05:54Z"
+      },
       {
         "version": "v0.5.2",
         "channel": "stable",

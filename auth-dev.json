@@ -828,6 +828,12 @@
     "v0.5.2-dev-test-build7": [],
     "v0.5.2-dev-test-build8": [],
     "v0.5.2-dev-test-build9": [],
+    "v0.5.3": [
+      "cnb",
+      "esa",
+      "github",
+      "r2"
+    ],
     "v0.5.3-dev-test-build0": [],
     "v0.5.3-dev-test-build1": [],
     "v0.5.3-dev-test-build10": [
