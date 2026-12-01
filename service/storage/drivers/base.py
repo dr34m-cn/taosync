@@ -1,3 +1,4 @@
+import contextvars
 import os
 import posixpath
 import threading
@@ -70,6 +71,7 @@ class StorageDriver:
     driver_type = "base"
     supports_random_read = False
     allow_rapid_upload = True
+    prefer_rapid_upload = False
     requires_verified_eof = False
 
     def list(self, path, details=False):
@@ -131,6 +133,7 @@ class _SourceReader:
         self.metadata = dict(metadata or {})
         self.can_read_range = isinstance(driver, StorageDriver) and driver.supports_random_read is True
         self.allow_rapid_upload = getattr(driver, 'allow_rapid_upload', True)
+        self.prefer_rapid_upload = getattr(driver, 'prefer_rapid_upload', False)
         self.remaining = None
         self.pipe = None
         self.producer = None
@@ -154,7 +157,10 @@ class _SourceReader:
                         self.errors.append(exc)
                         self.cancel.internal.set()
 
-            self.producer = threading.Thread(target=produce, name="taosync-transfer-source", daemon=True)
+            ctx = contextvars.copy_context()
+            self.producer = threading.Thread(
+                target=ctx.run, args=(produce,), name="taosync-transfer-source", daemon=True
+            )
             self.producer.start()
         data = self.pipe.read(size)
         if self.remaining is not None and size != 0:

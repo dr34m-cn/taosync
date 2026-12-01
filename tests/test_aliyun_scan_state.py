@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -406,3 +408,559 @@ class ScanStateTests(unittest.TestCase):
         state.record('/folder/child', {'file_id': 'child'}, [])
         state.remove('/folder')
         self.assertIsNone(state.get('/folder/child'))
+
+
+class _FakeAliyunCloud:
+    """In-memory multi-drive Aliyun OpenAPI simulator with proof verification."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.drives = {}
+        self.payloads = {}
+        self.pending = {}
+        self.rapid_hits = set()
+        self.seq = 0
+        self.expired_urls = set()
+
+    def init_drive(self, drive_id):
+        self.drives[drive_id] = {'root': []}
+
+    def add_folder(self, drive_id, parent_id, name, file_id=None):
+        file_id = file_id or self._next_id('folder')
+        item = {'file_id': file_id, 'name': name, 'type': 'folder', 'updated_at': '2026-01-01T00:00:00Z'}
+        self.drives[drive_id][parent_id].append(item)
+        self.drives[drive_id][file_id] = []
+        return item
+
+    def add_file(self, drive_id, parent_id, name, content, file_id=None, updated_at='2026-01-01T00:00:00Z'):
+        file_id = file_id or self._next_id('file')
+        sha1 = hashlib.sha1(content).hexdigest().upper()
+        item = {
+            'file_id': file_id,
+            'name': name,
+            'type': 'file',
+            'size': len(content),
+            'content_hash': sha1,
+            'content_hash_name': 'sha1',
+            'updated_at': updated_at,
+        }
+        self.drives[drive_id][parent_id].append(item)
+        self.payloads[file_id] = content
+        self.rapid_hits.add(sha1)
+        return item
+
+    def _next_id(self, prefix):
+        self.seq += 1
+        return f'{prefix}-{self.seq}'
+
+    def find_by_id(self, drive_id, file_id):
+        for parent_id, entries in self.drives[drive_id].items():
+            for item in entries:
+                if item['file_id'] == file_id:
+                    return parent_id, item
+        return None, None
+
+    def bind(self, driver):
+        driver.access_token = 'token-' + driver.drive_id
+        driver._wait_rate = Mock()
+        driver._refresh_access_token = Mock()
+
+        def request(endpoint, data=None, **_kwargs):
+            payload = data(driver.access_token) if callable(data) else (data or {})
+            return self._handle(driver, endpoint, payload)
+
+        driver._request = Mock(side_effect=request)
+        driver.session.get = Mock(side_effect=self._http_get)
+        driver.session.put = Mock(side_effect=self._http_put)
+        return driver
+
+    def _handle(self, driver, endpoint, data):
+        drive_id = data.get('drive_id') or driver.drive_id
+        with self.lock:
+            entries = self.drives[drive_id]
+            if endpoint.endswith('/list'):
+                parent = data['parent_file_id']
+                if parent not in entries:
+                    raise AliyunAPIError('directory missing', 'NotFound.ParentFile')
+                return {'items': [dict(item) for item in entries[parent]]}
+            if endpoint.endswith('/search'):
+                parent, name = data['query'].split("'")[1::2]
+                if parent not in entries:
+                    return {'items': []}
+                return {'items': [dict(item) for item in entries[parent] if item['name'] == name]}
+            if endpoint.endswith('/copy'):
+                src_parent, src_item = self.find_by_id(drive_id, data['file_id'])
+                if src_item is None:
+                    raise AliyunAPIError('source missing', 'NotFound.File')
+                dst_parent = data['to_parent_file_id']
+                if dst_parent not in entries:
+                    raise AliyunAPIError('parent missing', 'NotFound.ParentFile')
+                copied_id = self._next_id('copy')
+                copied = dict(src_item, file_id=copied_id, updated_at='2026-01-02T00:00:00Z')
+                entries[dst_parent].append(copied)
+                self.payloads[copied_id] = self.payloads[src_item['file_id']]
+                return {'file_id': copied_id}
+            if endpoint.endswith('/create'):
+                parent = data['parent_file_id']
+                if parent not in entries:
+                    raise AliyunAPIError('parent missing', 'NotFound.ParentFile')
+                matches = [item for item in entries[parent] if item['name'] == data['name']]
+                if data.get('check_name_mode') == 'refuse' and matches:
+                    return dict(matches[0], exist=True)
+                if data['type'] == 'folder':
+                    fid = self._next_id('folder')
+                    folder = {'file_id': fid, 'name': data['name'], 'type': 'folder'}
+                    entries[parent].append(folder)
+                    entries[fid] = []
+                    return dict(folder)
+                fid = self._next_id('upload')
+                sha1 = data.get('content_hash')
+                if sha1 and sha1 in self.rapid_hits and data.get('proof_code'):
+                    sample = next(raw for raw in self.payloads.values()
+                                  if hashlib.sha1(raw).hexdigest().upper() == sha1)
+                    offset = int(hashlib.md5(driver.access_token.encode()).hexdigest()[:16], 16) % len(sample)
+                    expected = base64.b64encode(sample[offset:offset + 8]).decode('ascii')
+                    if data['proof_code'] == expected:
+                        item = {
+                            'file_id': fid, 'name': data['name'], 'type': 'file', 'size': len(sample),
+                            'content_hash': sha1, 'content_hash_name': 'sha1', 'updated_at': '2026-01-02T00:00:00Z',
+                        }
+                        entries[parent].append(item)
+                        self.payloads[fid] = sample
+                        return {'file_id': fid, 'rapid_upload': True}
+                self.pending[fid] = (drive_id, parent, data['name'], bytearray())
+                return {
+                    'file_id': fid, 'upload_id': 'up-' + fid,
+                    'part_info_list': [{'part_number': 1, 'upload_url': 'https://oss.test/put/' + fid}],
+                }
+            if endpoint.endswith('/complete'):
+                fid = data['file_id']
+                d_id, parent, name, buf = self.pending.pop(fid)
+                raw = bytes(buf)
+                sha1 = hashlib.sha1(raw).hexdigest().upper()
+                item = {
+                    'file_id': fid, 'name': name, 'type': 'file', 'size': len(raw),
+                    'content_hash': sha1, 'content_hash_name': 'sha1', 'updated_at': '2026-01-02T00:00:00Z',
+                }
+                self.drives[d_id][parent].append(item)
+                self.payloads[fid] = raw
+                return dict(item)
+            if endpoint.endswith('/getDownloadUrl'):
+                _, item = self.find_by_id(drive_id, data['file_id'])
+                if item is None:
+                    raise AliyunAPIError('file missing', 'NotFound.File')
+                token = self._next_id('url')
+                return {'url': f"https://oss.test/get/{data['file_id']}/{token}"}
+            if endpoint.endswith('/trash') or endpoint.endswith('/delete'):
+                parent, item = self.find_by_id(drive_id, data['file_id'])
+                if item is None:
+                    raise AliyunAPIError('file missing', 'NotFound.File')
+                entries[parent] = [row for row in entries[parent] if row['file_id'] != data['file_id']]
+                return {}
+            raise AssertionError('unexpected endpoint: ' + endpoint)
+
+    def _http_get(self, url, headers=None, **_kwargs):
+        if url in self.expired_urls:
+            return Mock(status_code=403, headers={}, raise_for_status=Mock(side_effect=RuntimeError('403')))
+        file_id = url.split('/get/', 1)[1].split('/', 1)[0]
+        raw = self.payloads[file_id]
+        if headers and 'Range' in headers:
+            spec = headers['Range'].removeprefix('bytes=')
+            start, end = (int(part) for part in spec.split('-'))
+            chunk = raw[start:end + 1]
+            return Mock(
+                status_code=206,
+                headers={'Content-Range': f'bytes {start}-{end}/{len(raw)}'},
+                iter_content=Mock(return_value=[chunk]),
+            )
+        return Mock(
+            status_code=200,
+            headers={'Content-Length': str(len(raw))},
+            iter_content=Mock(return_value=[raw]),
+        )
+
+    def _http_put(self, url, data, **_kwargs):
+        fid = url.rsplit('/', 1)[-1]
+        self.pending[fid][3].extend(data.read())
+        return Mock(status_code=200)
+
+
+class AliyunToAliyunSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('common.LNG.language', return_value='en'))
+        self.cloud = _FakeAliyunCloud()
+        self.cloud.init_drive('drive-a')
+        self.cloud.init_drive('drive-b')
+        self.driver_a1 = self._make_driver('drive-a', 'refresh-a')
+        self.driver_a2 = self._make_driver('drive-a', 'refresh-a')
+        self.driver_b = self._make_driver('drive-b', 'refresh-b')
+        rows = [
+            dict(id=1, name='A', driverType='aliyun', config={'drive_id': 'drive-a'}),
+            dict(id=2, name='A2', driverType='aliyun', config={'drive_id': 'drive-a'}),
+            dict(id=3, name='B', driverType='aliyun', config={'drive_id': 'drive-b'}),
+        ]
+        with patch('service.engine.taosyncClient.storageMapper.getMountList', return_value=rows), \
+                patch('service.engine.taosyncClient.createDriver',
+                      side_effect=[self.driver_a1, self.driver_a2, self.driver_b]):
+            self.base = TaoSyncClient(1)
+        self.client = self.base.forSync()
+
+    def _make_driver(self, drive_id, refresh_token):
+        driver = AliyunDriveDriver({
+            'client_id': 'client', 'client_secret': 'secret',
+            'refresh_token': refresh_token, 'drive_id': drive_id,
+        })
+        self.addCleanup(driver.session.close)
+        return self.cloud.bind(driver)
+
+    def _endpoints(self, driver):
+        return [call.args[0].rsplit('/', 1)[-1] for call in driver._request.call_args_list]
+
+    def _run_copy(self, src_dir, dst_dir, name):
+        task_id = self.client.copyFile(src_dir, dst_dir, name)
+        self.client.waitTask(task_id, 5)
+        return self.client.taskInfo(task_id)
+
+    def test_same_mount_copy_reuses_scan_state_and_needs_only_copy_call(self):
+        src_folder = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        sub = self.cloud.add_folder('drive-a', src_folder['file_id'], 'sub', 'sub-id')
+        self.cloud.add_file('drive-a', sub['file_id'], 'one.bin', b'first-file')
+        self.cloud.add_file('drive-a', sub['file_id'], 'two.bin', b'second-file')
+        dst_folder = self.cloud.add_folder('drive-a', 'root', 'dst', 'dst-id')
+
+        # Scan source via traversal hint (path_resolved=False) and create dst/sub via mkdir.
+        vm = Mock(job={'alistId': 1, 'method': 0, 'useCacheS': 0, 'scanIntervalS': 0})
+        with patch('service.syncJob.jobClient.engineService.getClientById', return_value=self.base), \
+                patch('service.syncJob.jobClient.taskTimeoutSeconds', return_value=0):
+            task = JobTask(1, vm)
+        self.client = task.alistClient
+        task.listDir('/A/src/', True, None, '/A/src/')
+        task.listDir('/A/src/sub/', True, None, '/A/src/')
+        self.client.fileListApi('/A/dst/')
+        self.client.mkdir('/A/dst/sub')
+        self.driver_a1._request.reset_mock()
+
+        for name in ('one.bin', 'two.bin'):
+            info = self._run_copy('/A/src/sub', '/A/dst/sub', name)
+            self.assertEqual(info['state'], 2, info['error'])
+            self.assertIs(info['rapidUpload'], False)
+
+        self.assertEqual(self._endpoints(self.driver_a1), ['copy', 'copy'])
+        dst_sub_id = self.cloud.drives['drive-a'][dst_folder['file_id']][0]['file_id']
+        self.assertEqual([item['name'] for item in self.cloud.drives['drive-a'][dst_sub_id]], ['one.bin', 'two.bin'])
+        self.assertIsNotNone(self.client.scan_states[1].get('/dst/sub'))
+
+    def test_same_mount_copy_overwrite_cleans_old_file_and_rejects_folder_conflict(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-a', 'root', 'dst', 'dst-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'a.bin', b'new-bytes')
+        self.cloud.add_file('drive-a', dst['file_id'], 'a.bin', b'old-bytes', file_id='old-a')
+        self.cloud.add_file('drive-a', src['file_id'], 'clash', b'file-data')
+        self.cloud.add_folder('drive-a', dst['file_id'], 'clash', 'clash-dir')
+
+        self.client.fileListApi('/A/src')
+        self.client.fileListApi('/A/dst')
+        self.driver_a1._request.reset_mock()
+
+        info = self._run_copy('/A/src', '/A/dst', 'a.bin')
+        self.assertEqual(info['state'], 2, info['error'])
+        self.assertEqual(self._endpoints(self.driver_a1), ['copy', 'search', 'trash'])
+        remaining = [item for item in self.cloud.drives['drive-a'][dst['file_id']] if item['name'] == 'a.bin']
+        self.assertEqual(len(remaining), 1)
+        self.assertNotEqual(remaining[0]['file_id'], 'old-a')
+
+        self.driver_a1._request.reset_mock()
+        failed = self._run_copy('/A/src', '/A/dst', 'clash')
+        self.assertEqual(failed['state'], 7)
+        self.assertEqual(self._endpoints(self.driver_a1), [])
+
+    def test_same_mount_copy_recovers_from_stale_scanned_id(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-a', 'root', 'dst', 'dst-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'a.bin', b'data', file_id='stale-src')
+        self.client.fileListApi('/A/src')
+        self.client.fileListApi('/A/dst')
+        # Replace source file externally so cached file_id returns NotFound.File.
+        self.cloud.drives['drive-a'][src['file_id']].clear()
+        self.cloud.add_file('drive-a', src['file_id'], 'a.bin', b'fresh-data', file_id='fresh-src')
+        self.driver_a1._request.reset_mock()
+
+        info = self._run_copy('/A/src', '/A/dst', 'a.bin')
+        self.assertEqual(info['state'], 2, info['error'])
+        copies = [call.args[1]['file_id'] for call in self.driver_a1._request.call_args_list
+                  if call.args[0].endswith('/copy')]
+        self.assertEqual(copies, ['stale-src', 'fresh-src'])
+
+    def test_two_mounts_on_same_drive_use_native_copy_without_download(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-a', 'root', 'dst', 'dst-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'video.mp4', b'small-content')
+        self.client.fileListApi('/A/src')
+        self.client.fileListApi('/A2/dst')
+        self.driver_a1._request.reset_mock()
+        self.driver_a2._request.reset_mock()
+
+        info = self._run_copy('/A/src', '/A2/dst', 'video.mp4')
+        self.assertEqual(info['state'], 2, info['error'])
+        self.assertEqual(self._endpoints(self.driver_a1), ['copy'])
+        self.assertEqual(self._endpoints(self.driver_a2), [])
+        self.driver_a1.session.get.assert_not_called()
+        self.driver_a2.session.put.assert_not_called()
+        self.assertIsNotNone(self.client.scan_states[2].lookup('/dst', 'video.mp4'))
+
+    def test_cross_account_small_file_uses_rapid_upload_without_list_or_put(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-b', 'root', 'dst', 'dst-id')
+        payload = b'small-aliyun-file' * 100  # well below default 10 MB rapid threshold
+        self.cloud.add_file('drive-a', src['file_id'], 'photo.jpg', payload)
+
+        self.client.fileListApi('/A/src')
+        self.client.fileListApi('/B/dst')
+        self.driver_a1._request.reset_mock()
+        self.driver_b._request.reset_mock()
+
+        info = self._run_copy('/A/src', '/B/dst', 'photo.jpg')
+        self.assertEqual(info['state'], 2, info['error'])
+        self.assertIs(info['rapidUpload'], True)
+        self.assertEqual(self._endpoints(self.driver_a1), ['getDownloadUrl'])
+        self.assertEqual(self._endpoints(self.driver_b), ['create'])
+        self.driver_b.session.put.assert_not_called()
+        self.assertEqual(self.driver_a1.session.get.call_count, 1)
+        self.assertIn('Range', self.driver_a1.session.get.call_args.kwargs.get('headers', {}))
+
+    def test_cross_account_rapid_disabled_streams_without_source_re_resolve(self):
+        self.driver_b.rapid_upload = False
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-b', 'root', 'dst', 'dst-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'doc.txt', b'hello-world')
+
+        self.client.fileListApi('/A/src')
+        self.client.fileListApi('/B/dst')
+        self.driver_a1._request.reset_mock()
+        self.driver_b._request.reset_mock()
+
+        info = self._run_copy('/A/src', '/B/dst', 'doc.txt')
+        self.assertEqual(info['state'], 2, info['error'])
+        self.assertIs(info['rapidUpload'], False)
+        self.assertEqual(self._endpoints(self.driver_a1), ['getDownloadUrl'])
+        self.assertEqual(self._endpoints(self.driver_b), ['create', 'complete'])
+
+    def test_cross_account_rapid_miss_reuses_cached_download_url(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-b', 'root', 'dst', 'dst-id')
+        payload = b'miss-payload' * 100
+        self.cloud.add_file('drive-a', src['file_id'], 'miss.bin', payload)
+        self.cloud.rapid_hits.clear()  # force rapid upload miss -> streaming fallback
+
+        self.client.fileListApi('/A/src')
+        self.client.fileListApi('/B/dst')
+        self.driver_a1._request.reset_mock()
+        self.driver_b._request.reset_mock()
+
+        info = self._run_copy('/A/src', '/B/dst', 'miss.bin')
+        self.assertEqual(info['state'], 2, info['error'])
+        self.assertIs(info['rapidUpload'], False)
+        # getDownloadUrl is fetched once for read_range and reused for download().
+        self.assertEqual(self._endpoints(self.driver_a1), ['getDownloadUrl'])
+        self.assertEqual(self._endpoints(self.driver_b), ['create', 'complete'])
+        copied_id = self.cloud.drives['drive-b'][dst['file_id']][0]['file_id']
+        self.assertEqual(self.cloud.payloads[copied_id], payload)
+
+    def test_cached_download_url_refreshes_on_403_and_stale_file_id_recovers(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        item = self.cloud.add_file('drive-a', src['file_id'], 'f.bin', b'0123456789', file_id='fid-1')
+        self.client.fileListApi('/A/src')
+        self.driver_a1._request.reset_mock()
+
+        with self.client._scanScope(self.client.mounts['A']):
+            first = self.driver_a1.read_range('/src/f.bin', 0, 4)
+            self.assertEqual(first, b'0123')
+            cached_url = self.client.scan_states[1].get_download_url(item['file_id'])
+            self.cloud.expired_urls.add(cached_url)
+            second = self.driver_a1.read_range('/src/f.bin', 4, 4)
+            self.assertEqual(second, b'4567')
+        self.assertEqual(self._endpoints(self.driver_a1), ['getDownloadUrl', 'getDownloadUrl'])
+
+        # Stale source file_id replaced externally -> recovers via fresh resolve.
+        self.cloud.drives['drive-a'][src['file_id']].clear()
+        self.cloud.add_file('drive-a', src['file_id'], 'f.bin', b'abcdefghij', file_id='fid-2')
+        self.client.scan_states[1].forget_download_url('fid-1')
+        self.driver_a1._request.reset_mock()
+        with self.client._scanScope(self.client.mounts['A']):
+            data = self.driver_a1.read_range('/src/f.bin', 0, 4)
+        self.assertEqual(data, b'abcd')
+
+    def test_hint_listed_destination_promotes_without_relisting_siblings(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-a', 'root', 'dst', 'dst-id')
+        dst_sub = self.cloud.add_folder('drive-a', dst['file_id'], 'sub', 'dst-sub-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'a.bin', b'aaa')
+        self.cloud.add_file('drive-a', src['file_id'], 'b.bin', b'bbb')
+        self.cloud.add_file('drive-a', dst_sub['file_id'], 'existing.bin', b'old')
+
+        vm = Mock(job={'alistId': 1, 'method': 0, 'useCacheS': 0, 'useCacheT': 0,
+                       'scanIntervalS': 0, 'scanIntervalT': 0})
+        with patch('service.syncJob.jobClient.engineService.getClientById', return_value=self.base), \
+                patch('service.syncJob.jobClient.taskTimeoutSeconds', return_value=0):
+            task = JobTask(1, vm)
+        self.client = task.alistClient
+        task.listDir('/A/src/', True, None, '/A/src/')
+        task.listDir('/A/dst/', True, None, '/A/dst/', isSrc=False)
+        # Hint-listed destination subdirectory (path_resolved=False -> stored in observed).
+        task.listDir('/A/dst/sub/', True, None, '/A/dst/', isSrc=False)
+        self.assertIsNone(self.client.scan_states[1].get('/dst/sub'))
+        self.driver_a1._request.reset_mock()
+
+        self.assertEqual(self._run_copy('/A/src', '/A/dst/sub', 'a.bin')['state'], 2)
+        self.assertEqual(self._run_copy('/A/src', '/A/dst/sub', 'b.bin')['state'], 2)
+        endpoints = self._endpoints(self.driver_a1)
+        # Verifies /dst/sub path via search once, promotes without calling /list, then copies both.
+        self.assertNotIn('list', endpoints)
+        self.assertEqual(endpoints.count('copy'), 2)
+
+    def test_delete_uses_scan_state_and_recovers_from_stale_id(self):
+        folder = self.cloud.add_folder('drive-a', 'root', 'dir', 'dir-id')
+        self.cloud.add_file('drive-a', folder['file_id'], 'one.bin', b'1', file_id='f-1')
+        self.cloud.add_file('drive-a', folder['file_id'], 'two.bin', b'2', file_id='f-2')
+        self.client.fileListApi('/A/dir')
+        self.driver_a1._request.reset_mock()
+
+        self.client.deleteFile('/A/dir', ['one.bin'])
+        self.assertEqual(self._endpoints(self.driver_a1), ['trash'])
+
+        # Replace two.bin externally -> stale ID triggers NotFound.File -> fresh resolve deletes new ID.
+        self.cloud.drives['drive-a'][folder['file_id']] = []
+        self.cloud.add_file('drive-a', folder['file_id'], 'two.bin', b'22', file_id='f-2-new')
+        self.driver_a1._request.reset_mock()
+        self.client.deleteFile('/A/dir', ['two.bin'])
+        self.assertEqual(self.cloud.drives['drive-a'][folder['file_id']], [])
+        self.assertEqual(self._endpoints(self.driver_a1).count('trash'), 2)
+
+    def test_finalize_move_batches_fresh_listings_and_deletes_via_scan_state(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-b', 'root', 'dst', 'dst-id')
+        names = [f'f{i}.bin' for i in range(5)]
+        for name in names:
+            self.cloud.add_file('drive-a', src['file_id'], name, name.encode())
+            self.cloud.add_file('drive-b', dst['file_id'], name, name.encode())
+
+        vm = Mock(job={
+            'id': 1, 'alistId': 1, 'method': 2, 'srcPath': '/A/src/', 'dstPath': '/B/dst/',
+            'useCacheS': 0, 'useCacheT': 0, 'scanIntervalS': 0, 'scanIntervalT': 0,
+            'minFileSize': None, 'maxFileSize': None,
+        })
+        with patch('service.syncJob.jobClient.engineService.getClientById', return_value=self.base), \
+                patch('service.syncJob.jobClient.taskTimeoutSeconds', return_value=0), \
+                patch('service.syncJob.jobClient.jobMapper.sourceSnapshotIdentity', return_value={}):
+            task = JobTask(1, vm)
+
+        task.listDir('/A/src/', True, None, '/A/src/')
+        task.finish = [
+            {
+                'taskId': 1, 'srcPath': '/A/src/', 'dstPath': '/B/dst/', 'isPath': 0,
+                'fileName': name, 'fileSize': len(name), 'type': 2, 'status': 2,
+                'rapidUpload': True, 'errMsg': None, 'createTime': 1,
+            }
+            for name in names
+        ]
+        self.driver_a1._request.reset_mock()
+        self.driver_b._request.reset_mock()
+
+        task.finalizeMove()
+
+        # Target /dst/ listed freshly once (root + dst = 2 /list calls), NOT 5 times.
+        self.assertEqual(self._endpoints(self.driver_b), ['list', 'list'])
+        # Source /src/ listed freshly once (root + src = 2 /list calls), then 5 /trash calls with 0 extra /list.
+        src_endpoints = self._endpoints(self.driver_a1)
+        self.assertEqual(src_endpoints.count('list'), 2)
+        self.assertEqual(src_endpoints.count('trash'), 5)
+        self.assertEqual(self.cloud.drives['drive-a'][src['file_id']], [])
+        self.assertTrue(all(item['status'] == 2 for item in task.finish))
+
+    def test_finalize_move_keeps_source_on_mismatch_while_deleting_verified_siblings(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-b', 'root', 'dst', 'dst-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'good.bin', b'good')
+        self.cloud.add_file('drive-b', dst['file_id'], 'good.bin', b'good')
+        self.cloud.add_file('drive-a', src['file_id'], 'bad.bin', b'expected')
+        self.cloud.add_file('drive-b', dst['file_id'], 'bad.bin', b'short')
+
+        vm = Mock(job={
+            'id': 1, 'alistId': 1, 'method': 2, 'srcPath': '/A/src/', 'dstPath': '/B/dst/',
+            'useCacheS': 0, 'useCacheT': 0, 'scanIntervalS': 0, 'scanIntervalT': 0,
+            'minFileSize': None, 'maxFileSize': None,
+        })
+        with patch('service.syncJob.jobClient.engineService.getClientById', return_value=self.base), \
+                patch('service.syncJob.jobClient.taskTimeoutSeconds', return_value=0), \
+                patch('service.syncJob.jobClient.jobMapper.sourceSnapshotIdentity', return_value={}):
+            task = JobTask(1, vm)
+
+        task.listDir('/A/src/', True, None, '/A/src/')
+        task.finish = [
+            {
+                'taskId': 1, 'srcPath': '/A/src/', 'dstPath': '/B/dst/', 'isPath': 0,
+                'fileName': name, 'fileSize': size, 'type': 2, 'status': 2,
+                'rapidUpload': False, 'errMsg': None, 'createTime': 1,
+            }
+            for name, size in (('good.bin', 4), ('bad.bin', 8))
+        ]
+        task.finalizeMove()
+
+        remaining = [item['name'] for item in self.cloud.drives['drive-a'][src['file_id']]]
+        self.assertEqual(remaining, ['bad.bin'])
+        statuses = {item['fileName']: item['status'] for item in task.finish}
+        self.assertEqual(statuses, {'good.bin': 2, 'bad.bin': 7})
+
+    def test_cross_account_empty_file_and_stale_dest_parent_with_direct_rapid(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-b', 'root', 'dst', 'dst-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'empty.bin', b'')
+        self.cloud.add_file('drive-a', src['file_id'], 'tiny.bin', b'hello-rapid')
+
+        self.client.fileListApi('/A/src')
+        self.client.fileListApi('/B/dst')
+        self.driver_a1._request.reset_mock()
+        self.driver_b._request.reset_mock()
+
+        empty_info = self._run_copy('/A/src', '/B/dst', 'empty.bin')
+        self.assertEqual(empty_info['state'], 2, empty_info['error'])
+        self.assertIs(empty_info['rapidUpload'], False)
+
+        # Replace destination folder externally before copying tiny.bin via direct cloud rapid.
+        self.cloud.drives['drive-b'].pop(dst['file_id'])
+        self.cloud.drives['drive-b']['root'] = []
+        new_dst = self.cloud.add_folder('drive-b', 'root', 'dst', 'dst-new-id')
+        self.driver_a1._request.reset_mock()
+        self.driver_b._request.reset_mock()
+
+        tiny_info = self._run_copy('/A/src', '/B/dst', 'tiny.bin')
+        self.assertEqual(tiny_info['state'], 2, tiny_info['error'])
+        self.assertIs(tiny_info['rapidUpload'], True)
+        # Source download URL is fetched once and reused across the destination parent retry.
+        self.assertEqual(self._endpoints(self.driver_a1), ['getDownloadUrl'])
+        self.assertEqual([item['name'] for item in self.cloud.drives['drive-b'][new_dst['file_id']]], ['tiny.bin'])
+
+    def test_standalone_copy_and_duplicate_name_delete_keep_full_safety_checks(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-a', 'root', 'dst', 'dst-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'dup.bin', b'old', file_id='src-old',
+                            updated_at='2025-01-01T00:00:00Z')
+        self.cloud.add_file('drive-a', src['file_id'], 'dup.bin', b'newest', file_id='src-new',
+                            updated_at='2026-01-01T00:00:00Z')
+        self.cloud.add_file('drive-a', dst['file_id'], 'dup.bin', b'dst-old', file_id='dst-old')
+
+        # Outside forSync() (no ScanState): standalone copy still resolves, checks conflicts, and cleans duplicates.
+        self.driver_a1._request.reset_mock()
+        self.driver_a1.copy('/src/dup.bin', '/dst/dup.bin')
+        remaining = [item for item in self.cloud.drives['drive-a'][dst['file_id']] if item['name'] == 'dup.bin']
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(self.cloud.payloads[remaining[0]['file_id']], b'newest')
+        self.assertIn('trash', self._endpoints(self.driver_a1))
+
+        # Duplicate same-name items in ScanState: lookup_source picks newest; delete falls back to _resolve.
+        self.client.fileListApi('/A/src')
+        self.assertEqual(self.client.scan_states[1].lookup_source('/src/dup.bin')['file_id'], 'src-new')
+        self.driver_a1._request.reset_mock()
+        self.client.deleteFile('/A/src', ['dup.bin'])
+        self.assertIn('list', self._endpoints(self.driver_a1))
+        self.assertEqual([item['file_id'] for item in self.cloud.drives['drive-a'][src['file_id']]], ['src-old'])

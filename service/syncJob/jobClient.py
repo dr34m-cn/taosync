@@ -679,6 +679,7 @@ class JobTask:
         its source, but no longer blocks other files that were fully delivered.
         """
         movedPaths = set()
+        freshDirs = {}
         destinationRoots = {
             self.normalizeRoot(item) for item in self.job['dstPath'].split(':')
         }
@@ -705,12 +706,14 @@ class JobTask:
                     matching, srcPath, fileName, entry['size'], G('move_delivery_incomplete')
                 )
                 continue
-            verifyError = self.verifyTargetCopies(sorted(expectedDestinations), fileName, entry)
+            verifyError = self.verifyTargetCopies(
+                sorted(expectedDestinations), fileName, entry, freshDirs=freshDirs
+            )
             if verifyError is not None:
                 self.markMoveDeleteFailure(matching, srcPath, fileName, entry['size'], verifyError)
                 continue
             try:
-                freshEntry = self.freshFileDetail(srcPath, fileName)
+                freshEntry = self.freshFileDetail(srcPath, fileName, freshDirs=freshDirs)
                 freshSize = None if freshEntry is None else freshEntry.get('size')
             except Exception as e:
                 self.markMoveDeleteFailure(matching, srcPath, fileName, entry['size'], failure_reason(e))
@@ -748,18 +751,34 @@ class JobTask:
                     self.copyHook(srcPath, None, fileName, entry['size'], status=2, copyType=2)
         self.removeMovedDirectories(movedPaths)
 
-    def freshFileDetail(self, directory, fileName):
+    def _usesDirectoryFreshDetail(self, directory):
+        if not callable(getattr(self.alistClient, 'fileDetail', None)):
+            return True
+        if isinstance(self.alistClient, engineService.TaoSyncClient):
+            try:
+                mount, _ = self.alistClient.resolve(directory)
+            except Exception:
+                return False
+            return mount.get('driverType') == 'aliyun'
+        return False
+
+    def freshFileDetail(self, directory, fileName, freshDirs=None):
+        directory = self.normalizeRoot(directory)
+        if freshDirs is not None and self._usesDirectoryFreshDetail(directory):
+            if directory not in freshDirs:
+                freshDirs[directory] = self.readDirectory(directory, 0, 0)[1]
+            return freshDirs[directory].get(fileName)
         single = getattr(self.alistClient, 'fileDetail', None)
         if callable(single):
             return single(directory, fileName)
         return self.readDirectory(directory, 0, 0)[1].get(fileName)
 
-    def verifyTargetCopies(self, destinations, fileName, source):
+    def verifyTargetCopies(self, destinations, fileName, source, freshDirs=None):
         """Verify current size and any common whole-content hash supplied by the engines."""
         size = source['size']
         for dstDir in destinations:
             try:
-                detail = self.freshFileDetail(dstDir, fileName)
+                detail = self.freshFileDetail(dstDir, fileName, freshDirs=freshDirs)
             except Exception as e:
                 return e if isinstance(e, FileRetryError) else G('move_target_verify_failed').format(dstDir + fileName, str(e))
             if detail is None or detail.get('isDir') or detail.get('size') != size:

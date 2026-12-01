@@ -35,6 +35,7 @@ from ..backupCipher import BackupNamespaceError
 _GLOBAL_RATE_LOCK = threading.Lock()
 _GLOBAL_RATE_STATES = {}
 _MISSING_PARENT_CODES = {'InvalidParentFileId', 'NotFound.File', 'NotFound.ParentFile', 'FileIdNotFound'}
+_MISSING_FILE_CODES = {'NotFound.File', 'NotFound.FileId', 'FileIdNotFound', 'InvalidParameter.FileId'}
 
 
 class AliyunAPIError(RuntimeError):
@@ -198,6 +199,7 @@ class _PartReader:
 class AliyunDriveDriver(StorageDriver):
     supports_random_read = True
     supports_native_move = True
+    prefer_rapid_upload = True
     """Aliyun Drive Open API driver.
 
     It uses the public OAuth/OpenFile endpoints rather than private web-client
@@ -654,9 +656,79 @@ class AliyunDriveDriver(StorageDriver):
             with self._destination_lock('directory:' + parent):
                 known = state.lookup(parent, name)
                 if known is None:
-                    self.list(parent)
-                    known = state.lookup(parent, name)
+                    observed = state.get_observed(parent)
+                    if observed is not None:
+                        obs_parent, obs_entry = observed
+                        resolved = self._resolve(parent, targeted=True)
+                        if resolved.get('type') != 'folder':
+                            raise NotADirectoryError(parent)
+                        if (resolved.get('file_id') == obs_parent.get('file_id')
+                                and state.promote_observed(parent, resolved, obs_entry)):
+                            known = state.lookup(parent, name)
+                        if known is None:
+                            revision = state.revision
+                            entries = self._list_id(resolved['file_id'])
+                            state.record(parent, resolved, entries, revision, path_resolved=True)
+                            known = state.lookup(parent, name)
+                    else:
+                        self.list(parent)
+                        known = state.lookup(parent, name)
         return known
+
+    def _resolve_source_file(self, path):
+        path = normalize_path(path, allow_root=False)
+        state = self.scan_state.get()
+        if state is not None:
+            cached = state.lookup_source(path)
+            if cached is not None:
+                if cached.get("type") == "folder":
+                    raise IsADirectoryError(path)
+                return cached, True
+            revision = state.revision
+            item = self._resolve(path, allow_root=False, targeted=True)
+            if item.get("type") == "folder":
+                raise IsADirectoryError(path)
+            state.remember_source(path, item, revision)
+            return item, False
+        item = self._resolve(path, allow_root=False)
+        if item.get("type") == "folder":
+            raise IsADirectoryError(path)
+        return item, False
+
+    def _get_download_url(self, path, *, use_url_cache=True):
+        item, from_scan = self._resolve_source_file(path)
+        state = self.scan_state.get()
+        if use_url_cache and state is not None and item.get("file_id"):
+            cached_url = state.get_download_url(item["file_id"])
+            if cached_url:
+                return item, cached_url, True
+        self._ensure_drive()
+        try:
+            data = self._request(
+                "/adrive/v1.0/openFile/getDownloadUrl",
+                {"drive_id": self.drive_id, "file_id": item["file_id"], "expire_sec": 14400},
+            )
+        except AliyunAPIError as exc:
+            if not from_scan or exc.code not in _MISSING_FILE_CODES:
+                raise
+            normalized = normalize_path(path, allow_root=False)
+            if state is not None:
+                state.invalidate(posixpath.dirname(normalized) or '/')
+            item = self._resolve(normalized, allow_root=False)
+            if item.get("type") == "folder":
+                raise IsADirectoryError(path)
+            if state is not None:
+                state.remember_source(normalized, item)
+            data = self._request(
+                "/adrive/v1.0/openFile/getDownloadUrl",
+                {"drive_id": self.drive_id, "file_id": item["file_id"], "expire_sec": 14400},
+            )
+        url = data.get("url")
+        if not url:
+            raise RuntimeError("Aliyun did not return a download URL")
+        if state is not None and item.get("file_id"):
+            state.remember_download_url(item["file_id"], url)
+        return item, url, False
 
     def entry_kind(self, path):
         self._ensure_drive()
@@ -677,9 +749,7 @@ class AliyunDriveDriver(StorageDriver):
 
     def file_metadata(self, path):
         # Match download/read_range's duplicate-name resolution exactly.
-        item = self._resolve(path, allow_root=False)
-        if item.get("type") == "folder":
-            raise IsADirectoryError(path)
+        item, _ = self._resolve_source_file(path)
         return self._entry(item, True)
 
     def create_folder(self, parent_id, name):
@@ -715,34 +785,52 @@ class AliyunDriveDriver(StorageDriver):
                     state.record(current_path, folder, [])
 
     def _delete_id(self, file_id):
+        self._ensure_drive()
         endpoint = "/adrive/v1.0/openFile/recyclebin/trash"
         if self.remove_way == "delete":
             endpoint = "/adrive/v1.0/openFile/delete"
         self._request(endpoint, {"drive_id": self.drive_id, "file_id": file_id})
 
     def delete(self, path):
+        path = normalize_path(path, allow_root=False)
+        parent_path, name = posixpath.split(path)
+        state = self.scan_state.get()
+        known = state.lookup(parent_path or '/', name) if state is not None else None
+        matches = known[1] if known is not None else None
+        if matches is not None and len(matches) == 1 and matches[0].get("file_id"):
+            item = matches[0]
+            try:
+                self._delete_id(item["file_id"])
+            except AliyunAPIError as exc:
+                state.invalidate(parent_path or '/')
+                if exc.code not in _MISSING_FILE_CODES:
+                    raise
+                item = self._resolve(path, allow_root=False)
+                self._delete_id(item["file_id"])
+            except Exception:
+                state.invalidate(parent_path or '/')
+                raise
+            state.remove(path)
+            return
         item = self._resolve(path, allow_root=False)
         self._delete_id(item["file_id"])
-        state = self.scan_state.get()
         if state is not None:
-            state.remove(normalize_path(path))
+            state.remove(path)
 
     def download(self, path, target, progress=None, cancel=None):
-        item = self._resolve(path, allow_root=False)
-        if item.get("type") == "folder":
-            raise IsADirectoryError(path)
-        data = self._request(
-            "/adrive/v1.0/openFile/getDownloadUrl",
-            {"drive_id": self.drive_id, "file_id": item["file_id"], "expire_sec": 14400},
-        )
-        url = data.get("url")
-        if not url:
-            raise RuntimeError("Aliyun did not return a download URL")
+        item, url, from_cache = self._get_download_url(path)
         response = self.session.get(url, stream=True, timeout=(30, 300))
-        response.raise_for_status()
-        size = int(item.get("size") or response.headers.get("Content-Length") or 0)
-        done = 0
+        if from_cache and getattr(response, "status_code", None) in (401, 403, 404):
+            response.close()
+            state = self.scan_state.get()
+            if state is not None and item.get("file_id"):
+                state.forget_download_url(item["file_id"])
+            item, url, _ = self._get_download_url(path, use_url_cache=False)
+            response = self.session.get(url, stream=True, timeout=(30, 300))
         try:
+            response.raise_for_status()
+            size = int(item.get("size") or response.headers.get("Content-Length") or 0)
+            done = 0
             for chunk in response.iter_content(1024 * 1024):
                 check_cancel(cancel)
                 if not chunk:
@@ -760,17 +848,17 @@ class AliyunDriveDriver(StorageDriver):
 
     def read_range(self, path, offset, length, cancel=None):
         check_cancel(cancel)
-        item = self._resolve(path, allow_root=False)
-        if item.get("type") == "folder":
-            raise IsADirectoryError(path)
-        data = self._request("/adrive/v1.0/openFile/getDownloadUrl", {
-            "drive_id": self.drive_id, "file_id": item["file_id"], "expire_sec": 14400,
-        })
-        if not data.get("url"):
-            raise RuntimeError("Aliyun did not return a download URL")
+        item, url, from_cache = self._get_download_url(path)
         end = offset + length - 1
-        response = self.session.get(data["url"], headers={"Range": "bytes={}-{}".format(offset, end)},
-                                    stream=True, timeout=(30, 300))
+        headers = {"Range": "bytes={}-{}".format(offset, end)}
+        response = self.session.get(url, headers=headers, stream=True, timeout=(30, 300))
+        if from_cache and getattr(response, "status_code", None) in (401, 403, 404):
+            response.close()
+            state = self.scan_state.get()
+            if state is not None and item.get("file_id"):
+                state.forget_download_url(item["file_id"])
+            item, url, _ = self._get_download_url(path, use_url_cache=False)
+            response = self.session.get(url, headers=headers, stream=True, timeout=(30, 300))
         try:
             response.raise_for_status()
             expected = "bytes {}-{}/".format(offset, end)
@@ -837,11 +925,24 @@ class AliyunDriveDriver(StorageDriver):
             length -= len(chunk)
         return b"".join(chunks)
 
+    @staticmethod
+    def _direct_cloud_rapid(source, size):
+        return (
+            size > 0
+            and getattr(source, 'prefer_rapid_upload', False) is True
+            and getattr(source, 'can_read_range', False) is True
+            and _sha1(getattr(source, 'metadata', {}).get('sha1')) is not None
+        )
+
     def _create_upload(self, data, source, size, cancel):
         endpoint = "/adrive/v1.0/openFile/create"
         check_cancel(cancel)
         # Small files should start streaming without hash/proof reads over SMB.
-        if (not self.rapid_upload or size <= self.rapid_upload_min_bytes
+        # Cloud-to-cloud transfers that already carry a SHA-1 and support range
+        # reads avoid downloading and re-uploading the entire file.
+        direct_cloud_rapid = self._direct_cloud_rapid(source, size)
+        if (not self.rapid_upload
+                or (size <= self.rapid_upload_min_bytes and not direct_cloud_rapid)
                 or getattr(source, 'allow_rapid_upload', True) is False):
             return self._request(endpoint, data), source, False
         metadata = getattr(source, "metadata", {})
@@ -956,8 +1057,12 @@ class AliyunDriveDriver(StorageDriver):
             "part_info_list": part_info,
             **_upload_times(getattr(source, "metadata", {})),
         }
-        rapid_attempted = (self.rapid_upload and size > self.rapid_upload_min_bytes
-                           and getattr(source, 'allow_rapid_upload', True) is not False)
+        direct_cloud_rapid = self._direct_cloud_rapid(source, size)
+        rapid_attempted = (
+            self.rapid_upload
+            and (size > self.rapid_upload_min_bytes or direct_cloud_rapid)
+            and getattr(source, 'allow_rapid_upload', True) is not False
+        )
         try:
             created, source, _source_consumed = self._create_upload(create_data, source, size, cancel)
             if new_file and created.get('exist'):
@@ -972,9 +1077,10 @@ class AliyunDriveDriver(StorageDriver):
                 raise
             recoverable = (isinstance(exc, FileExistsError) or getattr(exc, 'code', '') in
                            _MISSING_PARENT_CODES | {'AlreadyExist', 'AlreadyExist.File'})
-            # When rapid upload was not attempted, create has not read the source at all.
-            # Re-resolve once; never replay a potentially consumed stream.
-            if known is None or not recoverable or rapid_attempted:
+            # When create has not consumed the sequential source stream (either
+            # rapid upload was skipped, or direct cloud rapid only used range
+            # reads), re-resolve once; never replay a potentially consumed stream.
+            if known is None or not recoverable or (rapid_attempted and not direct_cloud_rapid):
                 raise
             state.invalidate(parent_path or '/')
             parent = self._resolve(parent_path or '/', targeted=True)
@@ -1144,41 +1250,98 @@ class AliyunDriveDriver(StorageDriver):
             raise RuntimeError("Aliyun returned an incomplete part URL list")
         return parts
 
+    def can_copy_to(self, destination):
+        return self.can_move_to(destination)
+
     def copy(self, source_path, destination_path, size=None, progress=None, cancel=None, metadata=None):
+        return self.copy_to(
+            source_path, self, destination_path,
+            size=size, progress=progress, cancel=cancel, metadata=metadata,
+        )
+
+    def copy_to(self, source_path, destination, destination_path, size=None, progress=None, cancel=None, metadata=None):
+        if not self.can_copy_to(destination):
+            raise ValueError("cloud copies require the same Aliyun drive")
         source_path = normalize_path(source_path, allow_root=False)
         destination_path = normalize_path(destination_path, allow_root=False)
-        if source_path == destination_path:
+        if self is destination and source_path == destination_path:
             if progress:
                 progress(1.0)
             return
-        with self._destination_lock(destination_path):
-            source = self._resolve(source_path, allow_root=False)
-            if source.get("type") == "folder":
-                raise IsADirectoryError(source_path)
-            parent_path, name = posixpath.split(destination_path)
-            destination_parent = self._resolve(parent_path or "/")
-            self._assert_file_destination(destination_parent["file_id"], name, destination_path)
-            check_cancel(cancel)
-            copied = self._request(
-                "/adrive/v1.0/openFile/copy",
-                {
-                    "drive_id": self.drive_id,
-                    "file_id": source["file_id"],
-                    "to_parent_file_id": destination_parent["file_id"],
-                    "auto_rename": False,
-                },
-            )
-            keep_id = copied.get("file_id")
-            if not keep_id:
-                raise RuntimeError("Aliyun did not return the copied file ID")
+        parent_path, name = posixpath.split(destination_path)
+        dest_state = destination.scan_state.get()
+        with destination._destination_lock(destination_path):
             try:
+                source, source_from_scan = self._resolve_source_file(source_path)
+                known = destination._scanned_entry(dest_state, parent_path or '/', name)
+                destination_parent = (
+                    known[0] if known is not None else destination._resolve(parent_path or "/", targeted=True)
+                )
+                self._ensure_drive()
+                destination._ensure_drive()
+                matches = [item for item in known[1] if item.get('name') == name] if known is not None else None
+                if matches is None:
+                    destination._assert_file_destination(destination_parent["file_id"], name, destination_path)
+                elif any(item.get('type') == 'folder' for item in matches):
+                    raise IsADirectoryError(destination_path)
+                new_file = matches == []
                 check_cancel(cancel)
-            except TransferCancelled:
-                self._abort_upload(keep_id)
+                try:
+                    copied = self._request(
+                        "/adrive/v1.0/openFile/copy",
+                        {
+                            "drive_id": self.drive_id,
+                            "file_id": source["file_id"],
+                            "to_parent_file_id": destination_parent["file_id"],
+                            "auto_rename": False,
+                        },
+                    )
+                except AliyunAPIError as exc:
+                    recoverable = (
+                        (source_from_scan or known is not None)
+                        and exc.code in (_MISSING_PARENT_CODES | _MISSING_FILE_CODES)
+                    )
+                    if not recoverable:
+                        raise
+                    src_state = self.scan_state.get()
+                    if src_state is not None:
+                        src_state.invalidate(posixpath.dirname(source_path) or '/')
+                    if dest_state is not None:
+                        dest_state.invalidate(parent_path or '/')
+                    source = self._resolve(source_path, allow_root=False)
+                    if source.get("type") == "folder":
+                        raise IsADirectoryError(source_path)
+                    destination_parent = destination._resolve(parent_path or "/", targeted=True)
+                    destination._assert_file_destination(destination_parent["file_id"], name, destination_path)
+                    new_file = False
+                    check_cancel(cancel)
+                    copied = self._request(
+                        "/adrive/v1.0/openFile/copy",
+                        {
+                            "drive_id": self.drive_id,
+                            "file_id": source["file_id"],
+                            "to_parent_file_id": destination_parent["file_id"],
+                            "auto_rename": False,
+                        },
+                    )
+                keep_id = copied.get("file_id")
+                if not keep_id:
+                    raise RuntimeError("Aliyun did not return the copied file ID")
+                try:
+                    check_cancel(cancel)
+                except TransferCancelled:
+                    destination._abort_upload(keep_id)
+                    raise
+                copy_size = int(size if size is not None else (source.get("size") or 0))
+                destination._finish_scanned_upload(
+                    destination_path, destination_parent, name, keep_id, copy_size, new_file, dest_state
+                )
+                if progress:
+                    progress(1.0)
+            except Exception:
+                if dest_state is not None:
+                    dest_state.invalidate(parent_path or '/')
                 raise
-            self._remove_duplicates(destination_parent["file_id"], name, keep_id)
-            if progress:
-                progress(1.0)
 
     def can_move_to(self, destination):
         if not isinstance(destination, AliyunDriveDriver) or self.api_url != destination.api_url:

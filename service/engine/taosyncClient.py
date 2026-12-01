@@ -4,7 +4,7 @@ import threading
 import time
 import uuid
 from copy import copy
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from collections import OrderedDict
 
 from common.intervalGate import IntervalGate
@@ -98,14 +98,19 @@ class _CopyTask:
                 uncertain.clear()
                 self._succeed()
                 return
-            metadata = self.client.fileMetadata(source_mount, source_relative)
-            size = int(metadata.get("size") or 0)
-            if self.source_path == self.destination_path:
-                self._succeed()
-                return
-            uncertain.append((destination_mount, destination_relative))
-            if source_mount["id"] == destination_mount["id"]:
-                with self.client._scanScope(destination_mount):
+            with ExitStack() as scopes:
+                scopes.enter_context(self.client._scanScope(source_mount))
+                if destination_mount["id"] != source_mount["id"]:
+                    scopes.enter_context(self.client._scanScope(destination_mount))
+                metadata = self.client.fileMetadata(source_mount, source_relative)
+                size = int(metadata.get("size") or 0)
+                if self.source_path == self.destination_path:
+                    self._succeed()
+                    return
+                uncertain.append((destination_mount, destination_relative))
+                native_copy = getattr(source_driver, "can_copy_to", None)
+                same_name = posixpath.basename(source_relative) == posixpath.basename(destination_relative)
+                if source_mount["id"] == destination_mount["id"]:
                     result = source_driver.copy(
                         source_relative,
                         destination_relative,
@@ -114,10 +119,19 @@ class _CopyTask:
                         cancel=self.cancel_event,
                         metadata=metadata,
                     )
-                if destination_mount['driverType'] != 'crypt':
-                    self.client._invalidateScanPath(destination_mount, destination_relative)
-            else:
-                with self.client._scanScope(destination_mount):
+                    if not isinstance(destination_driver, AliyunDriveDriver) and destination_mount['driverType'] != 'crypt':
+                        self.client._invalidateScanPath(destination_mount, destination_relative)
+                elif same_name and callable(native_copy) and native_copy(destination_driver):
+                    result = source_driver.copy_to(
+                        source_relative,
+                        destination_driver,
+                        destination_relative,
+                        size=size,
+                        progress=self._report,
+                        cancel=self.cancel_event,
+                        metadata=metadata,
+                    )
+                else:
                     result = stream_transfer(
                         source_driver,
                         source_relative,
@@ -128,7 +142,7 @@ class _CopyTask:
                         self.cancel_event,
                         metadata,
                     )
-                self.client._rememberHash(source_mount, source_relative, metadata)
+                    self.client._rememberHash(source_mount, source_relative, metadata)
             self.client._listingChange(destination_mount, destination_relative, 'file', size)
             uncertain.clear()
             if self.delete_source:
