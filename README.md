@@ -520,3 +520,13 @@ anonymous_stats=true
 * 保留历史N个版本（N可自定义，可无限）
 * 配置导入导出
 * linux一键安装、更新与卸载脚本
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=dr34m-cn%2Ftaosync&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=dr34m-cn/taosync&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=dr34m-cn/taosync&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=dr34m-cn/taosync&type=date&legend=top-left" />
+ </picture>
+</a>

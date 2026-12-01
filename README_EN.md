@@ -524,3 +524,13 @@ To try a development build, look for the latest tag containing `dev` or `pre` on
 * Retain the latest N historical versions, with a configurable and potentially unlimited value for N
 * Import and export configuration
 * One-command scripts to install, update, and uninstall TaoSync on Linux
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=dr34m-cn%2Ftaosync&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=dr34m-cn/taosync&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=dr34m-cn/taosync&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=dr34m-cn/taosync&type=date&legend=top-left" />
+ </picture>
+</a>

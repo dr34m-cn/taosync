@@ -581,7 +581,6 @@ onMounted(refreshAll);
             type="success"
             :icon="View"
             :loading="btnLoading"
-            :class="{ 'full-row-action': isCardExpanded(item.id) && item.isCron != 2 }"
             @click="detail(item.id)"
           >
             {{ $t("home.detail") }}
@@ -809,6 +808,7 @@ onMounted(refreshAll);
 
     :deep(.el-button) {
       width: 100%;
+      min-width: 0;
       margin: 0;
     }
   }
@@ -973,11 +973,8 @@ onMounted(refreshAll);
 
       .el-button {
         width: 100%;
+        min-width: 0;
         margin: 0;
-      }
-
-      .full-row-action {
-        grid-column: 1 / -1;
       }
     }
 
@@ -1177,18 +1174,10 @@ onMounted(refreshAll);
 
 @media (max-width: 380px) {
   .mobile-job-page {
-    .primary-actions {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .job-card {
-      .job-actions {
-        grid-template-columns: minmax(0, 1fr);
-
-        .full-row-action {
-          grid-column: auto;
-        }
-      }
+    .primary-actions :deep(.el-button),
+    .job-card .job-actions .el-button {
+      padding-left: 10px;
+      padding-right: 10px;
     }
   }
 
