@@ -17,7 +17,9 @@ jobs:
       cancel-in-progress: false
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment-retry-1.outputs.page_url || steps.deployment-retry-2.outputs.page_url }}
+    env:
+      PAGES_ARTIFACT_NAME: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       # Read the latest branch after acquiring the deployment slot, not an older run's SHA.
       - uses: actions/checkout@v4
@@ -30,19 +32,44 @@ jobs:
           cp auth.json auth-dev.json latest.json index.html logo.ico "$RUNNER_TEMP/site/"
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: ${{ env.PAGES_ARTIFACT_NAME }}
           path: ${{ runner.temp }}/site
       - name: 等待 Pages 产物元数据生效
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..12}; do
-            count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages" --jq '.total_count // 0' || echo 0)
+            count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${PAGES_ARTIFACT_NAME}" --jq '.total_count // 0' || echo 0)
             if [ "${count:-0}" -ge 1 ]; then
-              echo "github-pages artifact metadata ready (attempt ${attempt})"
+              echo "${PAGES_ARTIFACT_NAME} artifact metadata ready in REST API (attempt ${attempt}); waiting for artifact service index"
+              sleep 5
               exit 0
             fi
             sleep 5
           done
           echo "Proceeding to deploy-pages after waiting for artifact metadata"
       - id: deployment
+        name: 部署到 GitHub Pages
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT_NAME }}
+      - name: 等待产物索引生效（第 1 次重试前）
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+      - id: deployment-retry-1
+        name: 部署到 GitHub Pages（第 1 次重试）
+        if: steps.deployment.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT_NAME }}
+      - name: 等待产物索引生效（第 2 次重试前）
+        if: steps.deployment.outcome == 'failure' && steps.deployment-retry-1.outcome == 'failure'
+        run: sleep 30
+      - id: deployment-retry-2
+        name: 部署到 GitHub Pages（第 2 次重试）
+        if: steps.deployment.outcome == 'failure' && steps.deployment-retry-1.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT_NAME }}

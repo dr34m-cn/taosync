@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { createDemoServer, preparePage } from './readme-screenshots.mjs';
+import { createDemoServer, preparePage } from './ui-test-harness.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
 const browser = await chromium.launch({ channel: 'msedge' });

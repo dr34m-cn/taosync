@@ -1,15 +1,12 @@
-// Build first: npm --prefix web run build
-// Run with Playwright installed: node scripts/readme-screenshots.mjs
-// Optional: PLAYWRIGHT_MODULE_PATH and SCREENSHOT_BROWSER_EXECUTABLE.
+// Build web first: npm --prefix web run build
+// Shared Playwright fixture server and page setup for UI verification scripts.
 import http from 'node:http';
-import { readFile, mkdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const output = path.join(root, 'README', 'screenshots');
 const time = (date) => Date.parse(`${date}+08:00`) / 1000;
 const now = time('2026-11-14T10:28:00');
 const GiB = 1024 ** 3;
@@ -181,7 +178,7 @@ export async function preparePage(browser, url, mobile, language = 'zh-CN') {
     try {
       const body = request.method() === 'POST' ? request.postDataJSON() : null;
       const readOnlyAction = target.pathname === '/svr/storage' && ['smbShares', 'sftpTest', 'sftpBrowse'].includes(body?.action);
-      assert.ok(request.method() === 'GET' || readOnlyAction, 'Screenshots must never submit mutations');
+      assert.ok(request.method() === 'GET' || readOnlyAction, 'Verification fixture must not submit unhandled mutations');
       if (target.searchParams.has('current') && !target.searchParams.has('status')) tick++;
       const data = mockData(target, body, tick);
       return route.fulfill({ json: { code: 200, msg: '操作成功', data } });
@@ -194,166 +191,4 @@ export async function preparePage(browser, url, mobile, language = 'zh-CN') {
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(10000);
   return { context, page, errors, mobile, url };
-}
-
-const button = (scope, name) => scope.getByRole('button', { name, exact: true });
-const dialog = page => page.locator('.el-dialog:visible, .el-drawer:visible').last();
-async function settle(page) {
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(750);
-  await page.waitForFunction(() => ![...document.querySelectorAll('.el-loading-mask')].some(x => x.getBoundingClientRect().height && getComputedStyle(x).opacity !== '0'));
-  await page.mouse.move(0, 0);
-}
-async function go(state, route) {
-  await state.page.goto(`${state.url}/#${route}`);
-  await settle(state.page);
-}
-async function selectField(page, form, label, value) {
-  await form.locator('.el-form-item').filter({ has: page.locator('.el-form-item__label', { hasText: label }) }).locator('.el-select').first().click();
-  await page.getByRole('option').filter({ hasText: value }).first().click();
-}
-async function openJob(state, create = false) {
-  await go(state, '/home');
-  const { page, mobile } = state;
-  if (create) {
-    await button(page, '新建作业').click();
-    await selectField(page, dialog(page), '引擎', 'TaoSync');
-    await dialog(page).getByPlaceholder('用来标识你的作业，选填').fill('家庭相册备份');
-    await button(dialog(page), '选择目录').first().click();
-    await dialog(page).getByText('家庭相册', { exact: true }).click();
-    await button(dialog(page), '确定').click();
-    await button(dialog(page), '选择目录').first().click();
-    await dialog(page).getByText('家庭备份', { exact: true }).click();
-    await button(dialog(page), '确定').click();
-    if (mobile) await dialog(page).locator('.el-drawer__body').evaluate(x => { x.scrollTop = 0; });
-  } else {
-    if (mobile) await button(page.locator('.job-card').nth(3), '编辑').click();
-    else {
-      await page.locator('.el-table__expand-icon').nth(3).click();
-      await button(page.locator('.el-table__expanded-cell'), '编辑').click();
-    }
-  }
-  await settle(page);
-}
-async function directories(state) {
-  await go(state, '/engine');
-  await button(state.page, '目录管理').click();
-  await settle(state.page);
-}
-async function mount(state, index) {
-  await directories(state);
-  await button(state.page.locator('.mount-item').nth(index), '编辑').click();
-  await settle(state.page);
-}
-
-export const scenes = [
-  { id: 'login', zh: '登录', en: 'Sign In', run: async s => { await go(s, '/login'); await s.page.getByPlaceholder('请输入用户名').fill(user.userName); } },
-  { id: 'reset-password', zh: '重置密码', en: 'Reset Password', run: async s => { await go(s, '/login'); await s.page.locator('.forgot').click(); await dialog(s.page).getByRole('textbox').first().fill(user.userName); } },
-  { id: 'jobs', zh: '作业管理', en: 'Job Management', run: s => go(s, '/home') },
-  { id: 'jobs-dark', zh: '深色模式', en: 'Dark Mode', run: async s => { await go(s, '/home'); await s.page.locator('.el-switch').filter({ has: s.page.getByRole('switch', { name: '切换暗色主题' }) }).click(); } },
-  { id: 'job-options', zh: '作业配置概览', en: 'Job Configuration Overview', run: async s => {
-    await go(s, '/home');
-    if (s.mobile) {
-      await s.page.locator('.job-card').nth(3).evaluate(x => x.scrollIntoView({ block: 'start' }));
-      await s.page.locator('.app-main').evaluate(x => { x.scrollTop -= 64; });
-    }
-    else await s.page.locator('.el-table__expand-icon').nth(3).click();
-  } },
-  { id: 'job-create', zh: '新建作业', en: 'Create Job', run: s => openJob(s, true) },
-  { id: 'job-edit', zh: '编辑作业', en: 'Edit Job', run: s => openJob(s) },
-  { id: 'job-filters', zh: '扫描与过滤配置', en: 'Scanning and Filters', run: async s => { await openJob(s); await dialog(s.page).locator('.size-filter-form-item, .file-size-filter').last().scrollIntoViewIfNeeded(); } },
-  { id: 'path-picker', zh: '选择同步目录', en: 'Select Sync Directory', run: async s => {
-    await openJob(s); await button(dialog(s.page), '更改目录').click();
-    const tree = dialog(s.page).getByRole('tree');
-    await tree.getByText('家庭相册', { exact: true }).click();
-    await tree.getByText('桃桃成长', { exact: true }).click();
-  } },
-  { id: 'job-live', zh: '实时同步进度', en: 'Live Sync Progress', run: s => go(s, '/home/task?jobId=1') },
-  { id: 'job-history', zh: '任务历史', en: 'Task History', run: s => go(s, '/home/task?jobId=2') },
-  { id: 'task-files', zh: '任务文件明细', en: 'Task File Details', run: s => go(s, '/home/task/detail?taskId=208') },
-  { id: 'task-paths', zh: '文件路径详情', en: 'File Path Details', run: async s => {
-    await go(s, '/home/task/detail?taskId=208');
-    if (!s.mobile) await s.page.locator('.el-table__expand-icon').nth(1).click();
-    else {
-      await s.page.locator('.task-item-card').nth(1).evaluate(x => x.scrollIntoView({ block: 'start' }));
-      await s.page.locator('.app-main').evaluate(x => { x.scrollTop -= 64; });
-    }
-  } },
-  { id: 'task-filter', zh: '筛选失败文件', en: 'Filter Failed Files', run: async s => {
-    await go(s, '/home/task/detail?taskId=208'); await s.page.locator('.task-detail .el-select, .mobile-filters .el-select').first().click();
-    await s.page.getByRole('option', { name: '已失败', exact: true }).click();
-  } },
-  { id: 'engines', zh: '引擎管理', en: 'Engine Management', run: s => go(s, '/engine') },
-  { id: 'engine-create', zh: '新增引擎', en: 'Add Engine', run: async s => {
-    await go(s, '/engine'); await s.page.locator('.card-add').click();
-    const fields = dialog(s.page).getByRole('textbox'); await fields.nth(0).fill('http://192.168.1.40:5244'); await fields.nth(1).fill('家庭影音库');
-  } },
-  { id: 'engine-edit', zh: '编辑引擎', en: 'Edit Engine', run: async s => { await go(s, '/engine'); await button(s.page.locator('.card-item').nth(1), '编辑').click(); } },
-  { id: 'directories', zh: '目录管理', en: 'Directory Management', run: directories },
-  { id: 'directory-create', zh: '新增目录', en: 'Add Directory', run: async s => {
-    await directories(s); await button(dialog(s.page), '添加目录').click();
-    await dialog(s.page).getByPlaceholder('用于作业路径的顶层目录名称').fill('旅行相册');
-    await dialog(s.page).getByPlaceholder('请输入本机已存在的目录路径').fill('D:\\家庭资料\\旅行相册');
-  } },
-  { id: 'directory-local', zh: '本地目录配置', en: 'Local Directory Settings', run: s => mount(s, 0) },
-  { id: 'local-browser', zh: '浏览本地目录', en: 'Browse Local Directories', run: async s => { await mount(s, 0); await s.page.getByRole('button', { name: '浏览本地目录', exact: true }).click(); } },
-  { id: 'directory-smb', zh: 'SMB 目录配置', en: 'SMB Directory Settings', run: s => mount(s, 1) },
-  { id: 'smb-devices', zh: '发现局域网设备', en: 'Discover Network Devices', run: async s => { await mount(s, 1); await s.page.getByRole('button', { name: '扫描 SMB 设备', exact: true }).click(); } },
-  { id: 'smb-shares', zh: '发现共享目录', en: 'Discover Shared Directories', run: async s => { await mount(s, 1); await s.page.getByRole('button', { name: '扫描 SMB 共享', exact: true }).click(); } },
-  { id: 'directory-ftp', zh: 'FTP 目录配置', en: 'FTP Directory Settings', run: s => mount(s, 3) },
-  { id: 'directory-sftp', zh: 'SFTP 目录配置', en: 'SFTP Directory Settings', run: s => mount(s, 2) },
-  { id: 'sftp-browser', zh: '浏览 SFTP 目录', en: 'Browse SFTP Directories', run: async s => {
-    await mount(s, 2); await button(dialog(s.page), '测试连接').click();
-    await s.page.getByText('连接已测试', { exact: true }).waitFor();
-    await s.page.getByRole('button', { name: '选择目录', exact: true }).click();
-    await s.dialog(page).getByText('家庭相册', { exact: true }).click();
-    await s.page.waitForTimeout(3000);
-  } },
-  { id: 'directory-aliyun', zh: '阿里云盘目录配置', en: 'Aliyun Drive Directory Settings', run: s => mount(s, 4) },
-  { id: 'notifications', zh: '通知配置', en: 'Notification Settings', run: s => go(s, '/notify') },
-  { id: 'notification-edit', zh: '编辑通知', en: 'Edit Notification', run: async s => { await go(s, '/notify'); await button(s.page.locator('.card-item').nth(1), '编辑').click(); } },
-  { id: 'notification-webhook', zh: '自定义通知', en: 'Custom Notification', run: async s => { await go(s, '/notify'); await button(s.page.locator('.card-item').nth(4), '编辑').click(); } },
-  { id: 'settings', zh: '系统设置', en: 'System Settings', run: s => go(s, '/setting') },
-  { id: 'change-password', zh: '修改密码', en: 'Change Password', run: async s => { await go(s, '/setting'); await s.page.locator('.header-user').click(); await s.page.getByRole('menuitem', { name: '修改密码' }).click(); } },
-];
-
-export async function captureScene(state, scene) {
-  await scene.run(state);
-  await settle(state.page);
-  assert.deepEqual(state.errors, [], `Browser errors in ${scene.id}`);
-  assert.equal(await state.page.locator('.el-message--error:visible, .el-notification:visible').count(), 0);
-  const overflow = await state.page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-  assert.equal(overflow, false, `Horizontal document overflow in ${scene.id}`);
-  await mkdir(output, { recursive: true });
-  const filename = `${scene.id}-${state.mobile ? 'mobile' : 'desktop'}.png`;
-  await state.page.screenshot({ path: path.join(output, filename), animations: 'disabled', fullPage: false });
-  return filename;
-}
-
-async function main() {
-  const require = createRequire(import.meta.url);
-  const { chromium } = process.env.PLAYWRIGHT_MODULE_PATH ? require(process.env.PLAYWRIGHT_MODULE_PATH) : require('playwright');
-  const server = await createDemoServer();
-  const browser = await chromium.launch(process.env.SCREENSHOT_BROWSER_EXECUTABLE ? { executablePath: process.env.SCREENSHOT_BROWSER_EXECUTABLE, headless: true } : { headless: true });
-  try {
-    const selected = process.env.SCREENSHOT_SCENES?.split(',');
-    const errors = [];
-    const viewports = process.env.SCREENSHOT_VIEWPORT === 'desktop' ? [false] : process.env.SCREENSHOT_VIEWPORT === 'mobile' ? [true] : [false, true];
-    for (const mobile of viewports) {
-      for (const scene of scenes.filter(s => !selected || selected.includes(s.id))) {
-        const state = await preparePage(browser, server.url, mobile);
-        try { console.log(await captureScene(state, scene)); }
-        catch (error) { errors.push(`${scene.id} (${mobile ? 'mobile' : 'desktop'}): ${error.message}`); console.error(errors.at(-1)); }
-        finally { await state.context.close(); }
-      }
-    }
-    assert.deepEqual(errors, [], 'Screenshot capture failed');
-  } finally {
-    await browser.close();
-    await server.close();
-  }
-}
-
-if (typeof process !== 'undefined' && process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  main().catch(error => { console.error(error); process.exitCode = 1; });
 }

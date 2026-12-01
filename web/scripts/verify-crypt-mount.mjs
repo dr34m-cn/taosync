@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import process from 'node:process';
-import { createDemoServer, preparePage } from '../../scripts/readme-screenshots.mjs';
+import { createDemoServer, preparePage } from '../../scripts/ui-test-harness.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
