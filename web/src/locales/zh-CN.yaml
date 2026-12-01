@@ -868,3 +868,10 @@ programUpdate:
   complete: 更新完成，新版页面已载入。
   stopWait: 结束等待
   reload: 立即载入新版页面
+demo:
+  badge: 在线演示
+  badgeAria: 查看在线演示模式说明
+  title: 在线演示模式
+  description: 当前为纯前端演示站点，所有数据均保存在浏览器内存中，刷新页面即恢复初始状态。支持浏览全部界面、执行作业与查看实时同步详情，不支持编辑或保存配置。
+  reset: 重置演示数据
+  loginHint: 在线演示模式：已预填演示账号，直接点击登录即可体验。

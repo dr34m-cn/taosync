@@ -1,8 +1,15 @@
 import { defineStore } from "pinia";
+import { IS_DEMO_MODE } from "@/demo/mode";
 
 export const useAppStore = defineStore("app", {
   state: () => ({
-    user: null,
+    user: IS_DEMO_MODE
+      ? {
+          id: 1,
+          userName: "demo",
+          createTime: Math.floor(Date.now() / 1000) - 48 * 86400,
+        }
+      : null,
     login: null,
     leftIndex: "/home",
     loading: false,
@@ -26,9 +33,11 @@ export const useAppStore = defineStore("app", {
     },
   },
 
-  // 持久化配置
-  persist: {
-    storage: localStorage,
-    pick: ["user", "login"],
-  },
+  // 持久化配置（演示模式下仅存内存，刷新即重置）
+  persist: IS_DEMO_MODE
+    ? false
+    : {
+        storage: localStorage,
+        pick: ["user", "login"],
+      },
 });

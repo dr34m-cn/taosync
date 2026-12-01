@@ -868,3 +868,10 @@ programUpdate:
   complete: Update complete. The new page has loaded.
   stopWait: Stop waiting
   reload: Reload now
+demo:
+  badge: Demo
+  badgeAria: View online demo mode details
+  title: Online Demo Mode
+  description: This is a pure frontend demo site. All data lives in browser memory and resets on page refresh. You can explore every page, run jobs, and watch live sync progress, while editing and saving configurations are disabled.
+  reset: Reset demo data
+  loginHint: "Online demo mode: demo credentials are pre-filled—click Sign in to enter."

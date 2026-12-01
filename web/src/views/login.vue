@@ -12,15 +12,16 @@ import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import Cookies from "js-cookie";
 import { clearRememberedLogin, loadRememberedLogin, saveRememberedLogin } from "@/utils/loginRemember";
+import { IS_DEMO_MODE } from "@/demo/mode";
 
 const { t } = useI18n();
 const appStore = useAppStore();
 const router = useRouter();
 
-const rememberedLogin = loadRememberedLogin();
+const rememberedLogin = IS_DEMO_MODE ? null : loadRememberedLogin();
 const params = ref({
-  userName: rememberedLogin?.userName || "",
-  passwd: rememberedLogin?.passwd || "",
+  userName: rememberedLogin?.userName || (IS_DEMO_MODE ? "demo" : ""),
+  passwd: rememberedLogin?.passwd || (IS_DEMO_MODE ? "demo123456" : ""),
 });
 const rememberPassword = ref(Boolean(rememberedLogin));
 const loginFormRef = ref();
@@ -56,10 +57,12 @@ const doLogin = () => {
     loading.value = true;
     login(params.value)
       .then((res) => {
-        if (rememberPassword.value) {
-          saveRememberedLogin(params.value);
-        } else {
-          clearRememberedLogin();
+        if (!IS_DEMO_MODE) {
+          if (rememberPassword.value) {
+            saveRememberedLogin(params.value);
+          } else {
+            clearRememberedLogin();
+          }
         }
         appStore.set("user", res.data);
         router.replace("/home");
@@ -177,6 +180,14 @@ onMounted(() => {
       <Motion :delay="130">
         <div class="login-title">{{ $t("login.title") }}</div>
       </Motion>
+      <el-alert
+        v-if="IS_DEMO_MODE"
+        class="demo-login-alert"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="$t('demo.loginHint')"
+      />
       <el-form ref="loginFormRef" :model="params" :rules="rules" label-width="0">
         <Motion :delay="150">
           <el-form-item prop="userName">
@@ -283,6 +294,11 @@ onMounted(() => {
       color: var(--text-primary);
     }
 
+    .demo-login-alert {
+      width: 400px;
+      margin-top: 8px;
+    }
+
     .login-options {
       width: 400px;
       margin: -12px 37px 0;
@@ -350,6 +366,11 @@ onMounted(() => {
       .login-title {
         margin: 20px 0 4px;
         font-size: 20px;
+      }
+
+      .demo-login-alert {
+        width: calc(100% - 40px);
+        margin-top: 8px;
       }
 
       .login-options {

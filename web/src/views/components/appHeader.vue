@@ -4,11 +4,53 @@ import lightDark from './lightDark.vue';
 import locale from './locale.vue';
 import logo from './logo.vue';
 import user from './user.vue';
+import { RefreshRight } from '@element-plus/icons-vue';
+import { IS_DEMO_MODE } from '@/demo/mode';
+
+const resetDemo = () => {
+    window.location.reload();
+};
 </script>
 
 <template>
     <div class="header-box">
-        <logo class="logo" @click="$router.push('/')" />
+        <div class="header-left">
+            <logo class="logo" @click="$router.push('/')" />
+            <el-popover
+                v-if="IS_DEMO_MODE"
+                placement="bottom-start"
+                :width="300"
+                trigger="click"
+            >
+                <template #reference>
+                    <el-tag
+                        class="demo-badge"
+                        type="warning"
+                        effect="light"
+                        round
+                        size="small"
+                        role="button"
+                        tabindex="0"
+                        :aria-label="$t('demo.badgeAria')"
+                    >
+                        {{ $t('demo.badge') }}
+                    </el-tag>
+                </template>
+                <div class="demo-popover">
+                    <div class="demo-popover-title">{{ $t('demo.title') }}</div>
+                    <p class="demo-popover-desc">{{ $t('demo.description') }}</p>
+                    <el-button
+                        type="primary"
+                        size="small"
+                        plain
+                        :icon="RefreshRight"
+                        @click="resetDemo"
+                    >
+                        {{ $t('demo.reset') }}
+                    </el-button>
+                </div>
+            </el-popover>
+        </div>
         <div class="header-right">
             <githubLink class="header-item" />
             <locale class="header-item" />
@@ -25,8 +67,22 @@ import user from './user.vue';
     justify-content: space-between;
     padding: 0 16px;
 
+    .header-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+    }
+
     .logo {
         cursor: pointer;
+    }
+
+    .demo-badge {
+        cursor: pointer;
+        user-select: none;
+        font-weight: 600;
+        flex-shrink: 0;
     }
 
     .header-right {
@@ -40,9 +96,32 @@ import user from './user.vue';
     }
 }
 
+.demo-popover {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    .demo-popover-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text-primary);
+    }
+
+    .demo-popover-desc {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--text-secondary);
+    }
+}
+
 @media (max-width: 768px) {
     .header-box {
         padding: 0 10px;
+
+        .header-left {
+            gap: 6px;
+        }
 
         .header-right {
             min-width: 0;

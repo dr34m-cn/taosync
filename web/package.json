@@ -8,8 +8,11 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:demo": "vite --mode demo",
     "build": "vite build",
+    "build:demo": "vite build --mode demo",
     "preview": "vite preview",
+    "preview:demo": "vite preview --outDir dist-demo",
     "test": "node --test",
     "lint": "eslint . --fix"
   },

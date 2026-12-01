@@ -5,6 +5,8 @@ import router from "@/router";
 import { useAppStore } from "@/store/useAppStore";
 import errorCode from "@/utils/errorCode";
 import Cookies from "js-cookie";
+import { setupDemo } from "@demo-bootstrap";
+import { DEMO_READONLY_CODE, IS_DEMO_MODE } from "@/demo/mode";
 const { t } = i18n.global;
 let timeout = 90000;
 export const isRelogin = {
@@ -16,6 +18,7 @@ const service = axios.create({
   baseURL: "/svr",
   timeout,
 });
+setupDemo(service, axios);
 // request拦截器
 service.interceptors.request.use(
   (config) => {
@@ -89,6 +92,13 @@ service.interceptors.response.use(
           });
       }
       return Promise.reject(t("network.loginExpired"));
+    } else if (IS_DEMO_MODE && code === DEMO_READONLY_CODE) {
+      ElMessage({
+        message: msg,
+        type: "warning",
+        duration: 3500,
+      });
+      return Promise.reject(new Error(msg));
     } else if (code === 500) {
       ElMessage({
         message: msg,
