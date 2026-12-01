@@ -43,6 +43,8 @@ Every new or changed feature must support all project locales (currently Simplif
 
 Numeric inputs must not show increment/decrement arrow controls. Use `:controls="false"` for Element Plus `el-input-number` components and hide native number input spinners when applicable.
 
+Whenever adding or updating a user-facing feature, synchronously update the frontend demo (`web/src/demo/seedData.js`, `web/src/demo/simulator.js`, and `web/test/demoSimulator.test.js`) with realistic, well-presented bilingual (Simplified Chinese and English) mock data and matching read-only simulation behavior so the online demo showcases the change cleanly. For frontend-only verification or UI testing that does not require the real backend, reuse the frontend demo mode (`npm --prefix web run dev:demo` or `npm --prefix web run build:demo` / `preview:demo`) directly instead of setting up a separate mock backend.
+
 # Backend Test Isolation
 
 The source-mode CI failure occurred because per-file snapshot persistence added a new `jobMapper.checkpointSourceFile` call, but existing unit tests mocked only snapshot reads and final snapshot replacement. The unmocked call reached real configuration/database initialization in CI's empty working directory, failed on missing `data/secret.key`, recorded a failed operation, and prevented final snapshot replacement. The resulting snapshot-call assertion failures were secondary symptoms. Local verification had also covered only `test/`, omitting the separate `tests/` suite used by CI.
