@@ -149,9 +149,12 @@ export function buildUpdateCheckFromReleases(releases, currentVersion = '') {
   };
 }
 
-export function resolveOnlinePollAction(state, activeId = null) {
+export function resolveOnlinePollAction(state, activeId = null, mode = 'executable') {
   const phase = state?.phase || 'idle';
   if (phase === 'restarting') {
+    if (mode === 'android') {
+      return { action: 'idle', message: state?.message || '' };
+    }
     return { action: 'wait_restart', receiptId: state?.id || activeId || null, alreadyRestarted: false };
   }
   if (phase === 'ready_to_install') {
@@ -162,7 +165,7 @@ export function resolveOnlinePollAction(state, activeId = null) {
     };
   }
   if (phase === 'idle') {
-    if (activeId) {
+    if (activeId && mode !== 'android') {
       return { action: 'wait_restart', receiptId: activeId, alreadyRestarted: true };
     }
     return { action: 'idle', message: state?.message || '' };

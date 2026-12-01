@@ -156,6 +156,46 @@ class _ReflectiveApkInstaller:
         string_cls = java_lang_class.forName('java.lang.String')
         return cls(java_class, context_cls, string_cls, caster=cast_fn)
 
+    @staticmethod
+    def _is_invoke_signature_error(exc):
+        if isinstance(exc, TypeError):
+            return True
+        # Real Java runtime exceptions raised inside the invoked method carry a
+        # JVM exception class name (e.g. InvocationTargetException) or message.
+        if getattr(exc, 'classname', None):
+            return False
+        text = str(exc).lower()
+        if 'jvm exception occurred' in text or 'invocationtargetexception' in text:
+            return False
+        return any(marker in text for marker in (
+            'number of argument',
+            'no methods matching',
+            'invalid call',
+            'invalid instance',
+            'argument',
+            'signature',
+        ))
+
+    def _to_python_str(self, value):
+        if value is None or isinstance(value, str):
+            return value
+        if self._caster is not None:
+            try:
+                casted = self._caster('java.lang.String', value)
+                if isinstance(casted, str):
+                    return casted
+                if hasattr(casted, 'toString'):
+                    text = casted.toString()
+                    if isinstance(text, str):
+                        return text
+            except Exception:
+                pass
+        if hasattr(value, 'toString'):
+            text = value.toString()
+            if isinstance(text, str):
+                return text
+        return str(value)
+
     def _invoke_static(self, name, *args):
         param_types = [self._context_cls] + [self._string_cls] * (len(args) - 1)
         method = self._java_class.getMethod(name, param_types)
@@ -163,11 +203,13 @@ class _ReflectiveApkInstaller:
             method = self._caster('java.lang.reflect.Method', method)
         try:
             return method.invoke(None, *args)
-        except Exception:
+        except Exception as exc:
+            if not self._is_invoke_signature_error(exc):
+                raise
             return method.invoke(None, list(args))
 
     def installApk(self, context, apk_path, request_id, state_path):
-        return self._invoke_static('installApk', context, apk_path, request_id, state_path)
+        return self._to_python_str(self._invoke_static('installApk', context, apk_path, request_id, state_path))
 
     def requestInstallFromService(self, service_context, apk_path, request_id, state_path):
         return self._invoke_static('requestInstallFromService', service_context, apk_path, request_id, state_path)

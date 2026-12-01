@@ -14,6 +14,7 @@ import datetime
 import email.utils
 import hashlib
 import hmac
+from http.cookiejar import DefaultCookiePolicy
 import ipaddress
 import math
 import mimetypes
@@ -26,7 +27,8 @@ from urllib.parse import quote, unquote_plus, urlsplit
 from xml.sax.saxutils import escape
 
 import requests
-from urllib3.exceptions import LocationParseError
+from requests.adapters import HTTPAdapter
+from urllib3.exceptions import HTTPError as Urllib3HTTPError, LocationParseError
 
 from common.LNG import get_context_lang
 from common.fileFingerprint import fileFingerprint
@@ -73,8 +75,11 @@ DELETE_BATCH = 1000
 RETRY_STATUS = frozenset((500, 502, 503, 504))
 RETRIES = 3
 TIMEOUT = (15, 120)
+POOL_CONNECTIONS = 16
+POOL_MAXSIZE = 100
 _REGION = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_MD5_HEX = re.compile(r"^[0-9a-fA-F]{32}$")
 
 
 def _lang():
@@ -241,15 +246,37 @@ def _valid_name(name):
 
 
 class S3Error(RuntimeError):
-    def __init__(self, status, code="", message="", region=""):
+    def __init__(self, status, code="", message="", region="", attempts=1):
         self.status = status
         self.code = code
         self.region = region
+        self.attempts = attempts
         detail = " ".join(part for part in (code, message) if part) or "-"
         text = t("s3_request_failed", _lang()).format(status=status, detail=detail)
         if region:
             text += " " + t("s3_region_hint", _lang()).format(region=region)
         super().__init__(text)
+
+
+def _multipart_etag(parts):
+    """Compute standard S3 multipart ETag (``md5(concat(part_md5s))-N``), or None if non-MD5."""
+    if not parts:
+        return None
+    raw = bytearray()
+    for _, etag in parts:
+        cleaned = str(etag or "").strip().strip('"')
+        if not _MD5_HEX.fullmatch(cleaned):
+            return None
+        raw.extend(bytes.fromhex(cleaned))
+    return "{}-{}".format(hashlib.md5(bytes(raw)).hexdigest(), len(parts))
+
+
+def _iter_raw_chunks(response, chunk_size):
+    """Yield raw object bytes without transparently decompressing Content-Encoding."""
+    raw = getattr(response, "raw", None)
+    if raw is not None and callable(getattr(raw, "stream", None)):
+        return raw.stream(chunk_size, decode_content=False)
+    return response.iter_content(chunk_size)
 
 
 def _read_exact(source, size, cancel):
@@ -316,27 +343,31 @@ class S3Driver(StorageDriver):
             "root_path": root,
             "force_path_style": path_style,
         }
-        self._local = threading.local()
-        self._sessions = []
-        self._sessions_lock = threading.Lock()
+        self._http_session = None
+        self._session_lock = threading.Lock()
 
     # -- HTTP --------------------------------------------------------------
 
     def _session(self):
-        session = getattr(self._local, "session", None)
-        if session is None:
-            session = requests.Session()
-            self._local.session = session
-            with self._sessions_lock:
-                self._sessions.append(session)
-        return session
+        session = self._http_session
+        if session is not None:
+            return session
+        with self._session_lock:
+            if self._http_session is None:
+                session = requests.Session()
+                # S3 requests are stateless; disabling cookies keeps the shared
+                # Session free of cross-thread mutable cookie-jar writes.
+                session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+                session.mount("http://", HTTPAdapter(pool_connections=POOL_CONNECTIONS, pool_maxsize=POOL_MAXSIZE))
+                session.mount("https://", HTTPAdapter(pool_connections=POOL_CONNECTIONS, pool_maxsize=POOL_MAXSIZE))
+                self._http_session = session
+            return self._http_session
 
     def close(self):
-        with self._sessions_lock:
-            sessions = list(self._sessions)
-            self._sessions.clear()
-        self._local.session = None
-        for session in sessions:
+        with self._session_lock:
+            session = self._http_session
+            self._http_session = None
+        if session is not None:
             try:
                 session.close()
             except Exception:
@@ -388,15 +419,19 @@ class S3Driver(StorageDriver):
                 self._pause(attempt, cancel)
                 continue
             if response.status_code in ok:
+                try:
+                    response._s3_attempts = attempt + 1
+                except Exception:
+                    pass
                 return response
             if response.status_code in RETRY_STATUS and attempt < RETRIES:
                 response.close()
                 attempt += 1
                 self._pause(attempt, cancel)
                 continue
-            raise self._error(response)
+            raise self._error(response, attempts=attempt + 1)
 
-    def _error(self, response):
+    def _error(self, response, attempts=1):
         code = message = ""
         try:
             if response.request.method != "HEAD":
@@ -408,7 +443,7 @@ class S3Driver(StorageDriver):
         if region == self.region:
             region = ""
         response.close()
-        return S3Error(response.status_code, code, message, region)
+        return S3Error(response.status_code, code, message, region, attempts=attempts)
 
     @staticmethod
     def _raise_body_error(response):
@@ -417,7 +452,12 @@ class S3Driver(StorageDriver):
             return None
         root = _xml(response.content)
         if root.tag == "Error":
-            raise S3Error(response.status_code, _text(root, "Code"), _text(root, "Message"))
+            raise S3Error(
+                response.status_code,
+                _text(root, "Code"),
+                _text(root, "Message"),
+                attempts=getattr(response, "_s3_attempts", 1),
+            )
         return root
 
     # -- paths -------------------------------------------------------------
@@ -601,7 +641,7 @@ class S3Driver(StorageDriver):
         key = self._key(path, allow_root=False)
         done, size, etag, failures = 0, None, None, 0
         while True:
-            headers = {}
+            headers = {"accept-encoding": "identity"}
             if size is not None:
                 headers["range"] = "bytes={}-".format(done)
                 if etag:
@@ -622,7 +662,7 @@ class S3Driver(StorageDriver):
                 elif response.status_code != 206:
                     raise IOError(t("s3_size_mismatch", _lang()))
                 try:
-                    for chunk in response.iter_content(MIB):
+                    for chunk in _iter_raw_chunks(response, MIB):
                         check_cancel(cancel)
                         if not chunk:
                             continue
@@ -630,7 +670,7 @@ class S3Driver(StorageDriver):
                         done += len(chunk)
                         if progress and size is not None:
                             progress(done / size if size else 1.0)
-                except requests.RequestException:
+                except (requests.RequestException, Urllib3HTTPError):
                     # Resume an interrupted body from the received offset.
                     failures += 1
                     if failures > RETRIES or size is None or done >= size:
@@ -648,9 +688,21 @@ class S3Driver(StorageDriver):
         if length <= 0:
             return b""
         key = self._key(path, allow_root=False)
-        headers = {"range": "bytes={}-{}".format(offset, offset + length - 1)}
-        response = self._request("GET", key, headers=headers, ok=(206,), cancel=cancel)
-        data = response.content
+        headers = {
+            "range": "bytes={}-{}".format(offset, offset + length - 1),
+            "accept-encoding": "identity",
+        }
+        with self._request("GET", key, headers=headers, stream=True, ok=(206,), cancel=cancel) as response:
+            buffer = bytearray()
+            chunk_size = min(MIB, max(65536, length))
+            for chunk in _iter_raw_chunks(response, chunk_size):
+                check_cancel(cancel)
+                if not chunk:
+                    continue
+                buffer.extend(chunk)
+                if len(buffer) > length:
+                    raise IOError(t("s3_size_mismatch", _lang()))
+        data = bytes(buffer)
         check_cancel(cancel)
         if len(data) != length:
             raise IOError(t("s3_size_mismatch", _lang()))
@@ -705,9 +757,19 @@ class S3Driver(StorageDriver):
                                      {"content-type": "application/xml"}, body, cancel=cancel)
             self._raise_body_error(response)
         except S3Error as exc:
-            # A retried completion may find the upload already committed.
-            head = self._head(key) if exc.code == "NoSuchUpload" else None
-            if head is None or int(head.headers.get("Content-Length") or -1) != expected_size:
+            # A retried completion may find the upload already committed. Require
+            # both a real retry and an exact multipart ETag + size match so an
+            # unrelated pre-existing same-size object can never mask a failure.
+            expected_etag = (
+                _multipart_etag(parts)
+                if exc.code == "NoSuchUpload" and getattr(exc, "attempts", 1) > 1
+                else None
+            )
+            head = self._head(key) if expected_etag else None
+            head_etag = head.headers.get("ETag", "").strip().strip('"').lower() if head is not None else ""
+            if (head is None
+                    or int(head.headers.get("Content-Length") or -1) != expected_size
+                    or head_etag != expected_etag):
                 raise
 
     def _abort_upload(self, key, upload_id):

@@ -1,7 +1,9 @@
 """Unit and integration tests for S3-compatible object storage mounts."""
 
 import datetime
+import gzip
 import hashlib
+import http.server
 import io
 import json
 import tempfile
@@ -541,6 +543,128 @@ class S3DriverUnitTests(unittest.TestCase):
             stream_transfer(s3, "/plain.bin", crypt, "/secret.bin", len(payload))
             stream_transfer(crypt, "/secret.bin", local, "/restored.bin", len(payload))
             self.assertEqual((root / "restored.bin").read_bytes(), payload)
+
+    def test_shared_session_reused_across_threads_without_leaking_or_storing_cookies(self):
+        driver = S3Driver(_s3_config())
+        seen_ids = []
+        seen_lock = threading.Lock()
+        barrier = threading.Barrier(12)
+
+        def worker():
+            barrier.wait()
+            session = driver._session()
+            with seen_lock:
+                seen_ids.append(id(session))
+
+        threads = [threading.Thread(target=worker) for _ in range(12)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(len(seen_ids), 12)
+        self.assertEqual(len(set(seen_ids)), 1)
+        session = driver._session()
+        self.assertGreaterEqual(session.get_adapter("https://")._pool_maxsize, 100)
+        self.assertEqual(session.cookies.get_policy().allowed_domains(), ())
+
+        with patch.object(session, "close", wraps=session.close) as close_mock:
+            driver.close()
+        close_mock.assert_called_once()
+        self.assertIsNone(driver._http_session)
+
+    def test_download_and_read_range_preserve_raw_bytes_with_gzip_content_encoding(self):
+        raw_gzip = gzip.compress(b"taosync-compressed-object-" * 200)
+        etag = '"{}"'.format(hashlib.md5(raw_gzip).hexdigest())
+        seen_accept_encoding = []
+
+        class GzipS3Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen_accept_encoding.append(self.headers.get("Accept-Encoding"))
+                range_hdr = self.headers.get("Range")
+                if range_hdr:
+                    spec = range_hdr.split("=", 1)[1]
+                    start_s, end_s = spec.split("-", 1)
+                    start = int(start_s)
+                    end = int(end_s) if end_s else len(raw_gzip) - 1
+                    chunk = raw_gzip[start:end + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(raw_gzip)}")
+                    self.send_header("ETag", etag)
+                    self.end_headers()
+                    self.wfile.write(chunk)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(raw_gzip)))
+                self.send_header("ETag", etag)
+                self.send_header("Set-Cookie", "sid=ignored; Path=/")
+                self.end_headers()
+                self.wfile.write(raw_gzip)
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), GzipS3Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        driver = S3Driver(_s3_config(endpoint=f"http://127.0.0.1:{port}"))
+        try:
+            out = io.BytesIO()
+            driver.download("/bundle.js", out)
+            self.assertEqual(out.getvalue(), raw_gzip)
+            self.assertEqual(driver.read_range("/bundle.js", 5, 20), raw_gzip[5:25])
+            self.assertEqual(seen_accept_encoding, ["identity", "identity"])
+            self.assertEqual(len(driver._session().cookies), 0)
+        finally:
+            driver.close()
+            server.shutdown()
+            server.server_close()
+
+    def test_complete_upload_nosuchupload_requires_retry_and_matching_multipart_etag(self):
+        driver = S3Driver(_s3_config())
+        part1 = b"a" * 1024
+        part2 = b"b" * 512
+        etag1 = '"{}"'.format(hashlib.md5(part1).hexdigest())
+        etag2 = '"{}"'.format(hashlib.md5(part2).hexdigest())
+        parts = [(1, etag1), (2, etag2)]
+        expected_etag = '"{}-2"'.format(
+            hashlib.md5(bytes.fromhex(etag1.strip('"')) + bytes.fromhex(etag2.strip('"'))).hexdigest()
+        )
+        old_etag = '"{}"'.format(hashlib.md5(b"x" * 1536).hexdigest())
+
+        def nosuch_resp():
+            return _FakeResponse(404, "<Error><Code>NoSuchUpload</Code><Message>expired</Message></Error>", method="POST")
+
+        def head_resp(etag, size=1536):
+            return _FakeResponse(200, b"", headers={"Content-Length": str(size), "ETag": etag}, method="HEAD")
+
+        # 1. First-attempt NoSuchUpload must fail even if an existing same-size object is present.
+        with patch.object(driver._session(), "request", side_effect=[nosuch_resp(), head_resp(expected_etag)]):
+            with self.assertRaises(S3Error) as caught:
+                driver._complete_upload("obj.bin", "up-1", parts, 1536, cancel=None)
+            self.assertEqual(caught.exception.code, "NoSuchUpload")
+
+        # 2. Retried NoSuchUpload with an unrelated pre-existing same-size object (ETag mismatch) must fail.
+        with patch.object(S3Driver, "_pause"), patch.object(
+            driver._session(), "request",
+            side_effect=[_FakeResponse(502, b"", method="POST"), nosuch_resp(), head_resp(old_etag)],
+        ):
+            with self.assertRaises(S3Error) as caught:
+                driver._complete_upload("obj.bin", "up-2", parts, 1536, cancel=None)
+            self.assertEqual(caught.exception.code, "NoSuchUpload")
+
+        # 3. Retried NoSuchUpload whose HEAD matches both size and multipart ETag confirms commit.
+        with patch.object(S3Driver, "_pause"), patch.object(
+            driver._session(), "request",
+            side_effect=[_FakeResponse(502, b"", method="POST"), nosuch_resp(), head_resp(expected_etag)],
+        ):
+            driver._complete_upload("obj.bin", "up-3", parts, 1536, cancel=None)
+
+        driver.close()
 
 
 class S3StorageIntegrationTests(unittest.TestCase):

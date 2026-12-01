@@ -220,6 +220,14 @@ test('resolveOnlinePollAction handles restarting and already-restarted idle proc
     { action: 'wait_restart', receiptId: 'abc', alreadyRestarted: true },
   );
   assert.deepEqual(
+    resolveOnlinePollAction({ id: null, phase: 'idle', message: '' }, 'abc', 'android'),
+    { action: 'idle', message: '' },
+  );
+  assert.deepEqual(
+    resolveOnlinePollAction({ id: 'abc', phase: 'restarting', message: '' }, 'abc', 'android'),
+    { action: 'idle', message: '' },
+  );
+  assert.deepEqual(
     resolveOnlinePollAction({ id: null, phase: 'idle', message: '' }, null),
     { action: 'idle', message: '' },
   );

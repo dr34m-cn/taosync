@@ -2115,6 +2115,83 @@ class AndroidUpdaterBridgeTest(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_reflective_installer_converts_java_string_and_does_not_retry_java_errors(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        files_dir = root / 'files'
+        app_dir = files_dir / 'app'
+        app_dir.mkdir(parents=True)
+        env = {'ANDROID_PRIVATE': str(files_dir), 'ANDROID_ARGUMENT': str(app_dir)}
+        apk = androidUpdater.staged_apk_path(env=env)
+        apk.parent.mkdir(parents=True, exist_ok=True)
+        apk.write_bytes(release_archive('zip', ('AndroidManifest.xml', b'manifest')))
+
+        class FakeJavaObjectString:
+            def __init__(self, text):
+                self._text = text
+
+            def toString(self):
+                return self._text
+
+            def __eq__(self, other):
+                return False
+
+            def __repr__(self):
+                return '<java.lang.Object>'
+
+        class FakeJvmException(Exception):
+            classname = 'java.lang.reflect.InvocationTargetException'
+
+        invoke_calls = []
+
+        class WrappingMethod:
+            def __init__(self, mode):
+                self._mode = mode
+
+            def invoke(self, target, *args):
+                invoke_calls.append((self._mode, args))
+                if self._mode == 'signature_fallback':
+                    if len(args) > 1:
+                        raise TypeError('expected 2 arguments, got 5')
+                    return FakeJavaObjectString('permission_required')
+                if self._mode == 'java_error':
+                    raise FakeJvmException('JVM exception occurred: java.lang.SecurityException')
+                return FakeJavaObjectString(self._mode)
+
+        class FakeClass:
+            def __init__(self, mode):
+                self._mode = mode
+
+            def getMethod(self, name, param_types):
+                return WrappingMethod(self._mode)
+
+        # 1. JavaObject return value from Method.invoke is converted to Python str so
+        # 'failed' without state file does not wait 4s and misreport 'prompted'.
+        failed_installer = androidUpdater._ReflectiveApkInstaller(
+            FakeClass('failed'), 'Context', 'String', caster=lambda _cls, obj: obj
+        )
+        self.assertEqual(failed_installer.installApk('act', str(apk), 'req-f', 'state'), 'failed')
+        with patch.object(androidUpdater, '_resolve_android_bridge', return_value=('act', None, failed_installer)), \
+                patch.object(androidUpdater, 'INSTALL_RESULT_WAIT_TIMEOUT', 0.05):
+            outcome = await androidUpdater.trigger_install(apk, 'req-fail', env=env)
+        self.assertEqual(outcome['status'], 'failed')
+
+        # 2. Signature TypeError falls back to list(args) and still converts JavaObject to str.
+        invoke_calls.clear()
+        fallback_installer = androidUpdater._ReflectiveApkInstaller(
+            FakeClass('signature_fallback'), 'Context', 'String', caster=lambda _cls, obj: obj
+        )
+        self.assertEqual(fallback_installer.installApk('act', str(apk), 'req-p', 'state'), 'permission_required')
+        self.assertEqual(len(invoke_calls), 2)
+
+        # 3. Real JVM InvocationTargetException must NOT invoke installApk a second time.
+        invoke_calls.clear()
+        error_installer = androidUpdater._ReflectiveApkInstaller(
+            FakeClass('java_error'), 'Context', 'String', caster=lambda _cls, obj: obj
+        )
+        with self.assertRaises(FakeJvmException):
+            error_installer.installApk('act', str(apk), 'req-e', 'state')
+        self.assertEqual(len(invoke_calls), 1)
+
 
 class VersionComparisonTest(unittest.TestCase):
     def test_compare_stable_and_dev_versions(self):

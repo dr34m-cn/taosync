@@ -196,6 +196,13 @@ async function waitForStart(id, { alreadyRestarted = false } = {}) {
   while (!signal.aborted && Date.now() < deadline) {
     try {
       info.value = await status();
+      if (info.value?.mode === 'android' || !info.value?.supported) {
+        sessionStorage.removeItem(receiptKey);
+        phase.value = 'idle';
+        message.value = '';
+        if (onlineSupported.value) loadReleases();
+        return;
+      }
       const result = info.value.result;
       if (result?.id === id && ['started', 'rollback'].includes(result.status)) {
         sessionStorage.removeItem(receiptKey);
@@ -230,7 +237,7 @@ async function pollOnlineUpdate(activeId) {
     try {
       const current = await fetchOnlineState();
       consecutiveNetworkErrors = 0;
-      const decision = resolveOnlinePollAction(current, activeId);
+      const decision = resolveOnlinePollAction(current, activeId, isAndroidMode.value ? 'android' : 'executable');
       onlineState.value = current;
       if (decision.action === 'wait_restart') {
         if (decision.receiptId) {
@@ -253,6 +260,12 @@ async function pollOnlineUpdate(activeId) {
       if (decision.action === 'cancelled' || decision.action === 'idle') {
         phase.value = 'idle';
         message.value = decision.message || '';
+        if (decision.action === 'idle' && isAndroidMode.value) {
+          try {
+            info.value = await status();
+          } catch { /* Keep current info if status refresh fails transiently. */ }
+          loadReleases();
+        }
         return;
       }
     } catch (error) {
