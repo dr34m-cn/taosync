@@ -242,6 +242,45 @@
         "publishedAt": "2026-11-22T06:01:10Z"
       },
       {
+        "version": "v0.5.4-dev-test-build1",
+        "channel": "dev",
+        "assets": {
+          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.4-dev-test-build1-android-debug.apk",
+          "linux-StaticX-amd64": "taoSync-v0.5.4-dev-test-build1-linux-StaticX-amd64.zip",
+          "linux-amd64": "taoSync-v0.5.4-dev-test-build1-linux-amd64.tar.gz"
+        },
+        "sources": [
+          {
+            "id": "r2",
+            "name": "Cloudflare R2",
+            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/dev/{version}/{filename}",
+            "labels": {
+              "zh-CN": "Cloudflare R2",
+              "en": "Cloudflare R2"
+            }
+          },
+          {
+            "id": "cnb",
+            "name": "CNB",
+            "urlTemplate": "https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}",
+            "labels": {
+              "zh-CN": "CNB 国内源",
+              "en": "CNB China Mirror"
+            }
+          },
+          {
+            "id": "esa",
+            "name": "Alibaba Cloud ESA",
+            "urlTemplate": "https://tao-release.dr34m.cn/taosync-release/dev/{version}/{filename}",
+            "labels": {
+              "zh-CN": "阿里云 ESA",
+              "en": "Alibaba Cloud ESA"
+            }
+          }
+        ],
+        "publishedAt": "2026-12-01T10:02:13Z"
+      },
+      {
         "version": "v0.5.4-dev-test-build0",
         "channel": "dev",
         "assets": {
@@ -279,45 +318,6 @@
           }
         ],
         "publishedAt": "2026-12-01T09:26:50Z"
-      },
-      {
-        "version": "v0.5.3-dev-test-build10",
-        "channel": "dev",
-        "assets": {
-          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.3-dev-test-build10-android-debug.apk",
-          "linux-StaticX-amd64": "taoSync-v0.5.3-dev-test-build10-linux-StaticX-amd64.zip",
-          "linux-amd64": "taoSync-v0.5.3-dev-test-build10-linux-amd64.tar.gz"
-        },
-        "sources": [
-          {
-            "id": "r2",
-            "name": "Cloudflare R2",
-            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/dev/{version}/{filename}",
-            "labels": {
-              "zh-CN": "Cloudflare R2",
-              "en": "Cloudflare R2"
-            }
-          },
-          {
-            "id": "cnb",
-            "name": "CNB",
-            "urlTemplate": "https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}",
-            "labels": {
-              "zh-CN": "CNB 国内源",
-              "en": "CNB China Mirror"
-            }
-          },
-          {
-            "id": "esa",
-            "name": "Alibaba Cloud ESA",
-            "urlTemplate": "https://tao-release.dr34m.cn/taosync-release/dev/{version}/{filename}",
-            "labels": {
-              "zh-CN": "阿里云 ESA",
-              "en": "Alibaba Cloud ESA"
-            }
-          }
-        ],
-        "publishedAt": "2026-11-30T11:00:33Z"
       }
     ],
     "sources": {
