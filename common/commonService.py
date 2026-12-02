@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import sys
 
 from common.LNG import G
 from common.config import getConfig
@@ -22,9 +23,12 @@ def setLogger(cusLevel=None):
     log_file = 'data/log/sys_%s.log' % (datetime.datetime.strftime(datetime.datetime.now(), '%Y-%m-%d'))
     stream_handlers = [h for h in logger.handlers if getattr(h, '_taosync_stream_handler', False)]
     file_handlers = [h for h in logger.handlers if getattr(h, '_taosync_file_handler', False)]
-    if not stream_handlers:
+    if not stream_handlers and not getattr(sys.stderr, '_taosync_log_sink', False):
         # Preserve external handlers (such as the desktop GUI memory log handler),
         # while replacing a bare default handler if nothing has been configured yet.
+        # In console=False desktop builds where sys.stderr is already bridged into
+        # the GUI log buffer, avoid adding a StreamHandler that would duplicate
+        # every warning/error line back into that same buffer as ERROR.
         unmanaged = [h for h in logger.handlers if not getattr(h, '_taosync_external_handler', False)]
         if len(unmanaged) == 1 and not file_handlers:
             logger.removeHandler(unmanaged[0])
@@ -34,7 +38,7 @@ def setLogger(cusLevel=None):
         handlerStream.setFormatter(formatter)
         handlerStream._taosync_stream_handler = True
         logger.addHandler(handlerStream)
-    else:
+    elif stream_handlers:
         for handler in stream_handlers:
             handler.setLevel(consoleLevel)
     for old_file in file_handlers:

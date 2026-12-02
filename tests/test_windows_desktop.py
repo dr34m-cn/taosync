@@ -143,6 +143,20 @@ class DesktopConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             desktopConfig.save_desktop_prefs({'theme': 'neon'}, str(self.cfg_path))
 
+    def test_get_config_handles_desktop_only_config_ini_without_tao_section(self):
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                desktopConfig.save_desktop_prefs({'theme': 'dark', 'close_to_tray': False})
+                with patch.object(config, 'sysConfig', None), \
+                        self.assertNoLogs(logging.getLogger(), level='ERROR'):
+                    loaded = config.getConfig()
+                self.assertEqual(loaded['server']['port'], desktopConfig.SERVER_DEFAULTS['port'])
+                self.assertEqual(loaded['server']['password'], config.DEFAULT_PASSWORD)
+            finally:
+                os.chdir(orig_cwd)
+
 
 class WindowsAutostartTest(unittest.TestCase):
     def test_enable_disable_minimized_and_path_mismatch(self):
@@ -234,6 +248,47 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
                 root_logger.setLevel(original_level)
                 os.chdir(original_cwd)
 
+    def test_consoleless_desktop_logger_does_not_duplicate_warnings_via_null_stderr(self):
+        root_logger = logging.getLogger()
+        original_handlers = list(root_logger.handlers)
+        original_level = root_logger.level
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                os.makedirs('data/log', exist_ok=True)
+                root_logger.handlers.clear()
+                buf = windowsDesktopApp.DesktopLogBuffer()
+                ext = windowsDesktopApp.DesktopLogHandler(buf)
+                root_logger.addHandler(ext)
+                with patch.object(sys, 'stdout', None), \
+                        patch.object(sys, 'stderr', None):
+                    windowsDesktopApp.install_stdio_guards(buf)
+                    with patch.object(commonService, 'getConfig', return_value={'server': {'log_level': 1, 'console_level': 2}}):
+                        commonService.setLogger()
+                    stream_handlers = [h for h in root_logger.handlers if getattr(h, '_taosync_stream_handler', False)]
+                    self.assertEqual(stream_handlers, [])
+                    root_logger.warning('single warning entry')
+                    root_logger.critical('single critical entry')
+                    entries, _seq = buf.since(0)
+                    matching = [(lvl, msg) for _s, _ts, _no, lvl, msg in entries if 'single ' in msg]
+                    self.assertEqual(matching, [
+                        ('WARNING', 'single warning entry'),
+                        ('CRITICAL', 'single critical entry'),
+                    ])
+            finally:
+                for handler in list(root_logger.handlers):
+                    root_logger.removeHandler(handler)
+                    if handler not in original_handlers:
+                        try:
+                            handler.close()
+                        except Exception:
+                            pass
+                for handler in original_handlers:
+                    root_logger.addHandler(handler)
+                root_logger.setLevel(original_level)
+                os.chdir(original_cwd)
+
     def test_reset_primary_password_supports_random_and_custom(self):
         fake_user = {'id': 1, 'userName': 'admin'}
         stored = []
@@ -267,6 +322,9 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
         en_desktop = {k for k in en if k.startswith('desktop_')}
         self.assertGreater(len(zh_desktop), 50)
         self.assertEqual(zh_desktop, en_desktop)
+        self.assertNotIn('desktop_version_label', zh_desktop)
+        self.assertNotIn('desktop_target_label', zh_desktop)
+        self.assertIn('desktop_source_restart_only_notice', zh_desktop)
 
     def test_toggle_switch_toggles_and_respects_disabled_state(self):
         import tkinter as tk
@@ -367,6 +425,193 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
                     self.assertEqual(int(app._config_scroll_wrap.grid_info()['row']), 1)
                     for btn in (app.btn_cfg_reload, app.btn_cfg_save, app.btn_cfg_save_restart):
                         self.assertEqual(btn.master.master, app._config_action_bar)
+                    root.update()
+        finally:
+            if app is not None:
+                root_logger.removeHandler(app.log_handler)
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+    def test_backend_runner_reports_db_ready_accurately_on_error(self):
+        # Failure during onStart.init -> db_ready must be False.
+        events_init_fail = []
+        runner_fail = windowsDesktopApp.DesktopBackendRunner(
+            frontend_path='/tmp/front',
+            on_event=lambda kind, payload: events_init_fail.append((kind, payload)),
+        )
+        with patch.object(windowsDesktopApp.onStart, 'init', side_effect=RuntimeError('db init failed')), \
+                patch.object(desktopConfig, 'load_server_settings', return_value={'values': {'port': 8023}}):
+            runner_fail._run_thread()
+        self.assertEqual(len(events_init_fail), 1)
+        self.assertEqual(events_init_fail[0][0], 'server_error')
+        self.assertFalse(events_init_fail[0][1]['db_ready'])
+
+        # Failure after onStart.init (e.g. port bind error) -> db_ready must be True.
+        events_listen_fail = []
+        runner_listen = windowsDesktopApp.DesktopBackendRunner(
+            frontend_path='/tmp/front',
+            on_event=lambda kind, payload: events_listen_fail.append((kind, payload)),
+        )
+        fake_app = Mock()
+        fake_app.listen.side_effect = OSError('port in use')
+        with patch.object(windowsDesktopApp.onStart, 'init', return_value={'generated_password': None}), \
+                patch.object(windowsDesktopApp, 'getConfig', return_value={'server': {'port': 8023}}), \
+                patch.object(windowsDesktopApp.server_main, 'make_app', return_value=fake_app):
+            runner_listen._run_thread()
+        self.assertEqual(len(events_listen_fail), 1)
+        self.assertEqual(events_listen_fail[0][0], 'server_error')
+        self.assertTrue(events_listen_fail[0][1]['db_ready'])
+
+    def test_desktop_shell_ux_and_state_guards(self):
+        import tkinter as tk
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest('Tk display is unavailable in headless environment')
+        root.withdraw()
+
+        root_logger = logging.getLogger()
+        app = None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                app_dir = Path(tmp)
+                frontend_dir = app_dir / 'front'
+                frontend_dir.mkdir()
+                disk_cfg = {
+                    'values': dict(desktopConfig.SERVER_DEFAULTS),
+                    'running': dict(desktopConfig.SERVER_DEFAULTS),
+                    'pending_restart': False,
+                }
+                autostart_state = {
+                    'supported': True,
+                    'enabled': True,
+                    'registered': True,
+                    'path_mismatch': False,
+                    'minimized': False,
+                    'expected_exe': r'C:\TaoSync\taoSync.exe',
+                    'registered_exe': r'C:\TaoSync\taoSync.exe',
+                }
+                saved_prefs_calls = []
+
+                def fake_save_prefs(updates):
+                    saved_prefs_calls.append(dict(updates))
+                    merged = {'close_to_tray': True, 'start_minimized': True, 'theme': 'light'}
+                    merged.update(updates)
+                    return merged
+
+                with patch.object(desktopConfig, 'load_desktop_prefs', return_value={'close_to_tray': True, 'start_minimized': True, 'theme': 'light'}), \
+                        patch.object(desktopConfig, 'save_desktop_prefs', side_effect=fake_save_prefs), \
+                        patch.object(desktopConfig, 'load_server_settings', side_effect=lambda: {
+                            'values': dict(disk_cfg['values']),
+                            'running': dict(disk_cfg['running']),
+                            'pending_restart': disk_cfg['pending_restart'],
+                        }), \
+                        patch.object(desktopConfig, 'read_https_info', return_value={'enabled': False, 'port': 8025}), \
+                        patch.object(windowsAutostart, 'get_autostart_status', side_effect=lambda: dict(autostart_state)), \
+                        patch.object(windowsDesktopApp.programUpdate, 'current_version', return_value='v0.5.5'), \
+                        patch.object(windowsDesktopApp.programUpdate, 'platform_target', return_value='windows-amd64-desktop'):
+                    app = windowsDesktopApp.WindowsDesktopApp(
+                        app_dir=app_dir,
+                        frontend_path=frontend_dir,
+                        start_minimized=True,
+                    )
+                    app.lang = 'en'
+                    app.root = root
+                    app._configure_window()
+                    app._configure_styles()
+                    app._build_ui()
+                    app._apply_texts()
+                    app._refresh_overview()
+                    app._reload_config_form(silent=True)
+
+                    # 2.3: Registry minimized=False overrides stale config.ini start_minimized=True.
+                    self.assertFalse(app.var_start_minimized.get())
+                    self.assertIn({'start_minimized': False}, saved_prefs_calls)
+
+                    # 2.8: Reset password disabled during startup and on db_ready=False error, enabled once db is ready.
+                    self.assertEqual(str(app.btn_reset_pwd.cget('state')), 'disabled')
+                    with patch.object(windowsDesktopApp.tk, 'Toplevel') as mock_top:
+                        app._open_reset_password_dialog()
+                        mock_top.assert_not_called()
+
+                    app._handle_event('server_error', {'error': 'db failed', 'port': 8023, 'db_ready': False})
+                    self.assertEqual(str(app.btn_reset_pwd.cget('state')), 'disabled')
+
+                    app._handle_event('server_error', {'error': 'port busy', 'port': 8023, 'db_ready': True})
+                    self.assertEqual(str(app.btn_reset_pwd.cget('state')), 'normal')
+
+                    # 2.7: First _show_window centers once when launched minimized; subsequent calls do not re-center.
+                    app._window_centered = False
+                    with patch.object(app, '_center_window', wraps=app._center_window) as mock_center:
+                        app._show_window()
+                        self.assertEqual(mock_center.call_count, 1)
+                        self.assertTrue(app._window_centered)
+                        app._show_window()
+                        self.assertEqual(mock_center.call_count, 1)
+
+                    # 2.5: Unsaved config edits survive tab switches and server_running; clean form still reloads.
+                    app._select_tab('config')
+                    port_var = app._cfg_vars['port'][1]
+                    port_var.set('9090')
+                    self.assertTrue(app._is_config_dirty())
+                    app._select_tab('logs')
+                    app._select_tab('config')
+                    self.assertEqual(port_var.get(), '9090')
+
+                    app._handle_event('server_running', {'port': 8023, 'https': {'enabled': False, 'port': 8025}})
+                    self.assertEqual(port_var.get(), '9090')
+                    self.assertEqual(str(app.btn_reset_pwd.cget('state')), 'normal')
+
+                    # Explicit Reload discards unsaved edits; once clean, tab switch reloads updated disk values.
+                    app._reload_config_form(silent=False)
+                    self.assertEqual(port_var.get(), '8023')
+                    self.assertFalse(app._is_config_dirty())
+                    disk_cfg['values']['port'] = 8024
+                    app._select_tab('overview')
+                    app._select_tab('config')
+                    self.assertEqual(port_var.get(), '8024')
+
+                    # 2.2: Source-mode restart button shows restart-only notice (without claiming config was saved).
+                    app.can_self_restart = False
+                    with patch.object(windowsDesktopApp.messagebox, 'showinfo') as mock_info:
+                        started = app._confirm_and_restart()
+                    self.assertFalse(started)
+                    self.assertEqual(
+                        mock_info.call_args.args[1],
+                        app._t('desktop_source_restart_only_notice'),
+                    )
+
+                    # Save & Restart in source mode still uses the config-saved source notice.
+                    with patch.object(
+                        desktopConfig,
+                        'save_server_settings',
+                        return_value={'settings': dict(disk_cfg['values']), 'restart_required': True},
+                    ):
+                        app._save_config(restart_after=True)
+                    self.assertEqual(
+                        app.lbl_cfg_feedback.cget('text'),
+                        app._t('desktop_source_restart_notice'),
+                    )
+
+                    # 2.6: Save & Restart when user declines busy confirmation still shows saved feedback.
+                    app.can_self_restart = True
+                    with patch.object(
+                        desktopConfig,
+                        'save_server_settings',
+                        return_value={'settings': dict(disk_cfg['values']), 'restart_required': True},
+                    ), patch.object(windowsDesktopApp.jobClient, 'hasRunningJobs', return_value=True), \
+                            patch.object(windowsDesktopApp.messagebox, 'askyesno', return_value=False):
+                        app._save_config(restart_after=True)
+                    self.assertEqual(
+                        app.lbl_cfg_feedback.cget('text'),
+                        app._t('desktop_config_saved_restart'),
+                    )
+
+                    # 2.8: update_restarting disables reset password again.
+                    app._handle_event('update_restarting', {})
+                    self.assertEqual(str(app.btn_reset_pwd.cget('state')), 'disabled')
                     root.update()
         finally:
             if app is not None:

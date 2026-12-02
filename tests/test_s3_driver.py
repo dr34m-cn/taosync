@@ -321,6 +321,28 @@ class S3DriverUnitTests(unittest.TestCase):
             signed["authorization"],
         )
 
+    def test_sign_v4_sends_accept_encoding_without_signing_it(self):
+        now = datetime.datetime(2026, 11, 30, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        signed = sign_v4(
+            "GET",
+            "bucket.oss-cn-hangzhou.aliyuncs.com",
+            "/bundle.js",
+            [],
+            {"Accept-Encoding": "identity", "Range": "bytes=0-15"},
+            EMPTY_SHA256,
+            "AK123",
+            "SK456",
+            "cn-hangzhou",
+            now=now,
+        )
+        self.assertEqual(signed["accept-encoding"], "identity")
+        self.assertEqual(signed["range"], "bytes=0-15")
+        self.assertIn(
+            "SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=",
+            signed["authorization"],
+        )
+        self.assertNotIn("accept-encoding", signed["authorization"])
+
     def test_all_supported_providers_defaults_and_validation(self):
         expected_providers = {
             "oss", "cos", "obs", "bos", "qiniu",
@@ -577,10 +599,12 @@ class S3DriverUnitTests(unittest.TestCase):
         raw_gzip = gzip.compress(b"taosync-compressed-object-" * 200)
         etag = '"{}"'.format(hashlib.md5(raw_gzip).hexdigest())
         seen_accept_encoding = []
+        seen_auth_headers = []
 
         class GzipS3Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 seen_accept_encoding.append(self.headers.get("Accept-Encoding"))
+                seen_auth_headers.append(self.headers.get("Authorization", ""))
                 range_hdr = self.headers.get("Range")
                 if range_hdr:
                     spec = range_hdr.split("=", 1)[1]
@@ -618,6 +642,10 @@ class S3DriverUnitTests(unittest.TestCase):
             self.assertEqual(out.getvalue(), raw_gzip)
             self.assertEqual(driver.read_range("/bundle.js", 5, 20), raw_gzip[5:25])
             self.assertEqual(seen_accept_encoding, ["identity", "identity"])
+            self.assertEqual(len(seen_auth_headers), 2)
+            for auth in seen_auth_headers:
+                self.assertIn("SignedHeaders=", auth)
+                self.assertNotIn("accept-encoding", auth)
             self.assertEqual(len(driver._session().cookies), 0)
         finally:
             driver.close()

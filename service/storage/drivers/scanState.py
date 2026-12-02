@@ -133,12 +133,17 @@ class ScanState:
             parent_path = parent_path or '/'
             self.child_folders.get(parent_path, {}).pop(name, None)
             entry_item = dict(item, name=name)
+            new_id = entry_item.get('file_id')
             for cache in (self.directories, self.observed):
                 value = cache.get(parent_path)
                 if value is not None:
+                    for old in value[1].get(name, ()):
+                        old_id = old.get('file_id')
+                        if old_id and old_id != new_id:
+                            self.download_urls.pop(old_id, None)
                     value[1][name] = [dict(entry_item)]
             removed = self.resolved_items.pop(path, None)
-            if removed and removed.get('file_id') and removed.get('file_id') != entry_item.get('file_id'):
+            if removed and removed.get('file_id') and removed.get('file_id') != new_id:
                 self.download_urls.pop(removed['file_id'], None)
             self.revision += 1
 

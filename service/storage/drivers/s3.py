@@ -73,6 +73,7 @@ MAX_GCP_SINGLE_COPY = 5 * 1024 ** 4
 MIN_COPY_PART = 512 * MIB
 DELETE_BATCH = 1000
 RETRY_STATUS = frozenset((500, 502, 503, 504))
+UNSIGNED_HEADERS = frozenset(("accept-encoding",))
 RETRIES = 3
 TIMEOUT = (15, 120)
 POOL_CONNECTIONS = 16
@@ -181,15 +182,17 @@ def sign_v4(method, host, canonical_uri, query, headers, payload_hash,
             access_key, secret_key, region, now=None):
     """Return request headers carrying an AWS Signature Version 4.
 
-    ``canonical_uri`` must already be URI-encoded. Every supplied header is
-    signed together with host, x-amz-date and x-amz-content-sha256.
+    ``canonical_uri`` must already be URI-encoded. Every supplied header (except
+    hop-by-hop/proxy-mutable headers in ``UNSIGNED_HEADERS`` such as
+    ``accept-encoding``) is signed together with host, x-amz-date and
+    x-amz-content-sha256.
     """
     now = now or datetime.datetime.now(datetime.timezone.utc)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     date = amz_date[:8]
     signed = {str(key).lower(): " ".join(str(value).strip().split()) for key, value in headers.items()}
     signed.update({"host": host, "x-amz-date": amz_date, "x-amz-content-sha256": payload_hash})
-    names = sorted(signed)
+    names = sorted(name for name in signed if name not in UNSIGNED_HEADERS)
     canonical_headers = "".join("{}:{}\n".format(name, signed[name]) for name in names)
     signed_headers = ";".join(names)
     request = "\n".join((method, canonical_uri, canonical_query(query), canonical_headers,

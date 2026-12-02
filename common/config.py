@@ -73,23 +73,24 @@ def getConfig():
                 logging.getLogger().error(f'环境变量读取失败_/_Invalid environment setting: {envKey}')
         if os.path.exists('data/config.ini'):
             try:
-                cfg = configparser.ConfigParser()
+                cfg = configparser.ConfigParser(interpolation=None)
                 cfg.read('data/config.ini', encoding='utf8')
-                tao = cfg['tao']
-                if 'password' in tao:
-                    password = tao.get('password', raw=True)
-                for keyItem in sCfg:
-                    option = keyItem
-                    if keyItem == 'timeout' and 'task_timeout' in tao:
-                        option = 'task_timeout'
-                    elif keyItem == 'source_full_scan_days' and keyItem not in tao:
-                        option = 'source_full_scan_hours'
-                    if option in tao:
-                        try:
-                            value = readValue(keyItem, tao.get(option, raw=True))
-                            sCfg[keyItem] = value / 24 if option == 'source_full_scan_hours' else value
-                        except (TypeError, ValueError):
-                            logging.getLogger().error(f'配置项读取失败_/_Invalid config setting: {option}')
+                if cfg.has_section('tao'):
+                    tao = cfg['tao']
+                    if 'password' in tao:
+                        password = tao.get('password', raw=True)
+                    for keyItem in sCfg:
+                        option = keyItem
+                        if keyItem == 'timeout' and 'task_timeout' in tao:
+                            option = 'task_timeout'
+                        elif keyItem == 'source_full_scan_days' and keyItem not in tao:
+                            option = 'source_full_scan_hours'
+                        if option in tao:
+                            try:
+                                value = readValue(keyItem, tao.get(option, raw=True))
+                                sCfg[keyItem] = value / 24 if option == 'source_full_scan_hours' else value
+                            except (TypeError, ValueError):
+                                logging.getLogger().error(f'配置项读取失败_/_Invalid config setting: {option}')
             except Exception as e:
                 logger = logging.getLogger()
                 error_type = type(e).__name__

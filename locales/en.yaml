@@ -218,8 +218,6 @@ desktop_status_running: Running
 desktop_status_restarting: Restarting…
 desktop_status_error: Start Failed
 desktop_service_section: Service Status & Access
-desktop_version_label: Version
-desktop_target_label: Target
 desktop_web_url_label: Web Address
 desktop_https_url_label: HTTPS Address
 desktop_data_dir_label: Data Folder
@@ -309,3 +307,4 @@ desktop_confirm_restart_busy: Sync jobs are currently running. Restarting will i
 desktop_confirm_exit: Are you sure you want to exit TaoSync? Background synchronization will stop.
 desktop_confirm_exit_busy: Sync jobs are currently running. Exiting will interrupt active jobs. Continue?
 desktop_source_restart_notice: Running from source; configuration saved. Please restart the process manually for restart-required settings to take effect.
+desktop_source_restart_only_notice: Running from source; automatic restart is unavailable. Please restart the process manually.

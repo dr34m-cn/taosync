@@ -218,8 +218,6 @@ desktop_status_running: 运行中
 desktop_status_restarting: 重启中…
 desktop_status_error: 启动失败
 desktop_service_section: 服务状态与入口
-desktop_version_label: 当前版本
-desktop_target_label: 构建架构
 desktop_web_url_label: Web 访问地址
 desktop_https_url_label: HTTPS 访问地址
 desktop_data_dir_label: 数据目录
@@ -309,3 +307,4 @@ desktop_confirm_restart_busy: 当前有同步任务正在运行，重启将会�
 desktop_confirm_exit: 确定要退出 TaoSync 吗？退出后后台同步服务将停止运行。
 desktop_confirm_exit_busy: 当前有同步任务正在运行，退出将会中断进行中的任务，确定要继续吗？
 desktop_source_restart_notice: 当前为源码运行模式，配置已保存，请手动重新启动程序使新配置生效。
+desktop_source_restart_only_notice: 当前为源码运行模式，不支持自动重启服务，请手动重新启动程序。

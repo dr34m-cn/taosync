@@ -60,6 +60,38 @@ test("demo engine returns rich localized read-only datasets", () => {
   });
   assert.equal(mountsRes.code, 200);
   assert.equal(mountsRes.data.length, 6);
+  const aliyunMount = mountsRes.data.find((m) => m.driverType === "aliyun");
+  assert.equal(aliyunMount.secretState.refresh_token, true);
+  assert.equal(aliyunMount.secretState.refresh_proof, true);
+  const s3Mount = mountsRes.data.find((m) => m.driverType === "s3");
+  assert.equal(s3Mount.config.provider, "r2");
+  assert.equal(s3Mount.config.force_path_style, true);
+
+  const localBrowseRes = engine.handleRequest({
+    method: "get",
+    url: "/storage",
+    params: { action: "localBrowse", path: "/volume1" },
+  });
+  assert.equal(localBrowseRes.code, 200);
+  assert.ok(localBrowseRes.data.roots.every((r) => r && typeof r.path === "string" && typeof r.name === "string"));
+
+  const smbDiscoverRes = engine.handleRequest({
+    method: "get",
+    url: "/storage",
+    params: { action: "smbDiscover" },
+  });
+  assert.equal(smbDiscoverRes.code, 200);
+  assert.ok(smbDiscoverRes.data.length > 0);
+  assert.ok(smbDiscoverRes.data.every((d) => typeof d.address === "string" && d.address.length > 0));
+
+  const aliyunBrowseRes = engine.handleRequest({
+    method: "post",
+    url: "/storage",
+    data: { action: "aliyunBrowse", engineId: 1, parentId: "root" },
+  });
+  assert.equal(aliyunBrowseRes.code, 200);
+  assert.ok(Array.isArray(aliyunBrowseRes.data.directories));
+  assert.ok(aliyunBrowseRes.data.directories.every((d) => typeof d.id === "string" && typeof d.name === "string"));
 
   const treeRes = engine.handleRequest({
     method: "get",
@@ -88,6 +120,10 @@ test("demo engine returns rich localized read-only datasets", () => {
   const updateInfo = engine.handleRequest({ method: "get", url: "/svr/settings/update" });
   assert.equal(updateInfo.code, 200);
   assert.equal(updateInfo.data.version, "v0.5.4");
+
+  const updateReleases = engine.handleRequest({ method: "get", url: "/svr/settings/update/releases" });
+  assert.equal(updateReleases.code, 200);
+  assert.equal(updateReleases.data.versions[0].sources[0].labels["zh-CN"], "Cloudflare R2");
 });
 
 test("demo engine blocks all edit and configuration write requests cleanly", () => {
@@ -287,4 +323,73 @@ test("demo axios adapter returns axios-compatible JSON responses", async () => {
   assert.equal(response.status, 200);
   assert.equal(response.data.code, 200);
   assert.equal(response.data.data.userName, "demo");
+});
+
+test("demo engine simulates successful sftpTest and s3Test connection probes", () => {
+  const engine = createDemoEngine({
+    now: () => 1796123456000,
+    enableTimers: false,
+  });
+
+  const sftpRes = engine.handleRequest({
+    method: "post",
+    url: "/storage",
+    data: {
+      action: "sftpTest",
+      engineId: 1,
+      mountId: 105,
+      config: {
+        host: "10.0.12.8",
+        port: 22,
+        username: "backup",
+        root_path: "/srv/backups/",
+        host_key_fingerprint: "",
+      },
+    },
+  });
+  assert.equal(sftpRes.code, 200);
+  assert.equal(sftpRes.data.rootPath, "/srv/backups");
+  assert.equal(sftpRes.data.fingerprint, "SHA256:demoFingerprint9xQ2mK7vL3nP8wR1tY5uZ");
+  assert.ok(Array.isArray(sftpRes.data.directories));
+  assert.equal(sftpRes.data.directories[0].path, "/srv/backups");
+  assert.ok(sftpRes.data.directories.some((dir) => dir.path === "/srv/backups/daily"));
+
+  const sftpRootRes = engine.handleRequest({
+    method: "post",
+    url: "/storage",
+    data: {
+      action: "sftpTest",
+      engineId: 1,
+      config: {
+        host: "10.0.12.9",
+        username: "ops",
+        root_path: "/",
+        host_key_fingerprint: "SHA256:customFingerprint123",
+      },
+    },
+  });
+  assert.equal(sftpRootRes.code, 200);
+  assert.equal(sftpRootRes.data.rootPath, "/");
+  assert.equal(sftpRootRes.data.fingerprint, "SHA256:customFingerprint123");
+  assert.equal(sftpRootRes.data.directories[0].name, "/");
+  assert.equal(sftpRootRes.data.directories[1].path, "/daily");
+
+  const s3Res = engine.handleRequest({
+    method: "post",
+    url: "/storage",
+    data: {
+      action: "s3Test",
+      engineId: 1,
+      mountId: 104,
+      config: {
+        provider: "r2",
+        endpoint: "https://demo-account.r2.cloudflarestorage.com",
+        bucket: "taosync-archive",
+        root_path: "/backup/",
+      },
+    },
+  });
+  assert.equal(s3Res.code, 200);
+  assert.equal(s3Res.data.rootPath, "/backup");
+  assert.equal(s3Res.data.endpoint, "https://demo-account.r2.cloudflarestorage.com");
 });

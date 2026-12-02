@@ -645,7 +645,7 @@ class AliyunToAliyunSyncTests(unittest.TestCase):
             self.assertEqual(info['state'], 2, info['error'])
             self.assertIs(info['rapidUpload'], False)
 
-        self.assertEqual(self._endpoints(self.driver_a1), ['copy', 'copy'])
+        self.assertEqual(self._endpoints(self.driver_a1), ['copy', 'search', 'copy', 'search'])
         dst_sub_id = self.cloud.drives['drive-a'][dst_folder['file_id']][0]['file_id']
         self.assertEqual([item['name'] for item in self.cloud.drives['drive-a'][dst_sub_id]], ['one.bin', 'two.bin'])
         self.assertIsNotNone(self.client.scan_states[1].get('/dst/sub'))
@@ -703,7 +703,7 @@ class AliyunToAliyunSyncTests(unittest.TestCase):
         info = self._run_copy('/A/src', '/A2/dst', 'video.mp4')
         self.assertEqual(info['state'], 2, info['error'])
         self.assertEqual(self._endpoints(self.driver_a1), ['copy'])
-        self.assertEqual(self._endpoints(self.driver_a2), [])
+        self.assertEqual(self._endpoints(self.driver_a2), ['search'])
         self.driver_a1.session.get.assert_not_called()
         self.driver_a2.session.put.assert_not_called()
         self.assertIsNotNone(self.client.scan_states[2].lookup('/dst', 'video.mp4'))
@@ -964,3 +964,59 @@ class AliyunToAliyunSyncTests(unittest.TestCase):
         self.client.deleteFile('/A/src', ['dup.bin'])
         self.assertIn('list', self._endpoints(self.driver_a1))
         self.assertEqual([item['file_id'] for item in self.cloud.drives['drive-a'][src['file_id']]], ['src-old'])
+
+    def test_same_mount_copy_cleans_post_scan_external_file_and_rolls_back_folder_conflict(self):
+        src = self.cloud.add_folder('drive-a', 'root', 'src', 'src-id')
+        dst = self.cloud.add_folder('drive-a', 'root', 'dst', 'dst-id')
+        self.cloud.add_file('drive-a', src['file_id'], 'race.bin', b'from-src')
+        self.cloud.add_file('drive-a', src['file_id'], 'dirclash', b'from-src')
+
+        # Scan destination while empty so ScanState believes both targets are new files.
+        self.client.fileListApi('/A/src')
+        self.client.fileListApi('/A/dst')
+
+        # External actor creates a same-name file and a same-name folder after the scan.
+        self.cloud.add_file('drive-a', dst['file_id'], 'race.bin', b'external-old', file_id='ext-file')
+        self.cloud.add_folder('drive-a', dst['file_id'], 'dirclash', 'ext-folder')
+        self.driver_a1._request.reset_mock()
+
+        # Copying race.bin must detect and trash the post-scan external duplicate.
+        ok_info = self._run_copy('/A/src', '/A/dst', 'race.bin')
+        self.assertEqual(ok_info['state'], 2, ok_info['error'])
+        self.assertEqual(self._endpoints(self.driver_a1), ['copy', 'search', 'trash'])
+        race_items = [item for item in self.cloud.drives['drive-a'][dst['file_id']] if item['name'] == 'race.bin']
+        self.assertEqual(len(race_items), 1)
+        self.assertNotEqual(race_items[0]['file_id'], 'ext-file')
+        self.assertEqual(self.cloud.payloads[race_items[0]['file_id']], b'from-src')
+
+        # Copying dirclash must detect the post-scan external folder, roll back the new copy, and fail.
+        self.driver_a1._request.reset_mock()
+        fail_info = self._run_copy('/A/src', '/A/dst', 'dirclash')
+        self.assertEqual(fail_info['state'], 7)
+        self.assertEqual(self._endpoints(self.driver_a1), ['copy', 'search', 'delete'])
+        clash_items = [item for item in self.cloud.drives['drive-a'][dst['file_id']] if item['name'] == 'dirclash']
+        self.assertEqual(len(clash_items), 1)
+        self.assertEqual(clash_items[0]['file_id'], 'ext-folder')
+        self.assertEqual(clash_items[0]['type'], 'folder')
+
+    def test_scan_state_put_evicts_stale_download_urls_for_directories_and_observed(self):
+        state = ScanState()
+        dir_item = {'file_id': 'dir-1', 'name': 'd', 'type': 'folder'}
+        old_a = {'file_id': 'fid-old-a', 'name': 'a.bin', 'type': 'file', 'size': 1}
+        keep_b = {'file_id': 'fid-keep-b', 'name': 'b.bin', 'type': 'file', 'size': 2}
+        new_a = {'file_id': 'fid-new-a', 'name': 'a.bin', 'type': 'file', 'size': 3}
+
+        state.record('/d', dir_item, [old_a, keep_b], path_resolved=True)
+        state.remember_download_url('fid-old-a', 'https://example.test/old-a', ttl=300)
+        state.remember_download_url('fid-keep-b', 'https://example.test/keep-b', ttl=300)
+        state.put('/d/a.bin', new_a)
+        state.put('/d/b.bin', keep_b)
+        self.assertIsNone(state.get_download_url('fid-old-a'))
+        self.assertEqual(state.get_download_url('fid-keep-b'), 'https://example.test/keep-b')
+
+        obs_old = {'file_id': 'obs-old', 'name': 'x.bin', 'type': 'file', 'size': 1}
+        obs_new = {'file_id': 'obs-new', 'name': 'x.bin', 'type': 'file', 'size': 2}
+        state.record('/obs', {'file_id': 'obs-dir', 'name': 'obs', 'type': 'folder'}, [obs_old], path_resolved=False)
+        state.remember_download_url('obs-old', 'https://example.test/obs-old', ttl=300)
+        state.put('/obs/x.bin', obs_new)
+        self.assertIsNone(state.get_download_url('obs-old'))

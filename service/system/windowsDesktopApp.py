@@ -163,6 +163,7 @@ class _NullSafeStream:
     """Fallback stdout/stderr for console=False Windows builds where stdio is None."""
 
     encoding = 'utf-8'
+    _taosync_log_sink = True
 
     def __init__(self, buffer=None, level_no=logging.INFO, level_name='INFO'):
         self._buffer = buffer
@@ -510,6 +511,7 @@ class DesktopBackendRunner:
         self._https_listener = None
         self._http_port = None
         self._started = False
+        self._db_ready = False
 
     def start(self):
         self._thread = threading.Thread(target=self._run_thread, name='taosync-server', daemon=True)
@@ -562,7 +564,11 @@ class DesktopBackendRunner:
                     fallback_port = desktopConfig.load_server_settings()['values']['port']
                 except Exception:
                     fallback_port = desktopConfig.SERVER_DEFAULTS['port']
-            self._on_event('server_error', {'error': str(exc), 'port': fallback_port})
+            self._on_event('server_error', {
+                'error': str(exc),
+                'port': fallback_port,
+                'db_ready': self._db_ready,
+            })
 
     async def _serve(self):
         loop = asyncio.get_running_loop()
@@ -574,6 +580,7 @@ class DesktopBackendRunner:
                 stop_event.set()
 
         init_info = await asyncio.to_thread(onStart.init)
+        self._db_ready = True
         cfg = getConfig()
         server = cfg['server']
         self._http_port = int(server['port'])
@@ -644,6 +651,7 @@ class WindowsDesktopApp:
         self.target = programUpdate.platform_target()
         self.service_state = 'starting'
         self.service_error = ''
+        self.db_ready = False
         self.http_port = desktopConfig.load_server_settings()['values']['port']
         self.https_info = desktopConfig.read_https_info()
         self.generated_password = None
@@ -653,6 +661,7 @@ class WindowsDesktopApp:
         self._last_log_seq = 0
         self._log_min_level = 0
         self._tray_hint_shown = False
+        self._window_centered = False
         self._shutting_down = False
         self._pending_exit_code = None
 
@@ -669,11 +678,13 @@ class WindowsDesktopApp:
         self._tab_buttons = {}
         self._tab_indicators = {}
         self._cfg_vars = {}
+        self._cfg_loaded_snapshot = None
         self._cfg_feedback_error = False
         self._theme_bindings = []
         self._switch_bindings = []
         self._cfg_status_timer = None
         self._copy_url_timer = None
+        self._copy_init_pwd_timer = None
         self._copy_pwd_timer = None
 
     @staticmethod
@@ -760,6 +771,8 @@ class WindowsDesktopApp:
             on_exit=lambda: self._post_event('tray_exit', {}),
         )
         tray_ok = self.tray.start()
+        if not tray_ok:
+            self.tray = None
 
         if self.start_minimized and tray_ok:
             self.root.withdraw()
@@ -819,6 +832,7 @@ class WindowsDesktopApp:
         x = max(0, (screen_w - width) // 2)
         y = max(0, (screen_h - height) // 2 - 20)
         self.root.geometry(f'{width}x{height}+{x}+{y}')
+        self._window_centered = True
 
     def _configure_styles(self):
         c = self.theme
@@ -1763,7 +1777,7 @@ class WindowsDesktopApp:
                 self._tab_buttons[name].configure(fg=c['text_secondary'])
                 self._tab_indicators[name].configure(bg=c['surface'])
         if key == 'config' and reload_config:
-            self._reload_config_form(silent=True)
+            self._reload_config_if_clean()
 
     def _apply_texts(self):
         self.root.title(self._window_title())
@@ -1876,6 +1890,9 @@ class WindowsDesktopApp:
             pass
         self._apply_texts()
 
+    def _can_reset_password(self):
+        return bool(self.db_ready) and self.service_state not in ('starting', 'restarting')
+
     def _refresh_status_badge(self):
         c = self.theme
         if self.service_state == 'running':
@@ -1888,6 +1905,7 @@ class WindowsDesktopApp:
             bg, fg, key = c['warning_soft'], c['warning'], 'desktop_status_starting'
         self.lbl_status_pill.configure(text=f'●  {self._t(key)}', bg=bg, fg=fg)
         self.btn_open_web.configure(state='normal' if self.service_state == 'running' else 'disabled')
+        self.btn_reset_pwd.configure(state='normal' if self._can_reset_password() else 'disabled')
         if self.tray is not None:
             self.tray.update_tooltip(self._tray_tooltip())
 
@@ -1945,6 +1963,13 @@ class WindowsDesktopApp:
         self.chk_autostart.configure(state='normal')
         self.var_autostart.set(bool(status['enabled']))
         if status['enabled']:
+            reg_minimized = bool(status['minimized'])
+            if bool(self.var_start_minimized.get()) != reg_minimized:
+                self.var_start_minimized.set(reg_minimized)
+                try:
+                    self.prefs = desktopConfig.save_desktop_prefs({'start_minimized': reg_minimized})
+                except Exception:
+                    self.prefs['start_minimized'] = reg_minimized
             self.lbl_autostart_hint.configure(
                 text=self._t('desktop_autostart_enabled_hint', path=status['expected_exe'])
             )
@@ -2032,7 +2057,12 @@ class WindowsDesktopApp:
             return
         self._copy_to_clipboard(self.generated_password)
         self.btn_copy_init_pwd.configure(text=self._t('desktop_copied'))
-        self.root.after(1800, lambda: self.btn_copy_init_pwd.configure(text=self._t('desktop_reset_pwd_copy')))
+        if self._copy_init_pwd_timer is not None:
+            self.root.after_cancel(self._copy_init_pwd_timer)
+        self._copy_init_pwd_timer = self.root.after(
+            1800,
+            lambda: self.btn_copy_init_pwd.configure(text=self._t('desktop_reset_pwd_copy')),
+        )
 
     def _hide_initial_password(self):
         self.generated_password = None
@@ -2055,6 +2085,8 @@ class WindowsDesktopApp:
         self._refresh_banners()
 
     def _open_reset_password_dialog(self):
+        if not self._can_reset_password():
+            return
         c = self.theme
         dialog = tk.Toplevel(self.root)
         dialog.title(self._t('desktop_reset_pwd_title'))
@@ -2136,11 +2168,13 @@ class WindowsDesktopApp:
         py = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_reqheight()) // 2
         dialog.geometry(f'+{max(0, px)}+{max(0, py)}')
 
-    def _reload_config_form(self, *, silent=False):
-        loaded = desktopConfig.load_server_settings()
-        values = loaded['values']
-        self.pending_restart = bool(loaded['pending_restart'])
+    def _snapshot_config_form(self):
+        return {key: var.get() for key, (_kind, var, _widget) in self._cfg_vars.items()}
+
+    def _apply_config_values(self, values):
         for key, (kind, var, _widget) in self._cfg_vars.items():
+            if key not in values:
+                continue
             val = values[key]
             if kind == 'combo':
                 var.set(LOG_LEVEL_LABELS.get(int(val), LOG_LEVEL_LABELS[1]))
@@ -2148,6 +2182,30 @@ class WindowsDesktopApp:
                 var.set(bool(val))
             else:
                 var.set(str(val))
+        self._cfg_loaded_snapshot = self._snapshot_config_form()
+
+    def _is_config_dirty(self):
+        if self._cfg_loaded_snapshot is None:
+            return False
+        return self._snapshot_config_form() != self._cfg_loaded_snapshot
+
+    def _reload_config_if_clean(self):
+        if self._is_config_dirty():
+            try:
+                loaded = desktopConfig.load_server_settings()
+                self.pending_restart = bool(loaded['pending_restart'])
+            except Exception:
+                pass
+            self._refresh_banners()
+            return False
+        self._reload_config_form(silent=True)
+        return True
+
+    def _reload_config_form(self, *, silent=False):
+        loaded = desktopConfig.load_server_settings()
+        values = loaded['values']
+        self.pending_restart = bool(loaded['pending_restart'])
+        self._apply_config_values(values)
         if not silent:
             self._set_config_feedback('', is_error=False)
         self._refresh_banners()
@@ -2182,6 +2240,11 @@ class WindowsDesktopApp:
             self._set_config_feedback(self._t('desktop_config_save_failed', error=str(exc)), is_error=True)
             return
 
+        if isinstance(result.get('settings'), dict):
+            self._apply_config_values(result['settings'])
+        else:
+            self._cfg_loaded_snapshot = self._snapshot_config_form()
+
         self.pending_restart = bool(result['restart_required'])
         self._refresh_banners()
 
@@ -2189,8 +2252,8 @@ class WindowsDesktopApp:
             if not self.can_self_restart:
                 self._set_config_feedback(self._t('desktop_source_restart_notice'), is_error=False)
                 return
-            self._confirm_and_restart(skip_idle_confirm=True)
-            return
+            if self._confirm_and_restart(skip_idle_confirm=True):
+                return
 
         if self.pending_restart:
             self._set_config_feedback(self._t('desktop_config_saved_restart'), is_error=False)
@@ -2272,16 +2335,18 @@ class WindowsDesktopApp:
         if kind == 'server_running':
             self.service_state = 'running'
             self.service_error = ''
+            self.db_ready = True
             self.http_port = int(payload['port'])
             self.https_info = payload.get('https') or desktopConfig.read_https_info()
             if payload.get('generated_password'):
                 self.generated_password = payload['generated_password']
                 self._show_window()
             self._refresh_overview()
-            self._reload_config_form(silent=True)
+            self._reload_config_if_clean()
         elif kind == 'server_error':
             self.service_state = 'error'
             self.service_error = payload.get('error') or 'Unknown error'
+            self.db_ready = bool(payload.get('db_ready', False))
             if payload.get('port'):
                 self.http_port = int(payload['port'])
             self._refresh_overview()
@@ -2290,6 +2355,7 @@ class WindowsDesktopApp:
             self._finish_process(1)
         elif kind == 'update_restarting':
             self.service_state = 'restarting'
+            self.db_ready = False
             self._refresh_status_badge()
         elif kind == 'server_stopped':
             self._finish_process(int(payload.get('code', 0)))
@@ -2318,6 +2384,8 @@ class WindowsDesktopApp:
     def _show_window(self):
         if self.root is None:
             return
+        if not self._window_centered:
+            self._center_window()
         self.root.deiconify()
         try:
             self.root.state('normal')
@@ -2350,16 +2418,17 @@ class WindowsDesktopApp:
         if not self.can_self_restart:
             messagebox.showinfo(
                 self._t('desktop_window_title'),
-                self._t('desktop_source_restart_notice'),
+                self._t('desktop_source_restart_only_notice'),
                 parent=self.root,
             )
-            return
+            return False
         busy = jobClient.hasRunningJobs()
         if busy or not skip_idle_confirm:
             msg_key = 'desktop_confirm_restart_busy' if busy else 'desktop_confirm_restart'
             if not messagebox.askyesno(self._t('desktop_confirm_title'), self._t(msg_key), parent=self.root):
-                return
+                return False
         self.service_state = 'restarting'
+        self.db_ready = False
         self._refresh_status_badge()
         channel = os.getenv('TAO_UPDATE_CHANNEL')
         if channel:
@@ -2369,6 +2438,10 @@ class WindowsDesktopApp:
                 pass
         if not self.backend.request_stop(updateLauncher.RELOAD):
             self._finish_process(updateLauncher.RELOAD)
+        else:
+            # Force clean restart if Tornado doesn't complete shutdown within 5s.
+            self.root.after(5000, lambda: self._finish_process(updateLauncher.RELOAD))
+        return True
 
     def _confirm_and_exit(self):
         busy = jobClient.hasRunningJobs()

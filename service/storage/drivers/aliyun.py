@@ -1284,7 +1284,6 @@ class AliyunDriveDriver(StorageDriver):
                     destination._assert_file_destination(destination_parent["file_id"], name, destination_path)
                 elif any(item.get('type') == 'folder' for item in matches):
                     raise IsADirectoryError(destination_path)
-                new_file = matches == []
                 check_cancel(cancel)
                 try:
                     copied = self._request(
@@ -1313,7 +1312,6 @@ class AliyunDriveDriver(StorageDriver):
                         raise IsADirectoryError(source_path)
                     destination_parent = destination._resolve(parent_path or "/", targeted=True)
                     destination._assert_file_destination(destination_parent["file_id"], name, destination_path)
-                    new_file = False
                     check_cancel(cancel)
                     copied = self._request(
                         "/adrive/v1.0/openFile/copy",
@@ -1333,8 +1331,12 @@ class AliyunDriveDriver(StorageDriver):
                     destination._abort_upload(keep_id)
                     raise
                 copy_size = int(size if size is not None else (source.get("size") or 0))
+                # Unlike /openFile/create with check_name_mode='refuse', /openFile/copy
+                # allows duplicate same-name entries when auto_rename=False. Always run
+                # the post-copy conflict/duplicate check so concurrent external writes
+                # cannot leave duplicates or coexist with a same-name folder.
                 destination._finish_scanned_upload(
-                    destination_path, destination_parent, name, keep_id, copy_size, new_file, dest_state
+                    destination_path, destination_parent, name, keep_id, copy_size, False, dest_state
                 )
                 if progress:
                     progress(1.0)

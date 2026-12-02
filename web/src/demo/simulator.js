@@ -647,11 +647,16 @@ export function createDemoEngine({
         const action = mergedParams.action;
         if (action === "localBrowse") {
           const requested = mergedParams.path || "/volume1";
+          const demoRoots = [
+            { name: "/volume1", path: "/volume1" },
+            { name: "/mnt", path: "/mnt" },
+            { name: "/data", path: "/data" },
+          ];
           const localMap = {
             "/volume1": {
               path: "/volume1",
               parent: "/",
-              roots: ["/volume1", "/mnt", "/data"],
+              roots: demoRoots,
               directories: [
                 { name: "photos", path: "/volume1/photos" },
                 { name: "documents", path: "/volume1/documents" },
@@ -661,7 +666,7 @@ export function createDemoEngine({
             "/volume1/photos": {
               path: "/volume1/photos",
               parent: "/volume1",
-              roots: ["/volume1", "/mnt", "/data"],
+              roots: demoRoots,
               directories: [
                 { name: "2026", path: "/volume1/photos/2026" },
                 { name: "WorkDocs", path: "/volume1/photos/WorkDocs" },
@@ -673,15 +678,15 @@ export function createDemoEngine({
             localMap[requested] || {
               path: requested,
               parent: requested === "/" ? null : "/",
-              roots: ["/volume1", "/mnt", "/data"],
+              roots: demoRoots,
               directories: [],
             },
           );
         }
         if (action === "smbDiscover") {
           return ok([
-            { host: "192.168.10.20", name: "Home-NAS", port: 445 },
-            { host: "192.168.10.35", name: "Media-Vault", port: 445 },
+            { address: "192.168.10.20", name: "Home-NAS" },
+            { address: "192.168.10.35", name: "Media-Vault" },
           ]);
         }
         if ("types" in mergedParams) {
@@ -703,6 +708,46 @@ export function createDemoEngine({
             { name: "Backups", comment: "NAS Backups" },
           ]);
         }
+        if (action === "sftpTest") {
+          const cfg = body.config && typeof body.config === "object" ? body.config : {};
+          const matchedMount = body.mountId != null ? state.mounts.find((m) => m.id === Number(body.mountId)) : null;
+          const rawRoot = String(cfg.root_path ?? "").trim();
+          const rootPath = rawRoot
+            ? normalizeNoTrailingSlash(rawRoot)
+            : normalizeNoTrailingSlash(matchedMount?.config?.root_path || "/srv/backups");
+          const fingerprint =
+            String(cfg.host_key_fingerprint ?? "").trim() ||
+            matchedMount?.config?.host_key_fingerprint ||
+            "SHA256:demoFingerprint9xQ2mK7vL3nP8wR1tY5uZ";
+          const rootName = rootPath === "/" ? "/" : rootPath.split("/").pop();
+          const childPrefix = rootPath === "/" ? "" : rootPath;
+          return ok({
+            fingerprint,
+            rootPath,
+            directories: [
+              { name: rootName, path: rootPath },
+              { name: "daily", path: `${childPrefix}/daily` },
+              { name: "weekly", path: `${childPrefix}/weekly` },
+              { name: "configs", path: `${childPrefix}/configs` },
+            ],
+          });
+        }
+        if (action === "s3Test") {
+          const cfg = body.config && typeof body.config === "object" ? body.config : {};
+          const matchedMount = body.mountId != null ? state.mounts.find((m) => m.id === Number(body.mountId)) : null;
+          const rawRoot = String(cfg.root_path ?? "").trim();
+          const rootPath = rawRoot
+            ? normalizeNoTrailingSlash(rawRoot)
+            : normalizeNoTrailingSlash(matchedMount?.config?.root_path || "/");
+          const endpoint =
+            String(cfg.endpoint ?? "").trim() ||
+            matchedMount?.config?.endpoint ||
+            "https://demo-account.r2.cloudflarestorage.com";
+          return ok({
+            rootPath,
+            endpoint,
+          });
+        }
         if (action === "remoteBrowse" || action === "sftpBrowse") {
           return ok({
             path: body.path || "/",
@@ -715,10 +760,10 @@ export function createDemoEngine({
         }
         if (action === "aliyunBrowse") {
           return ok({
-            folders: [
-              { file_id: "demo-f1", name: "FamilyPhotos", path: "/FamilyPhotos" },
-              { file_id: "demo-f2", name: "Inbox", path: "/Inbox" },
-              { file_id: "demo-f3", name: "ServerBackup", path: "/ServerBackup" },
+            directories: [
+              { id: "demo-f1", name: "FamilyPhotos", path: "/FamilyPhotos" },
+              { id: "demo-f2", name: "Inbox", path: "/Inbox" },
+              { id: "demo-f3", name: "ServerBackup", path: "/ServerBackup" },
             ],
           });
         }
