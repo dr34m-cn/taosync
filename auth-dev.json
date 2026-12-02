@@ -795,6 +795,91 @@
       "version": "v0.5.4-dev-build7",
       "arch": "linux-s390x",
       "sha256": "802da29c9a565b6728b66b859e2930694b4c49eb4f5c8552d3f1e59ae279fe77"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "android-arm64-v8a+armeabi-v7a",
+      "sha256": "349f1c44a534481a152be82dfe5555cceeeed7991f6a4325c6703fc6e3ab6e8d"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "darwin-amd64",
+      "sha256": "84bfd47a7366e48bb8ab4a08181b2d39cf5bbcaceb31e5c9a7f419ec9f376402"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "darwin-arm64",
+      "sha256": "e87b7107bb97c9571c34b9e11779b9038b2ac66578973065f8b418f9d3b41b27"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-386",
+      "sha256": "560db5f1d47aa23652c231fd5adeab59dfda53f4212422b8d41cb57937e41023"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-StaticX-amd64",
+      "sha256": "d74844ffd81d5f0eeaae946a0c8e800a9537e0365823d9a132f8fa7594d4d9ad"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-StaticX-arm32",
+      "sha256": "ba0e4d346304e5c4e328f27e09e8ad80e7b2eca6a74352650b86b11a061678e5"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-StaticX-arm64",
+      "sha256": "179b9750180014b6bdbda4182609dcf268d001f82e8a03d986614cfe352f67be"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-amd64",
+      "sha256": "78a6419096bfd90df6ee2b947cf366485ab719726cb05c4fce83233736efdbb6"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-arm-v6",
+      "sha256": "f5e431491fce76fb565b7fe3f3b0535035922b9b8d4c4e85259384c04755a817"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-arm-v7",
+      "sha256": "8597ea13a7e9000bfdab203c7a85ef39424b5a9a4f53e564d98a5930e274fe5b"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-arm64",
+      "sha256": "7edf16ffdeeb0a44992c80e2d582441ac5ff8df238cf6708919e978a96084bc8"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-ppc64le",
+      "sha256": "5fdc46597e74d9afab519cb19183ec3c0d4d3fdd060e61074b7520bb1b44b241"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "linux-s390x",
+      "sha256": "9dc63033c4485435675b7221fc40f9c4bc7d6112909f32924014f9f8bcd80a92"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "windows-amd64-desktop",
+      "sha256": "f55c8abe6c07af0beec8385018312885f4698ab7e59c62b3cf73f608c6bb3694"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "windows-amd64",
+      "sha256": "1ce8c12177263f1527fd7ccd538e5f12cf432db8a758eea02c2332f763c0c974"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "windows-arm64-desktop",
+      "sha256": "0a6a7a3b6142876d886bc60973e873ae20b6393db8a060bc331458979ce6763f"
+    },
+    {
+      "version": "v0.5.4-dev-build9",
+      "arch": "windows-arm64",
+      "sha256": "140178d44bec05b92d83e57fc9140b9ab03fffcfdfff36ea4399d017e730e03b"
     }
   ],
   "publishedAt": {
@@ -946,7 +1031,24 @@
     "v0.5.4-dev-build7/linux-arm-v7/69a81e474411e0178a304e9804d3c216a7fe8755b1c5f3dc974bc2a772383b54": "2026-12-02T04:36:19Z",
     "v0.5.4-dev-build7/linux-arm64/42db25efa7e194d57725da2cccd91264d810af53ba6393c21e5818f799ec4c7d": "2026-12-02T04:36:19Z",
     "v0.5.4-dev-build7/linux-ppc64le/8dd549a83cc606c9445114f3b5676518c30eef30766e680656bd451b88cce231": "2026-12-02T04:36:19Z",
-    "v0.5.4-dev-build7/linux-s390x/802da29c9a565b6728b66b859e2930694b4c49eb4f5c8552d3f1e59ae279fe77": "2026-12-02T04:36:19Z"
+    "v0.5.4-dev-build7/linux-s390x/802da29c9a565b6728b66b859e2930694b4c49eb4f5c8552d3f1e59ae279fe77": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build9/android-arm64-v8a+armeabi-v7a/349f1c44a534481a152be82dfe5555cceeeed7991f6a4325c6703fc6e3ab6e8d": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/darwin-amd64/84bfd47a7366e48bb8ab4a08181b2d39cf5bbcaceb31e5c9a7f419ec9f376402": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/darwin-arm64/e87b7107bb97c9571c34b9e11779b9038b2ac66578973065f8b418f9d3b41b27": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-386/560db5f1d47aa23652c231fd5adeab59dfda53f4212422b8d41cb57937e41023": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-StaticX-amd64/d74844ffd81d5f0eeaae946a0c8e800a9537e0365823d9a132f8fa7594d4d9ad": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-StaticX-arm32/ba0e4d346304e5c4e328f27e09e8ad80e7b2eca6a74352650b86b11a061678e5": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-StaticX-arm64/179b9750180014b6bdbda4182609dcf268d001f82e8a03d986614cfe352f67be": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-amd64/78a6419096bfd90df6ee2b947cf366485ab719726cb05c4fce83233736efdbb6": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-arm-v6/f5e431491fce76fb565b7fe3f3b0535035922b9b8d4c4e85259384c04755a817": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-arm-v7/8597ea13a7e9000bfdab203c7a85ef39424b5a9a4f53e564d98a5930e274fe5b": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-arm64/7edf16ffdeeb0a44992c80e2d582441ac5ff8df238cf6708919e978a96084bc8": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-ppc64le/5fdc46597e74d9afab519cb19183ec3c0d4d3fdd060e61074b7520bb1b44b241": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/linux-s390x/9dc63033c4485435675b7221fc40f9c4bc7d6112909f32924014f9f8bcd80a92": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/windows-amd64-desktop/f55c8abe6c07af0beec8385018312885f4698ab7e59c62b3cf73f608c6bb3694": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/windows-amd64/1ce8c12177263f1527fd7ccd538e5f12cf432db8a758eea02c2332f763c0c974": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/windows-arm64-desktop/0a6a7a3b6142876d886bc60973e873ae20b6393db8a060bc331458979ce6763f": "2026-12-02T05:33:53Z",
+    "v0.5.4-dev-build9/windows-arm64/140178d44bec05b92d83e57fc9140b9ab03fffcfdfff36ea4399d017e730e03b": "2026-12-02T05:33:53Z"
   },
   "downloadSources": {
     "stable": [
@@ -1065,16 +1167,17 @@
       "esa",
       "r2"
     ],
+    "v0.5.4-dev-build9": [
+      "cnb",
+      "esa",
+      "r2"
+    ],
     "v0.5.4-dev-test-build0": [],
     "v0.5.4-dev-test-build1": [],
     "v0.5.4-dev-test-build2": [],
     "v0.5.4-dev-test-build3": [],
     "v0.5.4-dev-test-build4": [],
     "v0.5.4-dev-test-build5": [],
-    "v0.5.4-dev-test-build6": [
-      "cnb",
-      "esa",
-      "r2"
-    ]
+    "v0.5.4-dev-test-build6": []
   }
 }
