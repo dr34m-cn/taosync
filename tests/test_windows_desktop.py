@@ -135,10 +135,13 @@ class DesktopConfigTest(unittest.TestCase):
         self.assertEqual(desktopConfig.load_desktop_prefs(str(self.cfg_path)), {
             'close_to_tray': True,
             'start_minimized': True,
+            'theme': 'system',
         })
-        saved = desktopConfig.save_desktop_prefs({'close_to_tray': False}, str(self.cfg_path))
-        self.assertEqual(saved, {'close_to_tray': False, 'start_minimized': True})
+        saved = desktopConfig.save_desktop_prefs({'close_to_tray': False, 'theme': 'dark'}, str(self.cfg_path))
+        self.assertEqual(saved, {'close_to_tray': False, 'start_minimized': True, 'theme': 'dark'})
         self.assertEqual(desktopConfig.load_desktop_prefs(str(self.cfg_path)), saved)
+        with self.assertRaises(ValueError):
+            desktopConfig.save_desktop_prefs({'theme': 'neon'}, str(self.cfg_path))
 
 
 class WindowsAutostartTest(unittest.TestCase):
@@ -298,6 +301,8 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
             sw._on_click()
             self.assertFalse(var.get())
             self.assertEqual(fired, [True, False])
+            sw.apply_theme(windowsDesktopApp.DARK_THEME, bg=windowsDesktopApp.DARK_THEME['surface'])
+            self.assertEqual(sw.cget('bg'), windowsDesktopApp.DARK_THEME['surface'])
             sw.destroy()
         finally:
             root.destroy()

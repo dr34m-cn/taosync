@@ -475,6 +475,17 @@ class ToggleSwitch(tk.Frame):
 
     config = configure
 
+    def apply_theme(self, theme, *, bg=None):
+        self._theme = theme
+        if bg is not None:
+            self._bg = bg
+        super().configure(bg=self._bg)
+        self._switch_lbl.configure(bg=self._bg)
+        if self._label is not None:
+            fg = self._theme['text_muted'] if self._state == 'disabled' else self._theme['text']
+            self._label.configure(bg=self._bg, fg=fg)
+        self._draw()
+
     def destroy(self):
         if self._trace_id is not None:
             try:
@@ -626,8 +637,8 @@ class WindowsDesktopApp:
 
         locales.initLang()
         self.lang = self._initial_language()
-        self.theme = DARK_THEME if windowsTray.is_windows_dark_theme() else LIGHT_THEME
         self.prefs = desktopConfig.load_desktop_prefs()
+        self.theme = self._resolve_theme(self.prefs.get('theme', 'system'))
 
         self.version = programUpdate.current_version() or 'dev'
         self.target = programUpdate.platform_target()
@@ -658,9 +669,36 @@ class WindowsDesktopApp:
         self._tab_buttons = {}
         self._tab_indicators = {}
         self._cfg_vars = {}
+        self._cfg_feedback_error = False
+        self._theme_bindings = []
+        self._switch_bindings = []
         self._cfg_status_timer = None
         self._copy_url_timer = None
         self._copy_pwd_timer = None
+
+    @staticmethod
+    def _resolve_theme(pref):
+        if pref == 'dark':
+            return DARK_THEME
+        if pref == 'light':
+            return LIGHT_THEME
+        return DARK_THEME if windowsTray.is_windows_dark_theme() else LIGHT_THEME
+
+    def _bind_theme(self, widget, **roles):
+        self._theme_bindings.append((widget, roles))
+        return widget
+
+    def _bind_switch(self, switch, bg_role='surface'):
+        self._switch_bindings.append((switch, bg_role))
+        return switch
+
+    def _apply_titlebar_theme(self):
+        if os.name == 'nt' and self.root is not None:
+            try:
+                hwnd = int(self.root.frame(), 16)
+                windowsTray.apply_window_dark_titlebar(hwnd, bool(self.theme['dark']))
+            except Exception:
+                pass
 
     def _initial_language(self):
         lang_file = self.app_dir / 'data' / 'language.txt'
@@ -766,12 +804,7 @@ class WindowsDesktopApp:
                 self._logo_photo = None
 
         self.root.update_idletasks()
-        if os.name == 'nt' and self.theme['dark']:
-            try:
-                hwnd = int(self.root.frame(), 16)
-                windowsTray.apply_window_dark_titlebar(hwnd, True)
-            except Exception:
-                pass
+        self._apply_titlebar_theme()
 
     def _center_window(self):
         self.root.update_idletasks()
@@ -855,36 +888,6 @@ class WindowsDesktopApp:
         )
 
         style.configure(
-            'Card.TCheckbutton',
-            background=c['surface'],
-            foreground=c['text'],
-            font=self._font(10),
-            indicatorcolor=c['input_bg'],
-            indicatorrelief='flat',
-            padding=(2, 3),
-        )
-        style.map(
-            'Card.TCheckbutton',
-            background=[('active', c['surface'])],
-            indicatorcolor=[('selected', c['accent']), ('!selected', c['input_bg'])],
-        )
-
-        style.configure(
-            'Bg.TCheckbutton',
-            background=c['bg'],
-            foreground=c['text'],
-            font=self._font(9),
-            indicatorcolor=c['input_bg'],
-            indicatorrelief='flat',
-            padding=(2, 3),
-        )
-        style.map(
-            'Bg.TCheckbutton',
-            background=[('active', c['bg'])],
-            indicatorcolor=[('selected', c['accent']), ('!selected', c['input_bg'])],
-        )
-
-        style.configure(
             'TEntry',
             fieldbackground=c['input_bg'],
             foreground=c['text'],
@@ -911,6 +914,10 @@ class WindowsDesktopApp:
             foreground=[('readonly', c['text'])],
             bordercolor=[('focus', c['accent'])],
         )
+        self.root.option_add('*TCombobox*Listbox.background', c['surface'])
+        self.root.option_add('*TCombobox*Listbox.foreground', c['text'])
+        self.root.option_add('*TCombobox*Listbox.selectBackground', c['accent'])
+        self.root.option_add('*TCombobox*Listbox.selectForeground', '#ffffff')
 
         style.configure(
             'Vertical.TScrollbar',
@@ -922,8 +929,8 @@ class WindowsDesktopApp:
 
     def _make_card(self, parent, padx=16, pady=14):
         c = self.theme
-        outer = tk.Frame(parent, bg=c['border'], padx=1, pady=1)
-        inner = tk.Frame(outer, bg=c['surface'], padx=padx, pady=pady)
+        outer = self._bind_theme(tk.Frame(parent, bg=c['border'], padx=1, pady=1), bg='border')
+        inner = self._bind_theme(tk.Frame(outer, bg=c['surface'], padx=padx, pady=pady), bg='surface')
         inner.pack(fill='both', expand=True)
         return outer, inner
 
@@ -933,46 +940,60 @@ class WindowsDesktopApp:
         self.root.rowconfigure(2, weight=1)
 
         # 1. Header bar
-        header_wrap = tk.Frame(self.root, bg=c['surface'])
+        header_wrap = self._bind_theme(tk.Frame(self.root, bg=c['surface']), bg='surface')
         header_wrap.grid(row=0, column=0, sticky='ew')
-        header_inner = tk.Frame(header_wrap, bg=c['surface'], padx=20, pady=14)
+        header_inner = self._bind_theme(tk.Frame(header_wrap, bg=c['surface'], padx=20, pady=14), bg='surface')
         header_inner.pack(fill='x')
 
-        left_brand = tk.Frame(header_inner, bg=c['surface'])
+        left_brand = self._bind_theme(tk.Frame(header_inner, bg=c['surface']), bg='surface')
         left_brand.pack(side='left', fill='y')
         if self._logo_photo is not None:
-            tk.Label(left_brand, image=self._logo_photo, bg=c['surface']).pack(side='left', padx=(0, 12))
-        title_box = tk.Frame(left_brand, bg=c['surface'])
+            self._bind_theme(tk.Label(left_brand, image=self._logo_photo, bg=c['surface']), bg='surface').pack(
+                side='left', padx=(0, 12)
+            )
+        title_box = self._bind_theme(tk.Frame(left_brand, bg=c['surface']), bg='surface')
         title_box.pack(side='left')
-        title_row = tk.Frame(title_box, bg=c['surface'])
+        title_row = self._bind_theme(tk.Frame(title_box, bg=c['surface']), bg='surface')
         title_row.pack(anchor='w')
-        tk.Label(
-            title_row,
-            text='TaoSync',
-            bg=c['surface'],
-            fg=c['text'],
-            font=self._font(15, 'bold'),
+        self._bind_theme(
+            tk.Label(
+                title_row,
+                text='TaoSync',
+                bg=c['surface'],
+                fg=c['text'],
+                font=self._font(15, 'bold'),
+            ),
+            bg='surface',
+            fg='text',
         ).pack(side='left')
-        self.lbl_meta_badge = tk.Label(
-            title_row,
-            text=f'{self.version}  ·  {self.target}',
-            bg=c['sub_bg'],
-            fg=c['text_secondary'],
-            font=self._font(8),
-            padx=8,
-            pady=2,
+        self.lbl_meta_badge = self._bind_theme(
+            tk.Label(
+                title_row,
+                text=f'{self.version}  ·  {self.target}',
+                bg=c['sub_bg'],
+                fg=c['text_secondary'],
+                font=self._font(8),
+                padx=8,
+                pady=2,
+            ),
+            bg='sub_bg',
+            fg='text_secondary',
         )
         self.lbl_meta_badge.pack(side='left', padx=(10, 0))
-        self.lbl_subtitle = tk.Label(
-            title_box,
-            text='',
-            bg=c['surface'],
-            fg=c['text_muted'],
-            font=self._font(9),
+        self.lbl_subtitle = self._bind_theme(
+            tk.Label(
+                title_box,
+                text='',
+                bg=c['surface'],
+                fg=c['text_muted'],
+                font=self._font(9),
+            ),
+            bg='surface',
+            fg='text_muted',
         )
         self.lbl_subtitle.pack(anchor='w', pady=(2, 0))
 
-        right_controls = tk.Frame(header_inner, bg=c['surface'])
+        right_controls = self._bind_theme(tk.Frame(header_inner, bg=c['surface']), bg='surface')
         right_controls.pack(side='right')
         self.lbl_status_pill = tk.Label(
             right_controls,
@@ -984,6 +1005,13 @@ class WindowsDesktopApp:
             pady=4,
         )
         self.lbl_status_pill.pack(side='left', padx=(0, 10))
+        self.btn_theme = ttk.Button(
+            right_controls,
+            text='',
+            style='Secondary.TButton',
+            command=self._toggle_theme,
+        )
+        self.btn_theme.pack(side='left', padx=(0, 6))
         self.btn_lang = ttk.Button(
             right_controls,
             text='',
@@ -992,40 +1020,45 @@ class WindowsDesktopApp:
         )
         self.btn_lang.pack(side='left')
 
-        tk.Frame(self.root, bg=c['border'], height=1).grid(row=0, column=0, sticky='sew')
+        self._bind_theme(tk.Frame(self.root, bg=c['border'], height=1), bg='border').grid(row=0, column=0, sticky='sew')
 
         # 2. Tab bar
-        tab_bar_wrap = tk.Frame(self.root, bg=c['surface'])
+        tab_bar_wrap = self._bind_theme(tk.Frame(self.root, bg=c['surface']), bg='surface')
         tab_bar_wrap.grid(row=1, column=0, sticky='ew')
-        tab_bar = tk.Frame(tab_bar_wrap, bg=c['surface'], padx=20)
+        tab_bar = self._bind_theme(tk.Frame(tab_bar_wrap, bg=c['surface'], padx=20), bg='surface')
         tab_bar.pack(fill='x')
         for key in ('overview', 'config', 'logs'):
-            tab_holder = tk.Frame(tab_bar, bg=c['surface'])
+            tab_holder = self._bind_theme(tk.Frame(tab_bar, bg=c['surface']), bg='surface')
             tab_holder.pack(side='left', padx=(0, 8))
-            btn = tk.Button(
-                tab_holder,
-                text='',
-                bd=0,
-                relief='flat',
-                cursor='hand2',
-                bg=c['surface'],
-                activebackground=c['surface'],
-                fg=c['text_secondary'],
-                activeforeground=c['accent'],
-                font=self._font(10, 'bold'),
-                padx=12,
-                pady=10,
-                command=lambda k=key: self._select_tab(k),
+            btn = self._bind_theme(
+                tk.Button(
+                    tab_holder,
+                    text='',
+                    bd=0,
+                    relief='flat',
+                    cursor='hand2',
+                    bg=c['surface'],
+                    activebackground=c['surface'],
+                    fg=c['text_secondary'],
+                    activeforeground=c['accent'],
+                    font=self._font(10, 'bold'),
+                    padx=12,
+                    pady=10,
+                    command=lambda k=key: self._select_tab(k),
+                ),
+                bg='surface',
+                activebackground='surface',
+                activeforeground='accent',
             )
             btn.pack(fill='x')
             indicator = tk.Frame(tab_holder, bg=c['surface'], height=3)
             indicator.pack(fill='x')
             self._tab_buttons[key] = btn
             self._tab_indicators[key] = indicator
-        tk.Frame(tab_bar_wrap, bg=c['border'], height=1).pack(fill='x')
+        self._bind_theme(tk.Frame(tab_bar_wrap, bg=c['border'], height=1), bg='border').pack(fill='x')
 
         # 3. Main content container
-        self.content_host = tk.Frame(self.root, bg=c['bg'])
+        self.content_host = self._bind_theme(tk.Frame(self.root, bg=c['bg']), bg='bg')
         self.content_host.grid(row=2, column=0, sticky='nsew')
         self.content_host.columnconfigure(0, weight=1)
         self.content_host.rowconfigure(0, weight=1)
@@ -1035,17 +1068,21 @@ class WindowsDesktopApp:
         self._build_logs_tab()
 
         # 4. Footer bar
-        footer_wrap = tk.Frame(self.root, bg=c['surface'])
+        footer_wrap = self._bind_theme(tk.Frame(self.root, bg=c['surface']), bg='surface')
         footer_wrap.grid(row=3, column=0, sticky='ew')
-        tk.Frame(footer_wrap, bg=c['border'], height=1).pack(fill='x')
-        footer = tk.Frame(footer_wrap, bg=c['surface'], padx=20, pady=10)
+        self._bind_theme(tk.Frame(footer_wrap, bg=c['border'], height=1), bg='border').pack(fill='x')
+        footer = self._bind_theme(tk.Frame(footer_wrap, bg=c['surface'], padx=20, pady=10), bg='surface')
         footer.pack(fill='x')
-        self.lbl_footer_hint = tk.Label(
-            footer,
-            text='',
-            bg=c['surface'],
-            fg=c['text_muted'],
-            font=self._font(9),
+        self.lbl_footer_hint = self._bind_theme(
+            tk.Label(
+                footer,
+                text='',
+                bg=c['surface'],
+                fg=c['text_muted'],
+                font=self._font(9),
+            ),
+            bg='surface',
+            fg='text_muted',
         )
         self.lbl_footer_hint.pack(side='left')
         self.btn_exit = ttk.Button(footer, text='', style='Danger.TButton', command=self._confirm_and_exit)
@@ -1062,10 +1099,10 @@ class WindowsDesktopApp:
 
     def _make_scrollable_tab(self, parent=None):
         c = self.theme
-        outer = tk.Frame(self.content_host if parent is None else parent, bg=c['bg'])
-        canvas = tk.Canvas(outer, bg=c['bg'], highlightthickness=0, bd=0)
+        outer = self._bind_theme(tk.Frame(self.content_host if parent is None else parent, bg=c['bg']), bg='bg')
+        canvas = self._bind_theme(tk.Canvas(outer, bg=c['bg'], highlightthickness=0, bd=0), bg='bg')
         scrollbar = ttk.Scrollbar(outer, orient='vertical', command=canvas.yview)
-        body = tk.Frame(canvas, bg=c['bg'], padx=20, pady=16)
+        body = self._bind_theme(tk.Frame(canvas, bg=c['bg'], padx=20, pady=16), bg='bg')
         win_id = canvas.create_window((0, 0), window=body, anchor='nw')
 
         def on_body_configure(_event):
@@ -1095,55 +1132,80 @@ class WindowsDesktopApp:
         self._tab_frames['overview'] = tab_outer
 
         # Error alert banner (hidden unless startup fails)
-        self.error_banner = tk.Frame(body, bg=c['danger_soft'], highlightbackground=c['danger'], highlightthickness=1, padx=14, pady=10)
-        self.lbl_error_banner = tk.Label(
-            self.error_banner,
-            text='',
-            bg=c['danger_soft'],
-            fg=c['danger'],
-            font=self._font(9),
-            justify='left',
-            wraplength=680,
+        self.error_banner = self._bind_theme(
+            tk.Frame(body, bg=c['danger_soft'], highlightbackground=c['danger'], highlightthickness=1, padx=14, pady=10),
+            bg='danger_soft',
+            highlightbackground='danger',
+        )
+        self.lbl_error_banner = self._bind_theme(
+            tk.Label(
+                self.error_banner,
+                text='',
+                bg=c['danger_soft'],
+                fg=c['danger'],
+                font=self._font(9),
+                justify='left',
+                wraplength=680,
+            ),
+            bg='danger_soft',
+            fg='danger',
         )
         self.lbl_error_banner.pack(anchor='w', fill='x')
 
         # Initial random password banner (hidden unless generated on first run)
-        self.init_pwd_banner = tk.Frame(
-            body,
-            bg=c['accent_soft'],
-            highlightbackground=c['accent'],
-            highlightthickness=1,
-            padx=14,
-            pady=12,
+        self.init_pwd_banner = self._bind_theme(
+            tk.Frame(
+                body,
+                bg=c['accent_soft'],
+                highlightbackground=c['accent'],
+                highlightthickness=1,
+                padx=14,
+                pady=12,
+            ),
+            bg='accent_soft',
+            highlightbackground='accent',
         )
-        self.lbl_init_pwd_title = tk.Label(
-            self.init_pwd_banner,
-            text='',
-            bg=c['accent_soft'],
-            fg=c['accent'],
-            font=self._font(10, 'bold'),
+        self.lbl_init_pwd_title = self._bind_theme(
+            tk.Label(
+                self.init_pwd_banner,
+                text='',
+                bg=c['accent_soft'],
+                fg=c['accent'],
+                font=self._font(10, 'bold'),
+            ),
+            bg='accent_soft',
+            fg='accent',
         )
         self.lbl_init_pwd_title.pack(anchor='w')
-        self.lbl_init_pwd_desc = tk.Label(
-            self.init_pwd_banner,
-            text='',
-            bg=c['accent_soft'],
-            fg=c['text_secondary'],
-            font=self._font(9),
+        self.lbl_init_pwd_desc = self._bind_theme(
+            tk.Label(
+                self.init_pwd_banner,
+                text='',
+                bg=c['accent_soft'],
+                fg=c['text_secondary'],
+                font=self._font(9),
+            ),
+            bg='accent_soft',
+            fg='text_secondary',
         )
         self.lbl_init_pwd_desc.pack(anchor='w', pady=(2, 8))
-        init_pwd_row = tk.Frame(self.init_pwd_banner, bg=c['accent_soft'])
+        init_pwd_row = self._bind_theme(tk.Frame(self.init_pwd_banner, bg=c['accent_soft']), bg='accent_soft')
         init_pwd_row.pack(fill='x')
-        self.lbl_init_pwd_code = tk.Label(
-            init_pwd_row,
-            text='',
-            bg=c['surface'],
-            fg=c['text'],
-            font=self._font(12, 'bold', family='Consolas'),
-            padx=12,
-            pady=5,
-            highlightbackground=c['accent'],
-            highlightthickness=1,
+        self.lbl_init_pwd_code = self._bind_theme(
+            tk.Label(
+                init_pwd_row,
+                text='',
+                bg=c['surface'],
+                fg=c['text'],
+                font=self._font(12, 'bold', family='Consolas'),
+                padx=12,
+                pady=5,
+                highlightbackground=c['accent'],
+                highlightthickness=1,
+            ),
+            bg='surface',
+            fg='text',
+            highlightbackground='accent',
         )
         self.lbl_init_pwd_code.pack(side='left')
         self.btn_copy_init_pwd = ttk.Button(
@@ -1168,46 +1230,58 @@ class WindowsDesktopApp:
         self.lbl_service_section = ttk.Label(service_card, text='', style='CardTitle.TLabel')
         self.lbl_service_section.pack(anchor='w', pady=(0, 10))
 
-        info_grid = tk.Frame(service_card, bg=c['surface'])
+        info_grid = self._bind_theme(tk.Frame(service_card, bg=c['surface']), bg='surface')
         info_grid.pack(fill='x')
         info_grid.columnconfigure(1, weight=1)
 
         self.lbl_web_url_title = ttk.Label(info_grid, text='', style='Muted.TLabel')
         self.lbl_web_url_title.grid(row=0, column=0, sticky='w', pady=4, padx=(0, 16))
-        self.lbl_web_url = tk.Label(
-            info_grid,
-            text=self._web_url(),
-            bg=c['surface'],
-            fg=c['accent'],
-            cursor='hand2',
-            font=self._font(10, 'bold', family='Consolas'),
+        self.lbl_web_url = self._bind_theme(
+            tk.Label(
+                info_grid,
+                text=self._web_url(),
+                bg=c['surface'],
+                fg=c['accent'],
+                cursor='hand2',
+                font=self._font(10, 'bold', family='Consolas'),
+            ),
+            bg='surface',
+            fg='accent',
         )
         self.lbl_web_url.grid(row=0, column=1, sticky='w', pady=4)
         self.lbl_web_url.bind('<Button-1>', lambda _e: self._open_web_ui())
 
         self.lbl_https_url_title = ttk.Label(info_grid, text='', style='Muted.TLabel')
-        self.lbl_https_url = tk.Label(
-            info_grid,
-            text='',
-            bg=c['surface'],
-            fg=c['accent'],
-            cursor='hand2',
-            font=self._font(10, 'normal', family='Consolas'),
+        self.lbl_https_url = self._bind_theme(
+            tk.Label(
+                info_grid,
+                text='',
+                bg=c['surface'],
+                fg=c['accent'],
+                cursor='hand2',
+                font=self._font(10, 'normal', family='Consolas'),
+            ),
+            bg='surface',
+            fg='accent',
         )
         self.lbl_https_url.bind('<Button-1>', lambda _e: self._open_https_ui())
 
         self.lbl_data_dir_title = ttk.Label(info_grid, text='', style='Muted.TLabel')
         self.lbl_data_dir_title.grid(row=2, column=0, sticky='w', pady=4, padx=(0, 16))
-        self.lbl_data_dir_val = tk.Label(
-            info_grid,
-            text=str(self.app_dir / 'data'),
-            bg=c['surface'],
-            fg=c['text'],
-            font=self._font(9, family='Consolas'),
+        self.lbl_data_dir_val = self._bind_theme(
+            tk.Label(
+                info_grid,
+                text=str(self.app_dir / 'data'),
+                bg=c['surface'],
+                fg=c['text'],
+                font=self._font(9, family='Consolas'),
+            ),
+            bg='surface',
+            fg='text',
         )
         self.lbl_data_dir_val.grid(row=2, column=1, sticky='w', pady=4)
 
-        action_row = tk.Frame(service_card, bg=c['surface'])
+        action_row = self._bind_theme(tk.Frame(service_card, bg=c['surface']), bg='surface')
         action_row.pack(fill='x', pady=(14, 0))
         self.btn_open_web = ttk.Button(action_row, text='', style='Primary.TButton', command=self._open_web_ui)
         self.btn_open_web.pack(side='left', padx=(0, 8))
@@ -1239,41 +1313,55 @@ class WindowsDesktopApp:
         self.var_close_to_tray = tk.BooleanVar(value=bool(self.prefs.get('close_to_tray', True)))
 
         # Row 1: Auto-start
-        autostart_row = tk.Frame(startup_card, bg=c['surface'], pady=4)
+        autostart_row = self._bind_theme(tk.Frame(startup_card, bg=c['surface'], pady=4), bg='surface')
         autostart_row.pack(fill='x')
         autostart_row.columnconfigure(0, weight=1)
-        autostart_text = tk.Frame(autostart_row, bg=c['surface'])
+        autostart_text = self._bind_theme(tk.Frame(autostart_row, bg=c['surface']), bg='surface')
         autostart_text.grid(row=0, column=0, sticky='w', padx=(0, 16))
         self.lbl_autostart_title = ttk.Label(autostart_text, text='', style='FieldLabel.TLabel')
         self.lbl_autostart_title.pack(anchor='w')
-        self.lbl_autostart_hint = tk.Label(
-            autostart_text,
-            text='',
-            bg=c['surface'],
-            fg=c['text_muted'],
-            font=self._font(8),
-            justify='left',
-            wraplength=580,
+        self.lbl_autostart_hint = self._bind_theme(
+            tk.Label(
+                autostart_text,
+                text='',
+                bg=c['surface'],
+                fg=c['text_muted'],
+                font=self._font(8),
+                justify='left',
+                wraplength=580,
+            ),
+            bg='surface',
+            fg='text_muted',
         )
         self.lbl_autostart_hint.pack(anchor='w', pady=(2, 0))
-        self.chk_autostart = ToggleSwitch(
-            autostart_row,
-            variable=self.var_autostart,
-            theme=c,
-            bg=c['surface'],
-            command=self._on_toggle_autostart,
+        self.chk_autostart = self._bind_switch(
+            ToggleSwitch(
+                autostart_row,
+                variable=self.var_autostart,
+                theme=c,
+                bg=c['surface'],
+                command=self._on_toggle_autostart,
+            ),
+            'surface',
         )
         self.chk_autostart.grid(row=0, column=1, sticky='e')
 
-        self.autostart_mismatch_row = tk.Frame(startup_card, bg=c['warning_soft'], padx=10, pady=6)
-        self.lbl_autostart_mismatch = tk.Label(
-            self.autostart_mismatch_row,
-            text='',
-            bg=c['warning_soft'],
-            fg=c['warning'],
-            font=self._font(8),
-            justify='left',
-            wraplength=520,
+        self.autostart_mismatch_row = self._bind_theme(
+            tk.Frame(startup_card, bg=c['warning_soft'], padx=10, pady=6),
+            bg='warning_soft',
+        )
+        self.lbl_autostart_mismatch = self._bind_theme(
+            tk.Label(
+                self.autostart_mismatch_row,
+                text='',
+                bg=c['warning_soft'],
+                fg=c['warning'],
+                font=self._font(8),
+                justify='left',
+                wraplength=520,
+            ),
+            bg='warning_soft',
+            fg='warning',
         )
         self.lbl_autostart_mismatch.pack(side='left', fill='x', expand=True)
         self.btn_fix_autostart = ttk.Button(
@@ -1285,32 +1373,38 @@ class WindowsDesktopApp:
         self.btn_fix_autostart.pack(side='right', padx=(8, 0))
 
         # Row 2: Start minimized on auto-start
-        self._start_minimized_row = tk.Frame(startup_card, bg=c['surface'], pady=5)
+        self._start_minimized_row = self._bind_theme(tk.Frame(startup_card, bg=c['surface'], pady=5), bg='surface')
         self._start_minimized_row.pack(fill='x')
         self._start_minimized_row.columnconfigure(0, weight=1)
         self.lbl_start_minimized = ttk.Label(self._start_minimized_row, text='', style='FieldLabel.TLabel')
         self.lbl_start_minimized.grid(row=0, column=0, sticky='w', padx=(0, 16))
-        self.chk_start_minimized = ToggleSwitch(
-            self._start_minimized_row,
-            variable=self.var_start_minimized,
-            theme=c,
-            bg=c['surface'],
-            command=self._on_toggle_start_minimized,
+        self.chk_start_minimized = self._bind_switch(
+            ToggleSwitch(
+                self._start_minimized_row,
+                variable=self.var_start_minimized,
+                theme=c,
+                bg=c['surface'],
+                command=self._on_toggle_start_minimized,
+            ),
+            'surface',
         )
         self.chk_start_minimized.grid(row=0, column=1, sticky='e')
 
         # Row 3: Close to tray
-        close_tray_row = tk.Frame(startup_card, bg=c['surface'], pady=5)
+        close_tray_row = self._bind_theme(tk.Frame(startup_card, bg=c['surface'], pady=5), bg='surface')
         close_tray_row.pack(fill='x')
         close_tray_row.columnconfigure(0, weight=1)
         self.lbl_close_to_tray = ttk.Label(close_tray_row, text='', style='FieldLabel.TLabel')
         self.lbl_close_to_tray.grid(row=0, column=0, sticky='w', padx=(0, 16))
-        self.chk_close_to_tray = ToggleSwitch(
-            close_tray_row,
-            variable=self.var_close_to_tray,
-            theme=c,
-            bg=c['surface'],
-            command=self._on_toggle_close_to_tray,
+        self.chk_close_to_tray = self._bind_switch(
+            ToggleSwitch(
+                close_tray_row,
+                variable=self.var_close_to_tray,
+                theme=c,
+                bg=c['surface'],
+                command=self._on_toggle_close_to_tray,
+            ),
+            'surface',
         )
         self.chk_close_to_tray.grid(row=0, column=1, sticky='e')
 
@@ -1319,18 +1413,22 @@ class WindowsDesktopApp:
         account_outer.pack(fill='x', pady=(0, 6))
         self.lbl_account_section = ttk.Label(account_card, text='', style='CardTitle.TLabel')
         self.lbl_account_section.pack(anchor='w', pady=(0, 6))
-        self.lbl_account_desc = tk.Label(
-            account_card,
-            text='',
-            bg=c['surface'],
-            fg=c['text_secondary'],
-            font=self._font(9),
-            justify='left',
-            wraplength=680,
+        self.lbl_account_desc = self._bind_theme(
+            tk.Label(
+                account_card,
+                text='',
+                bg=c['surface'],
+                fg=c['text_secondary'],
+                font=self._font(9),
+                justify='left',
+                wraplength=680,
+            ),
+            bg='surface',
+            fg='text_secondary',
         )
         self.lbl_account_desc.pack(anchor='w', pady=(0, 10))
 
-        pwd_btn_row = tk.Frame(account_card, bg=c['surface'])
+        pwd_btn_row = self._bind_theme(tk.Frame(account_card, bg=c['surface']), bg='surface')
         pwd_btn_row.pack(fill='x')
         self.btn_reset_pwd = ttk.Button(
             pwd_btn_row,
@@ -1340,34 +1438,47 @@ class WindowsDesktopApp:
         )
         self.btn_reset_pwd.pack(side='left')
 
-        self.reset_result_frame = tk.Frame(
-            account_card,
-            bg=c['success_soft'],
-            highlightbackground=c['success'],
-            highlightthickness=1,
-            padx=12,
-            pady=10,
+        self.reset_result_frame = self._bind_theme(
+            tk.Frame(
+                account_card,
+                bg=c['success_soft'],
+                highlightbackground=c['success'],
+                highlightthickness=1,
+                padx=12,
+                pady=10,
+            ),
+            bg='success_soft',
+            highlightbackground='success',
         )
-        self.lbl_reset_result = tk.Label(
-            self.reset_result_frame,
-            text='',
-            bg=c['success_soft'],
-            fg=c['success'],
-            font=self._font(9, 'bold'),
+        self.lbl_reset_result = self._bind_theme(
+            tk.Label(
+                self.reset_result_frame,
+                text='',
+                bg=c['success_soft'],
+                fg=c['success'],
+                font=self._font(9, 'bold'),
+            ),
+            bg='success_soft',
+            fg='success',
         )
         self.lbl_reset_result.pack(anchor='w', pady=(0, 6))
-        reset_code_row = tk.Frame(self.reset_result_frame, bg=c['success_soft'])
+        reset_code_row = self._bind_theme(tk.Frame(self.reset_result_frame, bg=c['success_soft']), bg='success_soft')
         reset_code_row.pack(fill='x')
-        self.lbl_reset_pwd_code = tk.Label(
-            reset_code_row,
-            text='',
-            bg=c['surface'],
-            fg=c['text'],
-            font=self._font(12, 'bold', family='Consolas'),
-            padx=12,
-            pady=4,
-            highlightbackground=c['success'],
-            highlightthickness=1,
+        self.lbl_reset_pwd_code = self._bind_theme(
+            tk.Label(
+                reset_code_row,
+                text='',
+                bg=c['surface'],
+                fg=c['text'],
+                font=self._font(12, 'bold', family='Consolas'),
+                padx=12,
+                pady=4,
+                highlightbackground=c['success'],
+                highlightthickness=1,
+            ),
+            bg='surface',
+            fg='text',
+            highlightbackground='success',
         )
         self.lbl_reset_pwd_code.pack(side='left')
         self.btn_copy_reset_pwd = ttk.Button(
@@ -1387,7 +1498,7 @@ class WindowsDesktopApp:
 
     def _build_config_tab(self):
         c = self.theme
-        tab_outer = tk.Frame(self.content_host, bg=c['bg'])
+        tab_outer = self._bind_theme(tk.Frame(self.content_host, bg=c['bg']), bg='bg')
         tab_outer.columnconfigure(0, weight=1)
         tab_outer.rowconfigure(0, weight=1)
         self._tab_frames['config'] = tab_outer
@@ -1395,33 +1506,45 @@ class WindowsDesktopApp:
         scroll_wrap, body = self._make_scrollable_tab(tab_outer)
         scroll_wrap.grid(row=0, column=0, sticky='nsew')
 
-        self.lbl_config_desc = tk.Label(
-            body,
-            text='',
-            bg=c['bg'],
-            fg=c['text_secondary'],
-            font=self._font(9),
-            justify='left',
-            wraplength=700,
+        self.lbl_config_desc = self._bind_theme(
+            tk.Label(
+                body,
+                text='',
+                bg=c['bg'],
+                fg=c['text_secondary'],
+                font=self._font(9),
+                justify='left',
+                wraplength=700,
+            ),
+            bg='bg',
+            fg='text_secondary',
         )
         self.lbl_config_desc.pack(anchor='w', pady=(0, 10))
 
-        self.pending_restart_banner = tk.Frame(
-            body,
-            bg=c['warning_soft'],
-            highlightbackground=c['warning'],
-            highlightthickness=1,
-            padx=12,
-            pady=8,
+        self.pending_restart_banner = self._bind_theme(
+            tk.Frame(
+                body,
+                bg=c['warning_soft'],
+                highlightbackground=c['warning'],
+                highlightthickness=1,
+                padx=12,
+                pady=8,
+            ),
+            bg='warning_soft',
+            highlightbackground='warning',
         )
-        self.lbl_pending_restart = tk.Label(
-            self.pending_restart_banner,
-            text='',
-            bg=c['warning_soft'],
-            fg=c['warning'],
-            font=self._font(9),
-            justify='left',
-            wraplength=680,
+        self.lbl_pending_restart = self._bind_theme(
+            tk.Label(
+                self.pending_restart_banner,
+                text='',
+                bg=c['warning_soft'],
+                fg=c['warning'],
+                font=self._font(9),
+                justify='left',
+                wraplength=680,
+            ),
+            bg='warning_soft',
+            fg='warning',
         )
         self.lbl_pending_restart.pack(anchor='w')
 
@@ -1455,19 +1578,22 @@ class WindowsDesktopApp:
         self._add_config_row(sync_card, 'anonymous_stats', kind='check')
 
         # Sticky bottom action bar inside config tab
-        bar_wrap = tk.Frame(tab_outer, bg=c['sub_bg'])
+        bar_wrap = self._bind_theme(tk.Frame(tab_outer, bg=c['sub_bg']), bg='sub_bg')
         bar_wrap.grid(row=1, column=0, sticky='ew')
-        tk.Frame(bar_wrap, bg=c['border'], height=1).pack(fill='x')
-        action_bar = tk.Frame(bar_wrap, bg=c['sub_bg'], padx=20, pady=10)
+        self._bind_theme(tk.Frame(bar_wrap, bg=c['border'], height=1), bg='border').pack(fill='x')
+        action_bar = self._bind_theme(tk.Frame(bar_wrap, bg=c['sub_bg'], padx=20, pady=10), bg='sub_bg')
         action_bar.pack(fill='x')
 
-        self.lbl_cfg_feedback = tk.Label(
-            action_bar,
-            text='',
-            bg=c['sub_bg'],
-            fg=c['success'],
-            font=self._font(9),
-            justify='left',
+        self.lbl_cfg_feedback = self._bind_theme(
+            tk.Label(
+                action_bar,
+                text='',
+                bg=c['sub_bg'],
+                fg=c['success'],
+                font=self._font(9),
+                justify='left',
+            ),
+            bg='sub_bg',
         )
         self.lbl_cfg_feedback.pack(side='left', fill='x', expand=True)
 
@@ -1495,11 +1621,11 @@ class WindowsDesktopApp:
 
     def _add_config_row(self, parent, key, *, kind='entry', width=18, choices=None):
         c = self.theme
-        row = tk.Frame(parent, bg=c['surface'], pady=6)
+        row = self._bind_theme(tk.Frame(parent, bg=c['surface'], pady=6), bg='surface')
         row.pack(fill='x')
         row.columnconfigure(0, weight=1)
 
-        text_col = tk.Frame(row, bg=c['surface'])
+        text_col = self._bind_theme(tk.Frame(row, bg=c['surface']), bg='surface')
         text_col.grid(row=0, column=0, sticky='w', padx=(0, 16))
         lbl = ttk.Label(text_col, text='', style='FieldLabel.TLabel')
         lbl.pack(anchor='w')
@@ -1518,21 +1644,25 @@ class WindowsDesktopApp:
             widget.grid(row=0, column=1, sticky='e')
         else:
             var = tk.BooleanVar(value=True)
-            widget = ToggleSwitch(row, variable=var, theme=c, bg=c['surface'])
+            widget = self._bind_switch(ToggleSwitch(row, variable=var, theme=c, bg=c['surface']), 'surface')
             widget.grid(row=0, column=1, sticky='e')
         self._cfg_vars[key] = (kind, var, widget)
 
     def _build_logs_tab(self):
         c = self.theme
-        tab_outer = tk.Frame(self.content_host, bg=c['bg'], padx=20, pady=14)
+        tab_outer = self._bind_theme(tk.Frame(self.content_host, bg=c['bg'], padx=20, pady=14), bg='bg')
         tab_outer.columnconfigure(0, weight=1)
         tab_outer.rowconfigure(1, weight=1)
         self._tab_frames['logs'] = tab_outer
 
-        toolbar = tk.Frame(tab_outer, bg=c['bg'])
+        toolbar = self._bind_theme(tk.Frame(tab_outer, bg=c['bg']), bg='bg')
         toolbar.grid(row=0, column=0, sticky='ew', pady=(0, 10))
 
-        self.lbl_logs_filter = tk.Label(toolbar, text='', bg=c['bg'], fg=c['text_secondary'], font=self._font(9))
+        self.lbl_logs_filter = self._bind_theme(
+            tk.Label(toolbar, text='', bg=c['bg'], fg=c['text_secondary'], font=self._font(9)),
+            bg='bg',
+            fg='text_secondary',
+        )
         self.lbl_logs_filter.pack(side='left', padx=(0, 6))
 
         self.var_log_filter = tk.StringVar(value='ALL')
@@ -1547,13 +1677,16 @@ class WindowsDesktopApp:
         self.cmb_log_filter.bind('<<ComboboxSelected>>', self._on_log_filter_change)
 
         self.var_autoscroll = tk.BooleanVar(value=True)
-        self.chk_autoscroll = ToggleSwitch(
-            toolbar,
-            variable=self.var_autoscroll,
-            theme=c,
-            bg=c['bg'],
-            text='',
-            font=self._font(9),
+        self.chk_autoscroll = self._bind_switch(
+            ToggleSwitch(
+                toolbar,
+                variable=self.var_autoscroll,
+                theme=c,
+                bg=c['bg'],
+                text='',
+                font=self._font(9),
+            ),
+            'bg',
         )
         self.chk_autoscroll.pack(side='left')
 
@@ -1572,24 +1705,30 @@ class WindowsDesktopApp:
         )
         self.btn_clear_logs.pack(side='right')
 
-        log_frame = tk.Frame(tab_outer, bg=c['border'], padx=1, pady=1)
+        log_frame = self._bind_theme(tk.Frame(tab_outer, bg=c['border'], padx=1, pady=1), bg='border')
         log_frame.grid(row=1, column=0, sticky='nsew')
-        log_inner = tk.Frame(log_frame, bg=c['log_bg'])
+        log_inner = self._bind_theme(tk.Frame(log_frame, bg=c['log_bg']), bg='log_bg')
         log_inner.pack(fill='both', expand=True)
 
-        self.txt_logs = tk.Text(
-            log_inner,
-            bg=c['log_bg'],
-            fg=c['log_fg'],
-            insertbackground=c['log_fg'],
-            selectbackground=c['accent'],
-            selectforeground='#ffffff',
-            bd=0,
-            padx=10,
-            pady=8,
-            wrap='word',
-            font=self._font(9, family='Consolas'),
-            state='disabled',
+        self.txt_logs = self._bind_theme(
+            tk.Text(
+                log_inner,
+                bg=c['log_bg'],
+                fg=c['log_fg'],
+                insertbackground=c['log_fg'],
+                selectbackground=c['accent'],
+                selectforeground='#ffffff',
+                bd=0,
+                padx=10,
+                pady=8,
+                wrap='word',
+                font=self._font(9, family='Consolas'),
+                state='disabled',
+            ),
+            bg='log_bg',
+            fg='log_fg',
+            insertbackground='log_fg',
+            selectbackground='accent',
         )
         log_scroll = ttk.Scrollbar(log_inner, orient='vertical', command=self.txt_logs.yview)
         self.txt_logs.configure(yscrollcommand=log_scroll.set)
@@ -1603,7 +1742,7 @@ class WindowsDesktopApp:
         self.txt_logs.tag_configure('ERROR', foreground='#f87171')
         self.txt_logs.tag_configure('CRITICAL', foreground='#f472b6')
 
-    def _select_tab(self, key):
+    def _select_tab(self, key, *, reload_config=True):
         c = self.theme
         self.current_tab = key
         for name, frame in self._tab_frames.items():
@@ -1615,12 +1754,13 @@ class WindowsDesktopApp:
                 frame.grid_forget()
                 self._tab_buttons[name].configure(fg=c['text_secondary'])
                 self._tab_indicators[name].configure(bg=c['surface'])
-        if key == 'config':
+        if key == 'config' and reload_config:
             self._reload_config_form(silent=True)
 
     def _apply_texts(self):
         self.root.title(self._t('desktop_window_title'))
         self.lbl_subtitle.configure(text=self._t('desktop_subtitle'))
+        self.btn_theme.configure(text=self._t('desktop_theme_to_light' if self.theme['dark'] else 'desktop_theme_to_dark'))
         self.btn_lang.configure(text=self._t('desktop_lang_switch'))
 
         self._tab_buttons['overview'].configure(text=self._t('desktop_tab_overview'))
@@ -1686,6 +1826,38 @@ class WindowsDesktopApp:
         self._refresh_autostart_ui()
         if self.tray is not None:
             self.tray.update_labels(self._tray_labels())
+
+    def _toggle_theme(self):
+        self.theme = LIGHT_THEME if self.theme['dark'] else DARK_THEME
+        mode = 'dark' if self.theme['dark'] else 'light'
+        try:
+            self.prefs = desktopConfig.save_desktop_prefs({'theme': mode})
+        except Exception:
+            self.prefs['theme'] = mode
+        self._apply_theme()
+
+    def _apply_theme(self):
+        c = self.theme
+        self.root.configure(bg=c['bg'])
+        self._apply_titlebar_theme()
+        self._configure_styles()
+        for widget, roles in self._theme_bindings:
+            try:
+                if not widget.winfo_exists():
+                    continue
+                widget.configure(**{opt: c[role] for opt, role in roles.items()})
+            except Exception:
+                pass
+        for switch, bg_role in self._switch_bindings:
+            try:
+                if switch.winfo_exists():
+                    switch.apply_theme(c, bg=c[bg_role])
+            except Exception:
+                pass
+        self.btn_theme.configure(text=self._t('desktop_theme_to_light' if c['dark'] else 'desktop_theme_to_dark'))
+        self.lbl_cfg_feedback.configure(fg=c['danger'] if self._cfg_feedback_error else c['success'])
+        self._select_tab(self.current_tab, reload_config=False)
+        self._refresh_status_badge()
 
     def _toggle_language(self):
         self.lang = 'en' if self.lang == 'zh_CN' else 'zh_CN'
@@ -1986,6 +2158,7 @@ class WindowsDesktopApp:
 
     def _set_config_feedback(self, message, *, is_error=False):
         c = self.theme
+        self._cfg_feedback_error = bool(is_error)
         self.lbl_cfg_feedback.configure(text=message, fg=c['danger'] if is_error else c['success'])
         if self._cfg_status_timer is not None:
             self.root.after_cancel(self._cfg_status_timer)

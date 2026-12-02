@@ -33,7 +33,9 @@ SERVER_DEFAULTS = {
 DESKTOP_DEFAULTS = {
     'close_to_tray': True,
     'start_minimized': True,
+    'theme': 'system',
 }
+DESKTOP_THEMES = ('system', 'light', 'dark')
 
 LOG_LEVEL_VALUES = (0, 1, 2, 3, 4)
 
@@ -318,6 +320,14 @@ def save_server_settings(
         }
 
 
+def _parse_theme(value):
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+        if cleaned in DESKTOP_THEMES:
+            return cleaned
+    raise ValueError('invalid theme')
+
+
 def load_desktop_prefs(config_path=CONFIG_PATH):
     prefs = dict(DESKTOP_DEFAULTS)
     with app_config.CONFIG_LOCK:
@@ -331,7 +341,8 @@ def load_desktop_prefs(config_path=CONFIG_PATH):
         for key in DESKTOP_DEFAULTS:
             if key in section:
                 try:
-                    prefs[key] = _parse_bool(section.get(key, raw=True))
+                    raw_val = section.get(key, raw=True)
+                    prefs[key] = _parse_theme(raw_val) if key == 'theme' else _parse_bool(raw_val)
                 except ValueError:
                     pass
     return prefs
@@ -343,12 +354,15 @@ def save_desktop_prefs(prefs, config_path=CONFIG_PATH):
     normalized = load_desktop_prefs(config_path)
     for key in DESKTOP_DEFAULTS:
         if key in prefs:
-            normalized[key] = _parse_bool(prefs[key])
+            normalized[key] = _parse_theme(prefs[key]) if key == 'theme' else _parse_bool(prefs[key])
     with app_config.CONFIG_LOCK:
         parser = _read_parser(config_path)
         if not parser.has_section('desktop'):
             parser.add_section('desktop')
         for key, value in normalized.items():
-            parser.set('desktop', key, 'true' if value else 'false')
+            if isinstance(value, bool):
+                parser.set('desktop', key, 'true' if value else 'false')
+            else:
+                parser.set('desktop', key, str(value))
         _atomic_write_ini(parser, config_path)
     return normalized

@@ -95,6 +95,28 @@ def apply_window_dark_titlebar(hwnd, dark):
                 ctypes.sizeof(value),
             )
             if res == 0:
+                try:
+                    # Force non-client frame repaint so the titlebar updates immediately.
+                    SWP_NOSIZE = 0x0001
+                    SWP_NOMOVE = 0x0002
+                    SWP_NOZORDER = 0x0004
+                    SWP_NOACTIVATE = 0x0010
+                    SWP_FRAMECHANGED = 0x0020
+                    user32 = ctypes.windll.user32
+                    user32.SetWindowPos.argtypes = [
+                        wintypes.HWND, wintypes.HWND,
+                        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                        wintypes.UINT,
+                    ]
+                    user32.SetWindowPos.restype = wintypes.BOOL
+                    user32.SetWindowPos(
+                        wintypes.HWND(hwnd),
+                        wintypes.HWND(0),
+                        0, 0, 0, 0,
+                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    )
+                except Exception:
+                    pass
                 return True
     except Exception:
         pass

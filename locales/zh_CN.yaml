@@ -208,6 +208,8 @@ desktop_tab_overview: 概览
 desktop_tab_config: 配置项
 desktop_tab_logs: 运行日志
 desktop_lang_switch: English
+desktop_theme_to_dark: 暗色
+desktop_theme_to_light: 浅色
 desktop_minimize_tray: 最小化到托盘
 desktop_exit: 退出程序
 desktop_tray_hint: 关闭窗口将隐藏到系统托盘，后台同步不受影响

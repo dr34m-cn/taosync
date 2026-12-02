@@ -208,6 +208,8 @@ desktop_tab_overview: Overview
 desktop_tab_config: Configuration
 desktop_tab_logs: Logs
 desktop_lang_switch: 中文
+desktop_theme_to_dark: Dark
+desktop_theme_to_light: Light
 desktop_minimize_tray: Minimize to Tray
 desktop_exit: Exit
 desktop_tray_hint: Closing the window hides to the system tray while sync continues in the background
