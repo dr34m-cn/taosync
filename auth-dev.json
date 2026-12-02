@@ -1192,6 +1192,12 @@
     "v0.5.3-dev-test-build7": [],
     "v0.5.3-dev-test-build8": [],
     "v0.5.3-dev-test-build9": [],
+    "v0.5.4": [
+      "cnb",
+      "esa",
+      "github",
+      "r2"
+    ],
     "v0.5.4-dev-build7": [],
     "v0.5.4-dev-build9": [
       "cnb",
