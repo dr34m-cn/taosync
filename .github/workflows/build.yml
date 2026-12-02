@@ -25,6 +25,8 @@ jobs:
       VERSION_TAGS: ${{ steps.getVersion.outputs.VERSION_TAGS }}
       DOCKER_PLATFORMS: ${{ steps.getVersion.outputs.DOCKER_PLATFORMS }}
       STATICX_TARGETS: ${{ steps.getVersion.outputs.STATICX_TARGETS }}
+      BUILD_WINDOWS: ${{ steps.getVersion.outputs.BUILD_WINDOWS }}
+      WINDOWS_TARGETS: ${{ steps.getVersion.outputs.WINDOWS_TARGETS }}
 
     steps:
       - name: 检出仓库代码
@@ -40,10 +42,20 @@ jobs:
           cuVersion=$(printf '%s' "${versionList[0]}" | xargs)
           if [[ "$cuVersion" == *dev-test* ]]; then
             dockerPlatforms='["linux/amd64"]'
+            buildWindows='true'
+            windowsTargets='[{"os":"windows-latest","platform":"amd64"}]'
+          elif [[ "$cuVersion" == *dev* ]]; then
+            dockerPlatforms='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/arm/v6","linux/s390x","linux/ppc64le"]'
+            buildWindows='false'
+            windowsTargets='[{"os":"windows-latest","platform":"amd64"}]'
           else
             dockerPlatforms='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/arm/v6","linux/s390x","linux/ppc64le"]'
+            buildWindows='true'
+            windowsTargets='[{"os":"windows-latest","platform":"amd64"},{"os":"windows-11-arm","platform":"arm64"}]'
           fi
           echo "DOCKER_PLATFORMS=$dockerPlatforms" >> "$GITHUB_OUTPUT"
+          echo "BUILD_WINDOWS=$buildWindows" >> "$GITHUB_OUTPUT"
+          echo "WINDOWS_TARGETS=$windowsTargets" >> "$GITHUB_OUTPUT"
           staticxTargets=$(jq -cn --argjson platforms "$dockerPlatforms" '[
             {platform:"amd64", target_arch:"amd64",  cache_platform:"linux-amd64",  lib_path:"/usr/lib/x86_64-linux-gnu"},
             {platform:"arm64", target_arch:"arm64",  cache_platform:"linux-arm64",  lib_path:"/usr/lib/aarch64-linux-gnu"},
@@ -337,27 +349,17 @@ jobs:
   build-windows:
     name: 构建windows
     strategy:
+      fail-fast: false
       matrix:
-        os:
-          - windows-latest
-          - windows-11-arm
+        include: ${{ fromJSON(needs.get-version.outputs.WINDOWS_TARGETS) }}
     runs-on: ${{ matrix.os }}
     needs: [get-version, build-frontend]
     env:
-      VERSION: ${{needs.get-version.outputs.VERSION}}
-    if: ${{ !contains(needs.get-version.outputs.VERSION, 'dev') }}
+      VERSION: ${{ needs.get-version.outputs.VERSION }}
+      PLATFORM: ${{ matrix.platform }}
+    if: ${{ needs.get-version.outputs.BUILD_WINDOWS == 'true' }}
 
     steps:
-      - name: 判断平台
-        run: |
-          $os = "${{ matrix.os }}"
-          if ($os -eq "windows-latest") {
-            $PLATFORM = "amd64"
-          } else {
-            $PLATFORM = "arm64"
-          }
-          "PLATFORM=$PLATFORM" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
       - name: 检出仓库代码
         uses: actions/checkout@v4
 
@@ -374,16 +376,64 @@ jobs:
 
       - name: 安装依赖并构建打包
         run: |
+          $ErrorActionPreference = "Stop"
+          python -c "import tkinter; print('Tk:', tkinter.TkVersion)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install 'pyinstaller>=6,<7'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install -r requirements.txt
-          python -m PyInstaller ${{ env.APP_NAME }}.spec
-          cd dist && 7z a ${{ env.APP_NAME }}-${{ env.VERSION }}-windows-${{ env.PLATFORM }}.zip *
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $pkgDir = Join-Path (Get-Location) "dist\packages"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+
+          $consoleTarget = "windows-$($env:PLATFORM)"
+          $desktopTarget = "windows-$($env:PLATFORM)-desktop"
+
+          try {
+            Set-Content -Path build-target.txt -Value $consoleTarget -NoNewline -Encoding ascii
+            python -m PyInstaller --noconfirm --clean --distpath dist\console --workpath build\console "$($env:APP_NAME).spec"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Push-Location dist\console
+            7z a (Join-Path $pkgDir "$($env:APP_NAME)-$($env:VERSION)-$consoleTarget.zip") "$($env:APP_NAME).exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+
+            Set-Content -Path build-target.txt -Value $desktopTarget -NoNewline -Encoding ascii
+            python -m PyInstaller --noconfirm --clean --distpath dist\desktop --workpath build\desktop "$($env:APP_NAME)Desktop.spec"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Push-Location dist\desktop
+            7z a (Join-Path $pkgDir "$($env:APP_NAME)-$($env:VERSION)-$desktopTarget.zip") "$($env:APP_NAME).exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue build-target.txt
+          }
+
+          @'
+          import runpy, sys
+          from pathlib import Path
+
+          pkg_dir, version, console_target, desktop_target = sys.argv[1:5]
+          manifest = runpy.run_path('scripts/release-checksums.py')['manifest']
+          rows = {target: sha for sha, target in manifest(Path(pkg_dir), version)}
+          for expected in (console_target, desktop_target):
+              if expected not in rows:
+                  sys.exit(f'Missing Windows package for {expected}: got {sorted(rows)}')
+          if rows[console_target] == rows[desktop_target]:
+              sys.exit('Console and desktop Windows binaries unexpectedly share the same SHA-256')
+          for target, sha in sorted(rows.items()):
+              print(f'Verified {target}: {sha}')
+          '@ | python - "$pkgDir" "$($env:VERSION)" "$consoleTarget" "$desktopTarget"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 上传artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dist-windows-${{ env.PLATFORM }}
-          path: dist/*.zip
+          name: dist-windows-${{ matrix.platform }}
+          path: dist/packages/*.zip
+          if-no-files-found: error
+          retention-days: 1
 
   build-darwin:
     name: 构建darwin

@@ -202,3 +202,108 @@ android_shell_close: 关闭
 android_shell_reset_failed: "重置密码失败：{error}"
 android_shell_password_reset_log: "已通过本地页面重置账号 {userName} 的密码"
 android_shell_local_only: 仅允许本机壳页面调用
+desktop_window_title: TaoSync 桌面控制台
+desktop_subtitle: 自动化文件同步管理服务
+desktop_tab_overview: 概览
+desktop_tab_config: 配置项
+desktop_tab_logs: 运行日志
+desktop_lang_switch: English
+desktop_minimize_tray: 最小化到托盘
+desktop_exit: 退出程序
+desktop_tray_hint: 关闭窗口将隐藏到系统托盘，后台同步不受影响
+desktop_status_starting: 启动中…
+desktop_status_running: 运行中
+desktop_status_restarting: 重启中…
+desktop_status_error: 启动失败
+desktop_service_section: 服务状态与入口
+desktop_version_label: 当前版本
+desktop_target_label: 构建架构
+desktop_web_url_label: Web 访问地址
+desktop_https_url_label: HTTPS 访问地址
+desktop_data_dir_label: 数据目录
+desktop_open_web: 打开 Web 界面
+desktop_copy_url: 复制地址
+desktop_copied: 已复制
+desktop_restart_service: 重启服务
+desktop_open_data_dir: 打开数据目录
+desktop_start_error_hint: "服务启动失败：{error}。您可以在「配置项」中修改端口等配置后点击「保存并重启」。"
+desktop_initial_pwd_title: 首次启动已为管理员生成随机密码
+desktop_initial_pwd_desc: "账号：{userName}，请妥善保存或登录后立即修改。"
+desktop_startup_section: 启动与托盘行为
+desktop_autostart: 开机自启（当前用户登录时自动启动）
+desktop_autostart_minimized: 开机自启时最小化到系统托盘
+desktop_close_to_tray: 点击窗口关闭按钮时最小化到系统托盘
+desktop_autostart_enabled_hint: "已注册开机自启：{path}"
+desktop_autostart_disabled_hint: 未开启开机自启，关闭后无注册表残留
+desktop_autostart_mismatch: "检测到开机自启指向其他路径（{path}），点击可更新为当前程序路径。"
+desktop_autostart_fix: 更新自启路径
+desktop_autostart_error: "更新开机自启失败：{error}"
+desktop_account_section: 账号与密码管理
+desktop_account_desc: 忘记 Web 管理后台登录密码时，可在此直接重置主管理员密码，重置后原有登录会话将立即失效。
+desktop_reset_password: 重置管理员密码
+desktop_reset_pwd_title: 重置管理员密码
+desktop_reset_pwd_prompt: 输入新密码，或留空以自动生成 8 位随机密码：
+desktop_reset_pwd_placeholder: 留空则自动生成随机密码
+desktop_reset_pwd_confirm: 确认重置
+desktop_reset_pwd_cancel: 取消
+desktop_reset_pwd_result: "已重置账号 {userName} 的密码："
+desktop_reset_pwd_copy: 复制密码
+desktop_reset_pwd_hide: 隐藏
+desktop_reset_pwd_failed: "重置密码失败：{error}"
+desktop_invalid_password: 密码不能超过 128 个字符，且不能包含控制字符
+desktop_shell_password_reset_log: "已通过 Windows 桌面控制壳重置账号 {userName} 的密码"
+desktop_config_desc: 修改配置将写入 data/config.ini。标注「需重启」的配置项将在重启服务后生效，其余配置保存后立即生效。
+desktop_config_pending_restart: 检测到已保存的配置尚未生效，请点击「重启服务」以应用最新配置。
+desktop_config_group_service: 服务与日志配置（需重启生效）
+desktop_config_group_sync: 同步与系统策略（保存后立即生效）
+desktop_cfg_port: HTTP 监听端口
+desktop_cfg_port_hint: 默认 8023，范围 1–65535
+desktop_cfg_expires: 登录有效期（天）
+desktop_cfg_expires_hint: 默认 2 天
+desktop_cfg_log_level: 文件日志等级
+desktop_cfg_log_level_hint: 写入 data/log 的最低日志级别
+desktop_cfg_console_level: 窗口日志等级
+desktop_cfg_console_level_hint: 控制台与实时日志的最低显示级别
+desktop_cfg_log_save: 日志保留天数
+desktop_cfg_log_save_hint: 0 表示保留全部日志
+desktop_cfg_task_save: 任务记录保留天数
+desktop_cfg_task_save_hint: 0 表示保留全部任务记录
+desktop_cfg_timeout: 任务超时时间（小时）
+desktop_cfg_timeout_hint: 0 表示不限制超时时间
+desktop_cfg_source_full_scan_days: 源目录模式完整比对周期（天）
+desktop_cfg_source_full_scan_days_hint: 支持小数，0 表示关闭定期完整比对
+desktop_cfg_aliyun_auth_server: 阿里云盘授权服务地址
+desktop_cfg_aliyun_auth_server_hint: "默认 https://taoapi.dr34m.cn，可填写自建服务地址"
+desktop_cfg_anonymous_stats: 开启匿名同步统计
+desktop_cfg_anonymous_stats_hint: 仅上报每次成功同步的文件数和总大小，不含用户或文件信息
+desktop_config_reload: 重新加载
+desktop_config_save: 保存配置
+desktop_config_save_restart: 保存并重启
+desktop_config_saved: 配置已保存并立即生效。
+desktop_config_saved_restart: 配置已保存，重启服务后生效。
+desktop_config_save_failed: "保存配置失败：{error}"
+desktop_config_invalid: 配置内容无效
+desktop_config_invalid_port: HTTP 端口必须是 1 到 65535 之间的整数
+desktop_config_port_https_conflict: "HTTP 端口不能与当前已启用的 HTTPS 端口（{port}）相同"
+desktop_config_invalid_expires: 登录有效期必须是 1 到 3650 之间的整数
+desktop_config_invalid_level: 日志等级必须是 0 到 4 之间的整数
+desktop_config_invalid_non_negative_int: "{field}必须是非负整数"
+desktop_config_invalid_non_negative_number: "{field}必须是非负数字"
+desktop_config_invalid_auth_server: "阿里云盘授权服务地址必须是有效的 http:// 或 https:// 地址"
+desktop_logs_filter: 日志级别
+desktop_logs_filter_all: 全部
+desktop_logs_autoscroll: 自动滚动
+desktop_logs_clear: 清空
+desktop_logs_open_dir: 打开日志目录
+desktop_tray_show: 打开控制面板
+desktop_tray_open_web: 打开 Web 界面
+desktop_tray_restart: 重启服务
+desktop_tray_exit: 退出 TaoSync
+desktop_tray_minimized_title: TaoSync 正在后台运行
+desktop_tray_minimized_msg: 已最小化到系统托盘，单击托盘图标可重新打开控制面板。
+desktop_confirm_title: 确认操作
+desktop_confirm_restart: 确定要重启 TaoSync 服务吗？
+desktop_confirm_restart_busy: 当前有同步任务正在运行，重启将会中断进行中的任务，确定要继续吗？
+desktop_confirm_exit: 确定要退出 TaoSync 吗？退出后后台同步服务将停止运行。
+desktop_confirm_exit_busy: 当前有同步任务正在运行，退出将会中断进行中的任务，确定要继续吗？
+desktop_source_restart_notice: 当前为源码运行模式，配置已保存，请手动重新启动程序使新配置生效。

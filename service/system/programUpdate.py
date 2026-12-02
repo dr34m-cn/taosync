@@ -64,7 +64,10 @@ def platform_target():
         return androidUpdater.ANDROID_TARGET
     if os.environ.get('STATICX_PROG_PATH'):
         return 'linux-StaticX-' + ('arm32' if arch.startswith('arm-v') else arch)
-    return platform.system().lower() + '-' + arch
+    target = platform.system().lower() + '-' + arch
+    if os.environ.get('TAO_DESKTOP_MODE') == '1' and target.startswith('windows-'):
+        return target + '-desktop'
+    return target
 
 
 def supported():

@@ -75,6 +75,11 @@ def cancelProgramUpdate():
         _updating = False
 
 
+def hasRunningJobs():
+    with _runGate:
+        return any(lock.locked() for lock in _runLocks)
+
+
 def getScheduler():
     """所有作业共用一个调度器，避免每个作业各自创建线程池。"""
     global _scheduler

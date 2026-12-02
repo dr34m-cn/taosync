@@ -119,15 +119,22 @@ def resetPasswd(userName, key, passwd=None):
     userMapper.resetPasswd(user['id'], commonUtils.hashPasswd(passwd.strip()))
 
 
-def resetPrimaryPasswd():
+def resetPrimaryPasswd(passwd=None):
     """
-    重置主管理员密码为新的随机密码（仅用于本机壳页面）
+    重置主管理员密码（留空则生成随机密码，仅用于本机壳页面/桌面控制壳）
     """
     user = userMapper.getPrimaryUser()
-    passwd = commonUtils.generatePasswd(8)
-    userMapper.resetPasswd(user['id'], commonUtils.hashPasswd(passwd))
+    if passwd is None or (isinstance(passwd, str) and not passwd.strip()):
+        new_passwd = commonUtils.generatePasswd(8)
+    else:
+        if not isinstance(passwd, str):
+            raise ValueError(G('desktop_invalid_password'))
+        new_passwd = passwd.strip()
+        if not new_passwd or len(new_passwd) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in new_passwd):
+            raise ValueError(G('desktop_invalid_password'))
+    userMapper.resetPasswd(user['id'], commonUtils.hashPasswd(new_passwd))
     clearPwdErrors()
     return {
         'userName': user['userName'],
-        'passwd': passwd,
+        'passwd': new_passwd,
     }

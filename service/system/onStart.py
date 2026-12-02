@@ -24,8 +24,10 @@ def init():
     logger = logging.getLogger()
     # 初始化数据库，没有则创建
     passwd = sqlInit.init_sql()
+    generated_password = None
     if passwd is not None:
         if getConfig()['server']['password'] == DEFAULT_PASSWORD:
+            generated_password = passwd
             msg = G('admin_password_generated').format(passwd)
         else:
             msg = G('admin_password_configured')
@@ -35,3 +37,6 @@ def init():
     logJobService.startJob()
     # 修改异常中止状态，启动任务
     initJob()
+    return {
+        'generated_password': generated_password,
+    }

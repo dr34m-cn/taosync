@@ -21,12 +21,18 @@ from service.system.httpsListener import HttpsListener
 
 
 class MainIndex(RequestHandler):
+    def initialize(self, frontend_path=None):
+        self._frontend_path = frontend_path
+
     def get(self):
         self.set_header('Cache-Control', 'no-store')
-        self.render(os.path.join(frontendPath, "front/index.html"))
+        root = self._frontend_path if self._frontend_path is not None else frontendPath
+        self.render(os.path.join(root, "front/index.html"))
 
 
-def make_app():
+def make_app(server_cfg=None, frontend_path=None):
+    srv = server if server_cfg is None else server_cfg
+    front_root = frontendPath if frontend_path is None else frontend_path
     # 以/svr/noAuth开头的请求无需鉴权，例如登录等
     return Application([
         (r"/svr/noAuth/login", systemController.Login),
@@ -48,10 +54,10 @@ def make_app():
         (r"/svr/job/groups", jobController.JobGroups),
         (r"/svr/job/links", jobController.JobLinks),
         (r"/svr/notify", notifyController.Notify),
-        (r"/(?:index\.html)?", MainIndex),
+        (r"/(?:index\.html)?", MainIndex, {"frontend_path": front_root}),
         (r"/(.*)", StaticFileHandler,
-         {"path": os.path.join(frontendPath, "front")})
-    ], cookie_secret=server['passwdStr'])
+         {"path": os.path.join(front_root, "front")})
+    ], cookie_secret=srv['passwdStr'])
 
 
 async def main():

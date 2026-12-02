@@ -1,0 +1,448 @@
+import asyncio
+import configparser
+import hashlib
+import io
+import json
+import logging
+import os
+import runpy
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import yaml
+
+from apiServer.trust_manifest import (
+    artifact_filename,
+    build_downloads_catalog,
+    encode_manifest,
+    load_download_sources,
+)
+from common import LNG, commonService, config, locales
+from service.system import (
+    desktopConfig,
+    programUpdate as update,
+    updateLauncher as launcher,
+    userService,
+    windowsAutostart,
+    windowsDesktopApp,
+    windowsTray,
+)
+
+
+class _MemoryRegStore:
+    def __init__(self, initial=None):
+        self.data = dict(initial or {})
+
+    def get(self, name):
+        return self.data.get(name)
+
+    def set(self, name, value):
+        self.data[name] = value
+
+    def delete(self, name):
+        self.data.pop(name, None)
+
+
+class DesktopConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.cfg_path = self.root / 'config.ini'
+        self.https_path = self.root / 'https.pem'
+        self.runtime = dict(desktopConfig.SERVER_DEFAULTS)
+        self.enterContext(patch.object(config, 'sysConfig', {'server': self.runtime, 'db': {'dbname': ':memory:'}}))
+
+    def test_save_preserves_password_and_desktop_section_and_updates_live_settings(self):
+        self.cfg_path.write_text(
+            '[tao]\npassword=KeepMeSecret\ntask_timeout=24\nsource_full_scan_hours=48\n\n'
+            '[desktop]\nclose_to_tray=false\nstart_minimized=true\n',
+            encoding='utf-8',
+        )
+        new_values = dict(desktopConfig.SERVER_DEFAULTS)
+        new_values.update({
+            'task_save': 30,
+            'timeout': 48,
+            'source_full_scan_days': 7.5,
+            'aliyun_auth_server': 'https://auth.example.com/',
+            'anonymous_stats': False,
+        })
+        result = desktopConfig.save_server_settings(
+            new_values,
+            config_path=str(self.cfg_path),
+            https_pem_path=str(self.https_path),
+            lang='zh_CN',
+        )
+        self.assertFalse(result['restart_required'])
+        self.assertEqual(self.runtime['task_save'], 30)
+        self.assertEqual(self.runtime['timeout'], 48)
+        self.assertEqual(self.runtime['source_full_scan_days'], 7.5)
+        self.assertEqual(self.runtime['aliyun_auth_server'], 'https://auth.example.com')
+        self.assertFalse(self.runtime['anonymous_stats'])
+
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read(self.cfg_path, encoding='utf-8')
+        self.assertEqual(parser.get('tao', 'password'), 'KeepMeSecret')
+        self.assertEqual(parser.get('tao', 'task_timeout'), '48')
+        self.assertFalse(parser.has_option('tao', 'source_full_scan_hours'))
+        self.assertEqual(parser.get('desktop', 'close_to_tray'), 'false')
+        self.assertEqual(parser.get('desktop', 'start_minimized'), 'true')
+
+    def test_restart_required_keys_flag_pending_restart_without_mutating_running_port(self):
+        new_values = dict(desktopConfig.SERVER_DEFAULTS)
+        new_values['port'] = 18023
+        new_values['log_level'] = 0
+        result = desktopConfig.save_server_settings(
+            new_values,
+            config_path=str(self.cfg_path),
+            https_pem_path=str(self.https_path),
+            lang='en',
+        )
+        self.assertTrue(result['restart_required'])
+        self.assertEqual(self.runtime['port'], 8023)
+
+        loaded = desktopConfig.load_server_settings(config_path=str(self.cfg_path))
+        self.assertTrue(loaded['pending_restart'])
+        self.assertEqual(loaded['values']['port'], 18023)
+        self.assertEqual(loaded['running']['port'], 8023)
+
+    def test_validation_rejects_bad_port_https_conflict_and_bad_url(self):
+        self.https_path.write_text('# TaoSync: HTTPS port 8443\n-----BEGIN CERTIFICATE-----\nabc\n', encoding='utf-8')
+        bad_port = dict(desktopConfig.SERVER_DEFAULTS, port=8443)
+        with self.assertRaisesRegex(ValueError, '8443'):
+            desktopConfig.save_server_settings(
+                bad_port,
+                config_path=str(self.cfg_path),
+                https_pem_path=str(self.https_path),
+                lang='en',
+            )
+
+        with self.assertRaises(ValueError):
+            desktopConfig.validate_server_settings(dict(desktopConfig.SERVER_DEFAULTS, port=70000), lang='en')
+        with self.assertRaises(ValueError):
+            desktopConfig.validate_server_settings(dict(desktopConfig.SERVER_DEFAULTS, expires=0), lang='en')
+        with self.assertRaises(ValueError):
+            desktopConfig.validate_server_settings(dict(desktopConfig.SERVER_DEFAULTS, log_level=9), lang='en')
+        with self.assertRaises(ValueError):
+            desktopConfig.validate_server_settings(
+                dict(desktopConfig.SERVER_DEFAULTS, aliyun_auth_server='ftp://example.com'),
+                lang='en',
+            )
+
+    def test_desktop_prefs_round_trip(self):
+        self.assertEqual(desktopConfig.load_desktop_prefs(str(self.cfg_path)), {
+            'close_to_tray': True,
+            'start_minimized': True,
+        })
+        saved = desktopConfig.save_desktop_prefs({'close_to_tray': False}, str(self.cfg_path))
+        self.assertEqual(saved, {'close_to_tray': False, 'start_minimized': True})
+        self.assertEqual(desktopConfig.load_desktop_prefs(str(self.cfg_path)), saved)
+
+
+class WindowsAutostartTest(unittest.TestCase):
+    def test_enable_disable_minimized_and_path_mismatch(self):
+        store = _MemoryRegStore()
+        exe = r'D:\My Apps\TaoSync\taoSync.exe'
+        status = windowsAutostart.get_autostart_status(executable=exe, store=store)
+        self.assertTrue(status['supported'])
+        self.assertFalse(status['enabled'])
+        self.assertFalse(status['path_mismatch'])
+
+        enabled = windowsAutostart.set_autostart(True, minimized=True, executable=exe, store=store)
+        self.assertTrue(enabled['enabled'])
+        self.assertTrue(enabled['minimized'])
+        self.assertEqual(store.get(windowsAutostart.VALUE_NAME), f'"{exe}" --minimized')
+
+        # Switching to non-minimized updates command cleanly.
+        shown = windowsAutostart.set_autostart(True, minimized=False, executable=exe, store=store)
+        self.assertTrue(shown['enabled'])
+        self.assertFalse(shown['minimized'])
+        self.assertEqual(store.get(windowsAutostart.VALUE_NAME), f'"{exe}"')
+
+        # Moving executable detects path mismatch.
+        moved_exe = r'E:\Moved\TaoSync\taoSync.exe'
+        moved_status = windowsAutostart.get_autostart_status(executable=moved_exe, store=store)
+        self.assertFalse(moved_status['enabled'])
+        self.assertTrue(moved_status['registered'])
+        self.assertTrue(moved_status['path_mismatch'])
+
+        # Disabling deletes registry entry cleanly.
+        disabled = windowsAutostart.set_autostart(False, executable=moved_exe, store=store)
+        self.assertFalse(disabled['enabled'])
+        self.assertFalse(disabled['registered'])
+        self.assertIsNone(store.get(windowsAutostart.VALUE_NAME))
+
+    def test_resolve_launcher_target_prefers_tao_launcher_exe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stable_exe = Path(tmp) / 'taoSync.exe'
+            stable_exe.write_bytes(b'stub')
+            with patch.dict(os.environ, {'TAO_LAUNCHER_EXE': str(stable_exe)}):
+                exe, script = windowsAutostart.resolve_launcher_target()
+        self.assertEqual(Path(exe).resolve(), stable_exe.resolve())
+        self.assertIsNone(script)
+
+
+class WindowsDesktopHelpersTest(unittest.TestCase):
+    def test_single_instance_identifiers_are_deterministic_per_directory(self):
+        a = windowsTray.instance_id_for_dir('/tmp/taosync-a')
+        b = windowsTray.instance_id_for_dir('/tmp/taosync-b')
+        self.assertEqual(a, windowsTray.instance_id_for_dir('/tmp/taosync-a'))
+        self.assertNotEqual(a, b)
+        self.assertIn(a, windowsTray.mutex_name_for_dir('/tmp/taosync-a'))
+        self.assertIn(a, windowsTray.window_class_for_dir('/tmp/taosync-a'))
+
+    def test_set_logger_preserves_external_desktop_handler_across_rotations(self):
+        root_logger = logging.getLogger()
+        original_handlers = list(root_logger.handlers)
+        original_level = root_logger.level
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                os.makedirs('data/log', exist_ok=True)
+                root_logger.handlers.clear()
+                buf = windowsDesktopApp.DesktopLogBuffer()
+                ext = windowsDesktopApp.DesktopLogHandler(buf)
+                root_logger.addHandler(ext)
+                with patch.object(commonService, 'getConfig', return_value={'server': {'log_level': 1, 'console_level': 2}}):
+                    commonService.setLogger()
+                    commonService.setLogger()
+                self.assertIn(ext, root_logger.handlers)
+                file_handlers = [h for h in root_logger.handlers if getattr(h, '_taosync_file_handler', False)]
+                stream_handlers = [h for h in root_logger.handlers if getattr(h, '_taosync_stream_handler', False)]
+                self.assertEqual(len(file_handlers), 1)
+                self.assertEqual(len(stream_handlers), 1)
+                root_logger.info('desktop log check')
+                entries, seq = buf.since(0)
+                self.assertGreater(seq, 0)
+                self.assertTrue(any('desktop log check' in entry[4] for entry in entries))
+            finally:
+                for handler in list(root_logger.handlers):
+                    root_logger.removeHandler(handler)
+                    if handler not in original_handlers:
+                        try:
+                            handler.close()
+                        except Exception:
+                            pass
+                for handler in original_handlers:
+                    root_logger.addHandler(handler)
+                root_logger.setLevel(original_level)
+                os.chdir(original_cwd)
+
+    def test_reset_primary_password_supports_random_and_custom(self):
+        fake_user = {'id': 1, 'userName': 'admin'}
+        stored = []
+
+        def fake_reset(uid, hashed):
+            stored.append((uid, hashed))
+
+        with patch.object(userService.userMapper, 'getPrimaryUser', return_value=fake_user), \
+                patch.object(userService.userMapper, 'resetPasswd', side_effect=fake_reset):
+            prev_lang = LNG.get_context_lang()
+            LNG.set_context_lang('en')
+            try:
+                res_random = userService.resetPrimaryPasswd()
+                self.assertEqual(res_random['userName'], 'admin')
+                self.assertEqual(len(res_random['passwd']), 8)
+
+                res_custom = userService.resetPrimaryPasswd('  MyNewPass!23  ')
+                self.assertEqual(res_custom['passwd'], 'MyNewPass!23')
+
+                with self.assertRaises(ValueError):
+                    userService.resetPrimaryPasswd('bad\npassword')
+            finally:
+                LNG._local.lang = prev_lang
+        self.assertEqual(len(stored), 2)
+
+    def test_desktop_locale_keys_match_between_zh_cn_and_en(self):
+        project_root = Path(__file__).resolve().parents[1]
+        zh = yaml.safe_load((project_root / 'locales' / 'zh_CN.yaml').read_text(encoding='utf-8'))
+        en = yaml.safe_load((project_root / 'locales' / 'en.yaml').read_text(encoding='utf-8'))
+        zh_desktop = {k for k in zh if k.startswith('desktop_')}
+        en_desktop = {k for k in en if k.startswith('desktop_')}
+        self.assertGreater(len(zh_desktop), 50)
+        self.assertEqual(zh_desktop, en_desktop)
+
+    def test_toggle_switch_toggles_and_respects_disabled_state(self):
+        import tkinter as tk
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest('Tk display is unavailable in headless environment')
+        root.withdraw()
+        try:
+            var = tk.BooleanVar(value=False)
+            fired = []
+            sw = windowsDesktopApp.ToggleSwitch(
+                root,
+                variable=var,
+                theme=windowsDesktopApp.LIGHT_THEME,
+                text='Auto-scroll',
+                command=lambda: fired.append(var.get()),
+            )
+            sw.pack()
+            root.update_idletasks()
+            self.assertFalse(var.get())
+            sw._on_click()
+            self.assertTrue(var.get())
+            self.assertEqual(fired, [True])
+
+            sw.configure(state='disabled', text='Updated')
+            sw._on_click()
+            self.assertTrue(var.get())
+            self.assertEqual(fired, [True])
+
+            sw.configure(state='normal')
+            sw._on_click()
+            self.assertFalse(var.get())
+            self.assertEqual(fired, [True, False])
+            sw.destroy()
+        finally:
+            root.destroy()
+
+
+class WindowsDesktopUpdateAndBuildTest(unittest.TestCase):
+    def test_windows_amd64_and_desktop_targets_are_strictly_isolated(self):
+        console_payload = b'console-exe-bytes-v055'
+        desktop_payload = b'desktop-exe-bytes-v055'
+        console_sha = hashlib.sha256(console_payload).hexdigest()
+        desktop_sha = hashlib.sha256(desktop_payload).hexdigest()
+
+        # 1. Verify release-checksums.py extracts distinct arch keys for both zips.
+        manifest_fn = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts' / 'release-checksums.py'))['manifest']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for arch, data in (('windows-amd64', console_payload), ('windows-amd64-desktop', desktop_payload)):
+                with zipfile.ZipFile(root / f'taoSync-v0.5.5-dev-test-build1-{arch}.zip', 'w') as zf:
+                    zf.writestr('taoSync.exe', data)
+            collected = dict((arch, sha) for sha, arch in manifest_fn(root, 'v0.5.5-dev-test-build1'))
+        self.assertEqual(collected, {
+            'windows-amd64': console_sha,
+            'windows-amd64-desktop': desktop_sha,
+        })
+
+        # 2. Verify trust_manifest artifact_filename & downloads catalog separate both targets.
+        self.assertEqual(artifact_filename('v0.5.5', 'windows-amd64'), 'taoSync-v0.5.5-windows-amd64.zip')
+        self.assertEqual(artifact_filename('v0.5.5', 'windows-amd64-desktop'), 'taoSync-v0.5.5-windows-amd64-desktop.zip')
+        self.assertEqual(artifact_filename('v0.5.5', 'windows-arm64-desktop'), 'taoSync-v0.5.5-windows-arm64-desktop.zip')
+
+        sources = load_download_sources()
+        stable_rows = [
+            ('v0.5.5', 'windows-amd64', console_sha, '2026-12-02T00:00:00Z'),
+            ('v0.5.5', 'windows-amd64-desktop', desktop_sha, '2026-12-02T00:00:00Z'),
+        ]
+        dev_rows = [
+            ('v0.5.6-dev-test-build1', 'windows-amd64', console_sha, '2026-12-02T01:00:00Z'),
+            ('v0.5.6-dev-test-build1', 'windows-amd64-desktop', desktop_sha, '2026-12-02T01:00:00Z'),
+        ]
+        downloads = build_downloads_catalog(
+            stable_rows,
+            dev_rows,
+            sources,
+            version_sources={'v0.5.5': ['github', 'r2'], 'v0.5.6-dev-test-build1': ['r2', 'cnb']},
+        )
+
+        # Console target receives ONLY windows-amd64 packages.
+        console_catalog = update.build_online_releases(
+            'v0.5.5', stable_rows, downloads, target='windows-amd64', current='v0.5.4'
+        )
+        self.assertEqual(
+            {item['version']: item['filename'] for item in console_catalog['versions']},
+            {
+                'v0.5.5': 'taoSync-v0.5.5-windows-amd64.zip',
+                'v0.5.6-dev-test-build1': 'taoSync-v0.5.6-dev-test-build1-windows-amd64.zip',
+            },
+        )
+
+        # Desktop target receives ONLY windows-amd64-desktop packages.
+        desktop_catalog = update.build_online_releases(
+            'v0.5.5', stable_rows, downloads, target='windows-amd64-desktop', current='v0.5.4'
+        )
+        self.assertEqual(
+            {item['version']: item['filename'] for item in desktop_catalog['versions']},
+            {
+                'v0.5.5': 'taoSync-v0.5.5-windows-amd64-desktop.zip',
+                'v0.5.6-dev-test-build1': 'taoSync-v0.5.6-dev-test-build1-windows-amd64-desktop.zip',
+            },
+        )
+
+        # 3. Verify cross-architecture uploads are rejected in BOTH directions.
+        latest_bytes = encode_manifest(stable_rows, version='v0.5.5', downloads=downloads)
+        with patch.object(update, 'fetch_manifest_bytes', return_value=latest_bytes):
+            with patch.object(update, 'platform_target', return_value='windows-amd64'):
+                asyncio.run(update.verify_digest(console_sha, expected_version='v0.5.5', channel='stable'))
+                with self.assertRaises(update.ArchitectureMismatch) as ctx:
+                    asyncio.run(update.verify_digest(desktop_sha, expected_version='v0.5.5', channel='stable'))
+                self.assertEqual(ctx.exception.details, {'system': 'windows-amd64', 'package': 'windows-amd64-desktop'})
+
+            with patch.object(update, 'platform_target', return_value='windows-amd64-desktop'):
+                asyncio.run(update.verify_digest(desktop_sha, expected_version='v0.5.5', channel='stable'))
+                with self.assertRaises(update.ArchitectureMismatch) as ctx:
+                    asyncio.run(update.verify_digest(console_sha, expected_version='v0.5.5', channel='stable'))
+                self.assertEqual(ctx.exception.details, {'system': 'windows-amd64-desktop', 'package': 'windows-amd64'})
+
+    def test_platform_target_reads_build_target_and_desktop_env_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'build-target.txt').write_text('windows-amd64-desktop', encoding='ascii')
+            with patch.object(update.sys, '_MEIPASS', str(root), create=True):
+                self.assertEqual(update.platform_target(), 'windows-amd64-desktop')
+
+            (root / 'build-target.txt').unlink()
+            with patch.object(update.sys, '_MEIPASS', str(root), create=True), \
+                    patch.object(update.platform, 'system', return_value='Windows'), \
+                    patch.object(update.platform, 'machine', return_value='AMD64'), \
+                    patch.object(update, 'is_android', return_value=False), \
+                    patch.dict(os.environ, {'TAO_DESKTOP_MODE': '1'}, clear=False):
+                self.assertEqual(update.platform_target(), 'windows-amd64-desktop')
+
+    def test_supervisor_reload_restarts_worker_with_cwd_and_launcher_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / 'taoSync.exe'
+            base.write_bytes(b'desktop-bin')
+            seen = []
+
+            def spawn(command, env, **kwargs):
+                seen.append((list(command), dict(env), dict(kwargs)))
+                channel = Path(env['TAO_UPDATE_CHANNEL'])
+                child = Mock()
+                if len(seen) == 1:
+                    launcher.write_json(channel / 'reload.json', {'args': []})
+                    child.returncode = launcher.RELOAD
+                else:
+                    child.returncode = 0
+                child.poll.return_value = child.returncode
+                return child
+
+            with patch.object(launcher.subprocess, 'Popen', side_effect=spawn), \
+                    patch.object(launcher.signal, 'signal'):
+                code = launcher.supervise(base, ['--minimized'], working_dir=root)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(seen), 2)
+        # First spawn had --minimized; reload.json stripped it for the second spawn.
+        self.assertEqual(seen[0][0], [str(base), launcher.WORKER, '--minimized'])
+        self.assertEqual(seen[1][0], [str(base), launcher.WORKER])
+        self.assertEqual(seen[0][1]['TAO_LAUNCHER_EXE'], str(base))
+        self.assertEqual(seen[0][1]['TAO_APP_DIR'], str(root))
+        self.assertEqual(seen[0][1]['TAO_UPDATE_VERIFY'], '0')
+        self.assertEqual(seen[0][2]['cwd'], str(root))
+
+    def test_build_workflow_builds_windows_amd64_and_desktop_for_dev_test(self):
+        workflow_path = Path(__file__).resolve().parents[1] / '.github' / 'workflows' / 'build.yml'
+        doc = yaml.safe_load(workflow_path.read_text(encoding='utf-8'))
+        get_ver_run = doc['jobs']['get-version']['steps'][1]['run']
+        self.assertIn('*dev-test*', get_ver_run)
+        self.assertIn('BUILD_WINDOWS', get_ver_run)
+        self.assertIn('WINDOWS_TARGETS', get_ver_run)
+        win_job = doc['jobs']['build-windows']
+        self.assertIn('BUILD_WINDOWS', win_job['if'])
+        build_script = '\n'.join(step.get('run', '') for step in win_job['steps'])
+        self.assertIn('Desktop.spec', build_script)
+        self.assertIn('-desktop', build_script)
+
+
+if __name__ == '__main__':
+    unittest.main()

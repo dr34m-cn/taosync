@@ -20,22 +20,34 @@ def setLogger(cusLevel=None):
     consoleLevel = level_list[consoleLevelInt]
     logger.setLevel(level=level)
     log_file = 'data/log/sys_%s.log' % (datetime.datetime.strftime(datetime.datetime.now(), '%Y-%m-%d'))
-    handlersLen = len(logger.handlers)
-    if handlersLen == 1 or handlersLen == 0:
-        # 仅在起始是长度为1或0，之后均为2
-        if handlersLen == 1:
-            logger.removeHandler(logger.handlers[0])
+    stream_handlers = [h for h in logger.handlers if getattr(h, '_taosync_stream_handler', False)]
+    file_handlers = [h for h in logger.handlers if getattr(h, '_taosync_file_handler', False)]
+    if not stream_handlers:
+        # Preserve external handlers (such as the desktop GUI memory log handler),
+        # while replacing a bare default handler if nothing has been configured yet.
+        unmanaged = [h for h in logger.handlers if not getattr(h, '_taosync_external_handler', False)]
+        if len(unmanaged) == 1 and not file_handlers:
+            logger.removeHandler(unmanaged[0])
         formatter = logging.Formatter('%(asctime)s %(levelname)s %(message)s')
         handlerStream = logging.StreamHandler()
         handlerStream.setLevel(consoleLevel)
         handlerStream.setFormatter(formatter)
+        handlerStream._taosync_stream_handler = True
         logger.addHandler(handlerStream)
-    if handlersLen > 1:
-        logger.removeHandler(logger.handlers[1])
+    else:
+        for handler in stream_handlers:
+            handler.setLevel(consoleLevel)
+    for old_file in file_handlers:
+        logger.removeHandler(old_file)
+        try:
+            old_file.close()
+        except Exception:
+            pass
     handlerFile = logging.FileHandler(log_file, encoding='utf-8')
     handlerFile.setLevel(level)
     formatter = logging.Formatter('%(asctime)s %(filename)s[line:%(lineno)d] %(levelname)s %(message)s')
     handlerFile.setFormatter(formatter)
+    handlerFile._taosync_file_handler = True
     logger.addHandler(handlerFile)
 
 

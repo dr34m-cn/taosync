@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 RESTART = 75
+RELOAD = 76
 WORKER = '--taosync-worker'
 START_TIMEOUT = 120
 
@@ -52,10 +53,15 @@ def read_json(path):
         return {}
 
 
-def child_env(directory, channel):
+def child_env(directory, channel, *, launcher_exe=None, app_dir=None, verify_update=False):
     env = os.environ.copy()
     env.update(TAO_UPDATE_DIR=str(directory), TAO_UPDATE_CHANNEL=str(channel),
-               PYINSTALLER_RESET_ENVIRONMENT='1')
+               PYINSTALLER_RESET_ENVIRONMENT='1',
+               TAO_UPDATE_VERIFY='1' if verify_update else '0')
+    if launcher_exe is not None:
+        env['TAO_LAUNCHER_EXE'] = str(launcher_exe)
+    if app_dir is not None:
+        env['TAO_APP_DIR'] = str(app_dir)
     for key in ('STATICX_BUNDLE_DIR', 'STATICX_PROG_PATH'):
         env.pop(key, None)
     if 'LD_LIBRARY_PATH_ORIG' in env:
@@ -71,7 +77,13 @@ def stop_tree(child):
     if os.name == 'nt':
         # One-file bootloaders have a second process holding the HTTP socket.
         taskkill = Path(os.environ['SystemRoot']) / 'System32' / 'taskkill.exe'
-        subprocess.run([str(taskkill), '/PID', str(child.pid), '/T', '/F'], check=False)
+        subprocess.run(
+            [str(taskkill), '/PID', str(child.pid), '/T', '/F'],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
     else:
         try:
             os.killpg(child.pid, signal.SIGTERM)
@@ -83,7 +95,7 @@ def stop_tree(child):
     child.wait()
 
 
-def supervise(base, args):
+def supervise(base, args, *, working_dir=None):
     directory = base.parent / ('.' + base.name + '-updates')
     state_file = directory / 'active.json'
     stamp = [base.stat().st_size, base.stat().st_mtime_ns]
@@ -92,29 +104,44 @@ def supervise(base, args):
     candidate = active
     attempt = None
     stopping = False
+    worker_args = list(args)
 
     def stop(_signum, _frame):
         nonlocal stopping
         stopping = True
 
     for sig in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, stop)
+        try:
+            signal.signal(sig, stop)
+        except (ValueError, OSError):
+            pass
 
     with tempfile.TemporaryDirectory(prefix='taosync-launch-') as tmp:
         channel = Path(tmp)
-        env = child_env(directory, channel)
         if state.get('base') == stamp and state.get('result'):
             write_json(channel / 'result', state['result'])
         while not stopping:
             child = None
             ready = channel / 'ready'
             ready.unlink(missing_ok=True)
+            env = child_env(
+                directory,
+                channel,
+                launcher_exe=base,
+                app_dir=base.parent,
+                verify_update=bool(attempt),
+            )
             try:
                 target = slot(directory, candidate) if candidate else base
                 if candidate and file_digest(target) != candidate:
                     raise ValueError('更新文件校验失败')
-                child = subprocess.Popen([str(target), WORKER, *args], env=env,
-                                         start_new_session=os.name != 'nt')
+                popen_kwargs = {
+                    'env': env,
+                    'start_new_session': os.name != 'nt',
+                }
+                if working_dir is not None:
+                    popen_kwargs['cwd'] = str(working_dir)
+                child = subprocess.Popen([str(target), WORKER, *worker_args], **popen_kwargs)
                 if candidate:
                     deadline = time.monotonic() + START_TIMEOUT
                     while not ready.exists():
@@ -141,8 +168,19 @@ def supervise(base, args):
                         child.wait(timeout=.5)
                     except subprocess.TimeoutExpired:
                         pass
-                if stopping or child.returncode != RESTART:
-                    return 0 if stopping else child.returncode
+                if stopping:
+                    return 0
+                if child.returncode == RELOAD:
+                    reload_path = channel / 'reload.json'
+                    if reload_path.exists():
+                        reload_data = read_json(reload_path)
+                        reload_path.unlink(missing_ok=True)
+                        next_args = reload_data.get('args')
+                        if isinstance(next_args, list) and all(isinstance(item, str) for item in next_args):
+                            worker_args = list(next_args)
+                    continue
+                if child.returncode != RESTART:
+                    return child.returncode
                 request = read_json(channel / 'request')
                 (channel / 'request').unlink()
                 attempt, candidate = request['id'], request['digest']

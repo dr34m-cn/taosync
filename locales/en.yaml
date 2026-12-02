@@ -202,3 +202,108 @@ android_shell_close: Close
 android_shell_reset_failed: "Password reset failed: {error}"
 android_shell_password_reset_log: "Password reset for {userName} from the local shell"
 android_shell_local_only: Only allowed from the local shell page
+desktop_window_title: TaoSync Desktop Console
+desktop_subtitle: Automated file synchronization service
+desktop_tab_overview: Overview
+desktop_tab_config: Configuration
+desktop_tab_logs: Logs
+desktop_lang_switch: 中文
+desktop_minimize_tray: Minimize to Tray
+desktop_exit: Exit
+desktop_tray_hint: Closing the window hides to the system tray while sync continues in the background
+desktop_status_starting: Starting…
+desktop_status_running: Running
+desktop_status_restarting: Restarting…
+desktop_status_error: Start Failed
+desktop_service_section: Service Status & Access
+desktop_version_label: Version
+desktop_target_label: Target
+desktop_web_url_label: Web Address
+desktop_https_url_label: HTTPS Address
+desktop_data_dir_label: Data Folder
+desktop_open_web: Open Web UI
+desktop_copy_url: Copy URL
+desktop_copied: Copied
+desktop_restart_service: Restart Service
+desktop_open_data_dir: Open Data Folder
+desktop_start_error_hint: "Service failed to start: {error}. You can adjust the port or settings in Configuration and click Save & Restart."
+desktop_initial_pwd_title: Random Admin Password Generated on First Run
+desktop_initial_pwd_desc: "Account: {userName}. Save it securely or change it after signing in."
+desktop_startup_section: Startup & Tray Behavior
+desktop_autostart: Launch at Windows startup (current user)
+desktop_autostart_minimized: Start minimized to system tray on startup
+desktop_close_to_tray: Minimize to system tray when closing window
+desktop_autostart_enabled_hint: "Startup enabled: {path}"
+desktop_autostart_disabled_hint: Startup is disabled with no registry entry left behind
+desktop_autostart_mismatch: "Startup currently points to another path ({path}). Click to update to this executable."
+desktop_autostart_fix: Update Startup Path
+desktop_autostart_error: "Failed to update startup setting: {error}"
+desktop_account_section: Account & Password
+desktop_account_desc: Forgot your Web admin password? Reset the primary admin password directly here. Existing sessions will be invalidated immediately.
+desktop_reset_password: Reset Admin Password
+desktop_reset_pwd_title: Reset Admin Password
+desktop_reset_pwd_prompt: "Enter a new password, or leave blank to generate a random 8-character password:"
+desktop_reset_pwd_placeholder: Leave blank for random password
+desktop_reset_pwd_confirm: Reset Password
+desktop_reset_pwd_cancel: Cancel
+desktop_reset_pwd_result: "Password reset for {userName}:"
+desktop_reset_pwd_copy: Copy Password
+desktop_reset_pwd_hide: Hide
+desktop_reset_pwd_failed: "Failed to reset password: {error}"
+desktop_invalid_password: Password must be at most 128 characters and contain no control characters
+desktop_shell_password_reset_log: "Password reset for {userName} from the Windows desktop shell"
+desktop_config_desc: 'Changes are written to data/config.ini. Settings marked "Restart required" take effect after restarting; others apply immediately.'
+desktop_config_pending_restart: Saved configuration changes are pending. Restart the service to apply them.
+desktop_config_group_service: Service & Logging (Restart required)
+desktop_config_group_sync: Sync & System Policy (Applies immediately)
+desktop_cfg_port: HTTP Port
+desktop_cfg_port_hint: Default 8023, range 1–65535
+desktop_cfg_expires: Login Validity (days)
+desktop_cfg_expires_hint: Default 2 days
+desktop_cfg_log_level: File Log Level
+desktop_cfg_log_level_hint: Minimum level written to data/log
+desktop_cfg_console_level: Console Log Level
+desktop_cfg_console_level_hint: Minimum level shown in console/live logs
+desktop_cfg_log_save: Log Retention (days)
+desktop_cfg_log_save_hint: 0 keeps all logs
+desktop_cfg_task_save: Task History Retention (days)
+desktop_cfg_task_save_hint: 0 keeps all task records
+desktop_cfg_timeout: Task Timeout (hours)
+desktop_cfg_timeout_hint: 0 disables timeout
+desktop_cfg_source_full_scan_days: Full Comparison Interval (days)
+desktop_cfg_source_full_scan_days_hint: Decimals allowed; 0 disables periodic full scan
+desktop_cfg_aliyun_auth_server: Aliyun Auth Server URL
+desktop_cfg_aliyun_auth_server_hint: "Default https://taoapi.dr34m.cn or your self-hosted URL"
+desktop_cfg_anonymous_stats: Enable Anonymous Sync Statistics
+desktop_cfg_anonymous_stats_hint: Reports only synced file counts and total bytes, with no user or file data
+desktop_config_reload: Reload
+desktop_config_save: Save
+desktop_config_save_restart: Save & Restart
+desktop_config_saved: Configuration saved and applied immediately.
+desktop_config_saved_restart: Configuration saved. Restart the service to apply changes.
+desktop_config_save_failed: "Failed to save configuration: {error}"
+desktop_config_invalid: Invalid configuration
+desktop_config_invalid_port: HTTP port must be an integer between 1 and 65535
+desktop_config_port_https_conflict: "HTTP port cannot match the active HTTPS port ({port})"
+desktop_config_invalid_expires: Login validity must be an integer between 1 and 3650
+desktop_config_invalid_level: Log level must be an integer between 0 and 4
+desktop_config_invalid_non_negative_int: "{field} must be a non-negative integer"
+desktop_config_invalid_non_negative_number: "{field} must be a non-negative number"
+desktop_config_invalid_auth_server: "Aliyun auth server must be a valid http:// or https:// URL"
+desktop_logs_filter: Level
+desktop_logs_filter_all: All
+desktop_logs_autoscroll: Auto-scroll
+desktop_logs_clear: Clear
+desktop_logs_open_dir: Open Log Folder
+desktop_tray_show: Show Control Panel
+desktop_tray_open_web: Open Web UI
+desktop_tray_restart: Restart Service
+desktop_tray_exit: Exit TaoSync
+desktop_tray_minimized_title: TaoSync is running in the background
+desktop_tray_minimized_msg: Minimized to the system tray. Click the tray icon to reopen the console.
+desktop_confirm_title: Confirm Action
+desktop_confirm_restart: Are you sure you want to restart the TaoSync service?
+desktop_confirm_restart_busy: Sync jobs are currently running. Restarting will interrupt active jobs. Continue?
+desktop_confirm_exit: Are you sure you want to exit TaoSync? Background synchronization will stop.
+desktop_confirm_exit_busy: Sync jobs are currently running. Exiting will interrupt active jobs. Continue?
+desktop_source_restart_notice: Running from source; configuration saved. Please restart the process manually for restart-required settings to take effect.
