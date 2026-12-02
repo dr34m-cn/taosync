@@ -1,8 +1,26 @@
+import { parseVersion } from "../utils/programUpdate.js";
+
 const MINUTE = 60;
 const HOUR = 3600;
 const DAY = 86400;
 const MB = 1024 * 1024;
 const KB = 1024;
+
+function computeDemoReleaseVersions(currentVersion) {
+  const parsed = parseVersion(currentVersion);
+  if (!parsed) {
+    return {
+      latestStable: "v0.5.5",
+      previewDev: "v0.5.6-dev-build1",
+    };
+  }
+  const [major = 0, minor = 0, patch = 0] = parsed.core;
+  const stablePatch = parsed.isStable ? patch + 1 : patch;
+  return {
+    latestStable: `v${major}.${minor}.${stablePatch}`,
+    previewDev: `v${major}.${minor}.${stablePatch + 1}-dev-build1`,
+  };
+}
 
 export function isEnglishLang(lang) {
   return String(lang || "").toLowerCase().startsWith("en");
@@ -823,21 +841,34 @@ export function createInitialDemoState({ nowSec = Math.floor(Date.now() / 1000),
     result: {},
   };
 
+  const demoReleaseVersions = computeDemoReleaseVersions(version);
+
   const updateReleases = {
     currentVersion: version,
-    latestVersion: version,
-    latestAvailable: false,
+    latestVersion: demoReleaseVersions.latestStable,
+    hasUpdate: true,
+    latestAvailable: true,
     target: "linux-amd64",
     versions: [
       {
-        version,
-        channel: version.includes("dev") || version.includes("pre") || version.includes("beta") ? "dev" : "stable",
-        isLatestStable: !(version.includes("dev") || version.includes("pre") || version.includes("beta")),
-        publishedAt: new Date((nowSec - 12 * HOUR) * 1000).toISOString(),
-        filename: `taoSync-${version}-linux-amd64.tar.gz`,
+        version: demoReleaseVersions.latestStable,
+        channel: "stable",
+        isLatestStable: true,
+        publishedAt: new Date((nowSec - 6 * HOUR) * 1000).toISOString(),
+        filename: `taoSync-${demoReleaseVersions.latestStable}-linux-amd64.tar.gz`,
         sources: [
           { id: "r2", name: "Cloudflare R2", labels: { "zh-CN": "Cloudflare R2", en: "Cloudflare R2" } },
           { id: "github", name: "GitHub Release", labels: { "zh-CN": "GitHub Release", en: "GitHub Release" } },
+        ],
+      },
+      {
+        version: demoReleaseVersions.previewDev,
+        channel: "dev",
+        isLatestStable: false,
+        publishedAt: new Date((nowSec - 2 * HOUR) * 1000).toISOString(),
+        filename: `taoSync-${demoReleaseVersions.previewDev}-linux-amd64.tar.gz`,
+        sources: [
+          { id: "r2", name: "Cloudflare R2", labels: { "zh-CN": "Cloudflare R2", en: "Cloudflare R2" } },
         ],
       },
     ],

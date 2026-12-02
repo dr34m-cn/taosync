@@ -1,15 +1,26 @@
 <script setup>
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { useMediaQuery } from '@vueuse/core';
 import appHeader from '@/views/components/appHeader.vue';
 import appLeft from './components/appAside.vue';
 import { useAppStore } from '@/store/useAppStore';
+import { useUpdateNoticeStore } from '@/store/useUpdateNoticeStore';
+
 let isCollapse = ref(false);
 const isMobile = useMediaQuery('(max-width: 768px)');
+const route = useRoute();
 const appStore = useAppStore();
+const updateNoticeStore = useUpdateNoticeStore();
 const changeCollapse = function changeCollapse(val) {
     isCollapse.value = val;
-}
+};
+
+onMounted(() => {
+    if (route.path !== '/setting') {
+        updateNoticeStore.checkUpdate();
+    }
+});
 </script>
 
 <template>

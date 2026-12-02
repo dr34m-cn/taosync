@@ -1,11 +1,17 @@
 <script setup>
+import { useMediaQuery } from '@vueuse/core';
 import githubLink from './githubLink.vue';
 import lightDark from './lightDark.vue';
 import locale from './locale.vue';
 import logo from './logo.vue';
+import updateBell from './updateBell.vue';
 import user from './user.vue';
 import { RefreshRight } from '@element-plus/icons-vue';
 import { IS_DEMO_MODE } from '@/demo/mode';
+import { useUpdateNoticeStore } from '@/store/useUpdateNoticeStore';
+
+const isMobile = useMediaQuery('(max-width: 768px)');
+const updateNoticeStore = useUpdateNoticeStore();
 
 const resetDemo = () => {
     window.location.reload();
@@ -52,6 +58,7 @@ const resetDemo = () => {
             </el-popover>
         </div>
         <div class="header-right">
+            <updateBell v-if="!isMobile && updateNoticeStore.hasVisibleUpdate" class="header-item" />
             <githubLink class="header-item" />
             <locale class="header-item" />
             <lightDark class="header-item" />

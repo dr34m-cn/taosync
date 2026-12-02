@@ -24,6 +24,7 @@ import JobGroups from "./components/jobGroups.vue";
 import JobLinks from "./components/jobLinks.vue";
 import menuRefresh from "./components/menuRefresh.vue";
 import pathSelect from "./components/pathSelect.vue";
+import UpdateNoticeBanner from "./components/updateNoticeBanner.vue";
 
 const router = useRouter();
 const { t } = useI18n();
@@ -480,6 +481,7 @@ onMounted(refreshAll);
 
 <template>
   <div class="mobile-job-page">
+    <UpdateNoticeBanner />
     <div class="mobile-job-header">
       <div>
         <div class="job-count">{{ $t("home.mobileJobCount", { count: jobData.count }) }}</div>

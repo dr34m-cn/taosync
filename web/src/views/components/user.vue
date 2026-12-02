@@ -2,18 +2,21 @@
 import { ref, computed } from "vue";
 import { logout, editPwd, editUserName } from "@/api/user";
 import { useAppStore } from "@/store/useAppStore";
+import { useUpdateNoticeStore } from "@/store/useUpdateNoticeStore";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { useI18n } from "vue-i18n";
 import { clearRememberedLogin, updateRememberedUserName } from "@/utils/loginRemember";
 
 const appStore = useAppStore();
+const updateNoticeStore = useUpdateNoticeStore();
 const router = useRouter();
 const { t } = useI18n();
 
 const doLogout = () => {
   logout().finally(() => {
     appStore.set("user", null);
+    updateNoticeStore.resetCheckResult();
     router.replace("/login");
   });
 };

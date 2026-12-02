@@ -121,9 +121,31 @@ test("demo engine returns rich localized read-only datasets", () => {
   assert.equal(updateInfo.code, 200);
   assert.equal(updateInfo.data.version, "v0.5.4");
 
+  const updateCheck = engine.handleRequest({ method: "get", url: "/svr/settings/update/check" });
+  assert.equal(updateCheck.code, 200);
+  assert.equal(updateCheck.data.currentVersion, "v0.5.4");
+  assert.equal(updateCheck.data.latestVersion, "v0.5.5");
+  assert.equal(updateCheck.data.hasUpdate, true);
+  assert.equal(updateCheck.data.checked, true);
+
   const updateReleases = engine.handleRequest({ method: "get", url: "/svr/settings/update/releases" });
   assert.equal(updateReleases.code, 200);
+  assert.equal(updateReleases.data.latestVersion, "v0.5.5");
+  assert.equal(updateReleases.data.hasUpdate, true);
+  assert.equal(updateReleases.data.latestAvailable, true);
+  assert.equal(updateReleases.data.versions[0].version, "v0.5.5");
   assert.equal(updateReleases.data.versions[0].sources[0].labels["zh-CN"], "Cloudflare R2");
+
+  const devDemoEngine = createDemoEngine({
+    now: () => 1796123456000,
+    version: "v0.5.5-dev-build1",
+    enableTimers: false,
+  });
+  const devUpdateCheck = devDemoEngine.handleRequest({ method: "get", url: "/svr/settings/update/check" });
+  assert.equal(devUpdateCheck.code, 200);
+  assert.equal(devUpdateCheck.data.currentVersion, "v0.5.5-dev-build1");
+  assert.equal(devUpdateCheck.data.latestVersion, "v0.5.5");
+  assert.equal(devUpdateCheck.data.hasUpdate, true);
 });
 
 test("demo engine blocks all edit and configuration write requests cleanly", () => {

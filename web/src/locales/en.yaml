@@ -868,6 +868,16 @@ programUpdate:
   complete: Update complete. The new page has loaded.
   stopWait: Stop waiting
   reload: Reload now
+updateNotice:
+  label: New version
+  ariaLabel: "New version {latest} available, click for update options"
+  popoverTitle: "New version {latest}"
+  popoverDesc: "Current version {current}; latest official release {latest}."
+  popoverDescNoCurrent: "Latest official release {latest} is available."
+  bannerText: "New version {latest}"
+  bannerAria: Version update reminder
+  updateNow: Update now
+  ignoreVersion: Ignore this version
 demo:
   badge: Demo
   badgeAria: View online demo mode details

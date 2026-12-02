@@ -986,8 +986,8 @@ export function createDemoEngine({
       if (verb === "get") {
         return ok({
           currentVersion: state.updateInfo.version,
-          latestVersion: state.updateInfo.version,
-          hasUpdate: false,
+          latestVersion: state.updateReleases.latestVersion,
+          hasUpdate: Boolean(state.updateReleases.hasUpdate),
           checked: true,
         });
       }

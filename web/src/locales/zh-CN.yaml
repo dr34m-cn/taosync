@@ -868,6 +868,16 @@ programUpdate:
   complete: 更新完成，新版页面已载入。
   stopWait: 结束等待
   reload: 立即载入新版页面
+updateNotice:
+  label: 发现新版本
+  ariaLabel: 发现新版本 {latest}，点击查看更新选项
+  popoverTitle: 发现新版本 {latest}
+  popoverDesc: 当前版本 {current}，最新正式版 {latest}。
+  popoverDescNoCurrent: 最新正式版 {latest} 已发布。
+  bannerText: 发现新版本 {latest}
+  bannerAria: 版本更新提醒
+  updateNow: 立即更新
+  ignoreVersion: 忽略此版本
 demo:
   badge: 在线演示
   badgeAria: 查看在线演示模式说明

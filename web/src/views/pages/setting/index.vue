@@ -1,9 +1,9 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
-import axios from "axios";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getSettings, updateSettings } from "@/api/settings";
 import { parseTime } from "@/utils/utils";
 import { useAppStore } from "@/store/useAppStore";
+import { useUpdateNoticeStore } from "@/store/useUpdateNoticeStore";
 import { ElMessage } from "element-plus";
 import { Check, Link, Operation, QuestionFilled, Refresh, User } from "@element-plus/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -12,19 +12,26 @@ import ApiKey from './ApiKey.vue';
 import HttpsSettings from './HttpsSettings.vue';
 
 const appStore = useAppStore();
+const updateNoticeStore = useUpdateNoticeStore();
 const { t } = useI18n();
 const form = ref({});
 const formRef = ref();
 const loading = ref(false);
 const saving = ref(false);
 const ready = ref(false);
-const updateCheck = ref(null);
-const updateNotice = ref(null);
+const programUpdateReady = ref(false);
+const highlightProgramUpdate = ref(false);
 const dismissedUpdateVersion = ref('');
-const updateCheckController = new AbortController();
-let checkingUpdate = false;
+let highlightTimer = null;
+let focusClearTimer = null;
 const numericFields = ["task_save", "timeout", "source_full_scan_days"];
 const rules = Object.fromEntries(numericFields.map(key => [key, [{ type: "number", required: true, min: 0, message: t(`setting.${key}`), trigger: "blur" }]]));
+
+const updateNotice = computed(() => (
+  updateNoticeStore.hasVisibleUpdate && dismissedUpdateVersion.value !== updateNoticeStore.latestVersion
+    ? updateNoticeStore.checkResult
+    : null
+));
 
 const load = async () => {
   loading.value = true;
@@ -54,48 +61,80 @@ const save = async () => {
 };
 
 const applyUpdateCheck = (result) => {
-  if (!result) return;
-  updateCheck.value = result;
-  if (result.hasUpdate && result.latestVersion) {
-    if (dismissedUpdateVersion.value !== result.latestVersion) {
-      updateNotice.value = result;
-    }
-  } else {
-    updateNotice.value = null;
-  }
+  updateNoticeStore.applyCheckResult(result);
 };
 
 const dismissUpdateNotice = () => {
   dismissedUpdateVersion.value = updateNotice.value?.latestVersion || '';
-  updateNotice.value = null;
 };
 
-const checkUpdate = async () => {
-  if (checkingUpdate) return;
-  checkingUpdate = true;
-  try {
-    const { data } = await axios.get("/svr/settings/update/check", {
-      signal: updateCheckController.signal,
-      timeout: 25000,
-    });
-    if (data?.code === 200 && data.data) {
-      applyUpdateCheck(data.data);
-    }
-  } catch {
-    // Ignore offline, unauthorized, or aborted checks when opening Settings.
-  } finally {
-    checkingUpdate = false;
+const checkUpdate = () => updateNoticeStore.checkUpdate({ force: true });
+
+const triggerProgramUpdateHighlight = () => {
+  highlightProgramUpdate.value = false;
+  clearTimeout(highlightTimer);
+  nextTick(() => {
+    highlightProgramUpdate.value = true;
+    highlightTimer = setTimeout(() => {
+      highlightProgramUpdate.value = false;
+    }, 2000);
+  });
+};
+
+const scrollToProgramUpdate = ({ highlight = false } = {}) => {
+  const target = document.getElementById("program-update-section") || document.getElementById("program-update-title");
+  target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (highlight) {
+    triggerProgramUpdateHighlight();
   }
 };
 
-const scrollToProgramUpdate = () => {
-  document.getElementById("program-update-title")?.scrollIntoView({ behavior: "smooth", block: "start" });
+const focusProgramUpdateIfPending = ({ highlight = false } = {}) => {
+  if (!updateNoticeStore.pendingFocusProgramUpdate) return;
+  nextTick(() => {
+    scrollToProgramUpdate({ highlight });
+  });
+  if (ready.value && programUpdateReady.value) {
+    clearTimeout(focusClearTimer);
+    focusClearTimer = null;
+    updateNoticeStore.clearPendingFocusProgramUpdate();
+  } else if (!focusClearTimer) {
+    focusClearTimer = setTimeout(() => {
+      focusClearTimer = null;
+      if (updateNoticeStore.pendingFocusProgramUpdate) {
+        scrollToProgramUpdate({ highlight: false });
+        updateNoticeStore.clearPendingFocusProgramUpdate();
+      }
+    }, 1500);
+  }
 };
+
+const handleProgramUpdateReady = () => {
+  programUpdateReady.value = true;
+  focusProgramUpdateIfPending({ highlight: false });
+};
+
+watch(
+  () => updateNoticeStore.focusProgramUpdateTick,
+  () => {
+    focusProgramUpdateIfPending({ highlight: true });
+  },
+);
+
+watch(ready, (isReady) => {
+  if (isReady) {
+    focusProgramUpdateIfPending({ highlight: false });
+  }
+});
 
 onMounted(() => {
   load();
+  focusProgramUpdateIfPending({ highlight: true });
 });
-onBeforeUnmount(() => updateCheckController.abort());
+onBeforeUnmount(() => {
+  clearTimeout(highlightTimer);
+  clearTimeout(focusClearTimer);
+});
 </script>
 
 <template>
@@ -179,10 +218,13 @@ onBeforeUnmount(() => updateCheckController.abort());
     <HttpsSettings class="settings-section" />
     <ApiKey class="settings-section" />
     <ProgramUpdate
+      id="program-update-section"
       class="settings-section"
-      :update-check="updateCheck"
+      :class="{ 'is-highlighted': highlightProgramUpdate }"
+      :update-check="updateNoticeStore.checkResult"
       @update-check="applyUpdateCheck"
       @check-update="checkUpdate"
+      @ready="handleProgramUpdateReady"
     />
     <footer class="setting-footer">
       <span>{{ $t('setting.version') }}</span>
@@ -222,6 +264,11 @@ h1 { margin: 0; font-size: 26px; font-weight: 650; line-height: 1.4; }
   border: 1px solid var(--border-color);
   border-radius: 12px;
   background: var(--home-item-background-color);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+.settings-section.is-highlighted {
+  border-color: var(--el-color-primary);
+  box-shadow: 0 0 0 3px var(--el-color-primary-light-8);
 }
 .setting :deep(.section-heading) { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 17px; font-weight: 600; line-height: 1.5; }
 .setting :deep(.settings-section > .section-heading) { margin-bottom: 16px; }

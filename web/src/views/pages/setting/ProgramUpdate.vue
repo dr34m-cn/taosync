@@ -27,7 +27,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['update-check', 'check-update']);
+const emit = defineEmits(['update-check', 'check-update', 'ready']);
 
 const { t, locale } = useI18n();
 const endpoint = '/svr/settings/update';
@@ -304,6 +304,7 @@ async function load() {
   try {
     info.value = await status();
     phase.value = 'idle';
+    emit('ready');
     const url = new URL(window.location.href);
     const refreshed = url.searchParams.get('tao-update');
     message.value = refreshed && refreshed === info.value.result?.id && info.value.result.status === 'started'
@@ -334,6 +335,7 @@ async function load() {
   } catch (error) {
     phase.value = 'error';
     message.value = error.message;
+    emit('ready');
   }
 }
 
@@ -732,6 +734,10 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 </template>
 
 <style scoped>
+.program-update,
+#program-update-title {
+  scroll-margin-top: 66px;
+}
 .update-body { display: grid; gap: 16px; }
 .platform-info {
   display: grid;

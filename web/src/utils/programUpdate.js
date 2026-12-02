@@ -1,5 +1,61 @@
 export const LATEST_STABLE_OPTION = 'latest';
 export const AUTO_SOURCE_OPTION = 'auto';
+export const IGNORED_UPDATE_VERSION_STORAGE_KEY = 'taosync.update.ignoredVersion';
+
+function resolveStorage(storage) {
+  if (storage !== undefined) {
+    return storage;
+  }
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeIgnoredUpdateVersion(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim();
+}
+
+export function loadIgnoredUpdateVersion(storage) {
+  const target = resolveStorage(storage);
+  if (!target) return '';
+  try {
+    return normalizeIgnoredUpdateVersion(target.getItem(IGNORED_UPDATE_VERSION_STORAGE_KEY));
+  } catch {
+    return '';
+  }
+}
+
+export function saveIgnoredUpdateVersion(version, storage) {
+  const normalized = normalizeIgnoredUpdateVersion(version);
+  const target = resolveStorage(storage);
+  if (!target) return false;
+  try {
+    if (normalized) {
+      target.setItem(IGNORED_UPDATE_VERSION_STORAGE_KEY, normalized);
+    } else {
+      target.removeItem(IGNORED_UPDATE_VERSION_STORAGE_KEY);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isUpdateVersionIgnored(latestVersion, ignoredVersion = '') {
+  const latest = normalizeIgnoredUpdateVersion(latestVersion);
+  const ignored = normalizeIgnoredUpdateVersion(ignoredVersion);
+  return Boolean(latest && ignored && latest === ignored);
+}
+
+export function shouldShowUpdateNotice(checkResult, ignoredVersion = '') {
+  if (!checkResult || !checkResult.hasUpdate) return false;
+  const latest = normalizeIgnoredUpdateVersion(checkResult.latestVersion);
+  if (!latest) return false;
+  return !isUpdateVersionIgnored(latest, ignoredVersion);
+}
 
 const VERSION_CORE_RE = /^[vV]?(\d+(?:\.\d+)*)(?:-(.+))?$/;
 const DEV_BUILD_RE = /(?:^|[-_.])build(\d+)$/i;

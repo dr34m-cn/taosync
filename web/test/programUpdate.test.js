@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   AUTO_SOURCE_OPTION,
+  IGNORED_UPDATE_VERSION_STORAGE_KEY,
   LATEST_STABLE_OPTION,
   buildSourceOptions,
   buildUpdateCheckFromReleases,
@@ -12,11 +13,16 @@ import {
   formatSourceLabel,
   isCurrentVersionSelected,
   isNewerVersion,
+  isUpdateVersionIgnored,
+  loadIgnoredUpdateVersion,
+  normalizeIgnoredUpdateVersion,
   parseVersion,
   reconcileSelectedSource,
   resolveCurrentVersionStatus,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
+  saveIgnoredUpdateVersion,
+  shouldShowUpdateNotice,
 } from '../src/utils/programUpdate.js';
 
 const sampleReleases = {
@@ -280,4 +286,40 @@ test('resolveOnlinePollErrorAction retries transient drops during download and w
   assert.deepEqual(resolveOnlinePollErrorAction('downloading', apiError, 'abc', 1), { action: 'error' });
   assert.deepEqual(resolveOnlinePollErrorAction('verifying', apiError, 'abc', 1), { action: 'error' });
   assert.deepEqual(resolveOnlinePollErrorAction('probing', networkError, 'abc', 1), { action: 'error' });
+});
+
+test('ignored update version helpers persist, match exact version, and re-show on newer releases', () => {
+  const store = new Map();
+  const memoryStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => { store.set(key, String(value)); },
+    removeItem: (key) => { store.delete(key); },
+  };
+
+  assert.equal(normalizeIgnoredUpdateVersion(' v0.5.5 '), 'v0.5.5');
+  assert.equal(normalizeIgnoredUpdateVersion(null), '');
+  assert.equal(loadIgnoredUpdateVersion(memoryStorage), '');
+
+  assert.equal(saveIgnoredUpdateVersion(' v0.5.5 ', memoryStorage), true);
+  assert.equal(store.get(IGNORED_UPDATE_VERSION_STORAGE_KEY), 'v0.5.5');
+  assert.equal(loadIgnoredUpdateVersion(memoryStorage), 'v0.5.5');
+
+  assert.equal(isUpdateVersionIgnored('v0.5.5', 'v0.5.5'), true);
+  assert.equal(isUpdateVersionIgnored('v0.5.6', 'v0.5.5'), false);
+  assert.equal(isUpdateVersionIgnored('v0.5.5', ''), false);
+
+  const checkV5 = { currentVersion: 'v0.5.4', latestVersion: 'v0.5.5', hasUpdate: true, checked: true };
+  const checkV6 = { currentVersion: 'v0.5.4', latestVersion: 'v0.5.6', hasUpdate: true, checked: true };
+  const checkUpToDate = { currentVersion: 'v0.5.5', latestVersion: 'v0.5.5', hasUpdate: false, checked: true };
+
+  assert.equal(shouldShowUpdateNotice(checkV5, ''), true);
+  assert.equal(shouldShowUpdateNotice(checkV5, 'v0.5.5'), false);
+  assert.equal(shouldShowUpdateNotice(checkV6, 'v0.5.5'), true);
+  assert.equal(shouldShowUpdateNotice(checkUpToDate, ''), false);
+  assert.equal(shouldShowUpdateNotice(null, ''), false);
+
+  assert.equal(saveIgnoredUpdateVersion('', memoryStorage), true);
+  assert.equal(store.has(IGNORED_UPDATE_VERSION_STORAGE_KEY), false);
+  assert.equal(loadIgnoredUpdateVersion(null), '');
+  assert.equal(saveIgnoredUpdateVersion('v0.5.5', null), false);
 });
