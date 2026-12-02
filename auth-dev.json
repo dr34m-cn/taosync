@@ -690,6 +690,31 @@
       "version": "v0.5.4-dev-test-build4",
       "arch": "linux-amd64",
       "sha256": "e4ef027a142850cd63768ace5ee131f8c9597284b5e5d152d33bbb70928cb7e7"
+    },
+    {
+      "version": "v0.5.4-dev-test-build5",
+      "arch": "android-arm64-v8a+armeabi-v7a",
+      "sha256": "890b1559fde82411b36da550d21a1447c8a431957a6451afc738053904bd296b"
+    },
+    {
+      "version": "v0.5.4-dev-test-build5",
+      "arch": "linux-StaticX-amd64",
+      "sha256": "2c90d8ad727513447e460d9b3bc85a23daf4a0f5220f198953f84b4a4114d786"
+    },
+    {
+      "version": "v0.5.4-dev-test-build5",
+      "arch": "linux-amd64",
+      "sha256": "40d60f0d3e31a85bf3f5f7b805375730f0f1a7bca8d424e2cf9a3a54a34acbfc"
+    },
+    {
+      "version": "v0.5.4-dev-test-build5",
+      "arch": "windows-amd64-desktop",
+      "sha256": "00000a745db825bc9bf7d45acc2832b7ac05d90a44ea76a640c52472e43b59c9"
+    },
+    {
+      "version": "v0.5.4-dev-test-build5",
+      "arch": "windows-amd64",
+      "sha256": "28f9204ed306b87da258505517620ee4f92906cbe6fbdc2f58e17cdc45042476"
     }
   ],
   "publishedAt": {
@@ -820,7 +845,12 @@
     "v0.5.4-dev-test-build3/linux-amd64/5a219361bd8c45cf4aaca95ad2926c51157e3e2921e34dec0dcf20e98403846b": "2026-12-01T14:08:05Z",
     "v0.5.4-dev-test-build4/android-arm64-v8a+armeabi-v7a/44a2964383cbd60a2628de252bdfb5bbc80a48be081e3c85d181cbb63e963bcb": "2026-12-01T15:35:19Z",
     "v0.5.4-dev-test-build4/linux-StaticX-amd64/688a31544964f88fbac471a2e0c5a3bfc8675fa3561f30231290fb1d1f1bc7ba": "2026-12-01T15:35:19Z",
-    "v0.5.4-dev-test-build4/linux-amd64/e4ef027a142850cd63768ace5ee131f8c9597284b5e5d152d33bbb70928cb7e7": "2026-12-01T15:35:19Z"
+    "v0.5.4-dev-test-build4/linux-amd64/e4ef027a142850cd63768ace5ee131f8c9597284b5e5d152d33bbb70928cb7e7": "2026-12-01T15:35:19Z",
+    "v0.5.4-dev-test-build5/android-arm64-v8a+armeabi-v7a/890b1559fde82411b36da550d21a1447c8a431957a6451afc738053904bd296b": "2026-12-02T03:16:38Z",
+    "v0.5.4-dev-test-build5/linux-StaticX-amd64/2c90d8ad727513447e460d9b3bc85a23daf4a0f5220f198953f84b4a4114d786": "2026-12-02T03:16:38Z",
+    "v0.5.4-dev-test-build5/linux-amd64/40d60f0d3e31a85bf3f5f7b805375730f0f1a7bca8d424e2cf9a3a54a34acbfc": "2026-12-02T03:16:38Z",
+    "v0.5.4-dev-test-build5/windows-amd64-desktop/00000a745db825bc9bf7d45acc2832b7ac05d90a44ea76a640c52472e43b59c9": "2026-12-02T03:16:38Z",
+    "v0.5.4-dev-test-build5/windows-amd64/28f9204ed306b87da258505517620ee4f92906cbe6fbdc2f58e17cdc45042476": "2026-12-02T03:16:38Z"
   },
   "downloadSources": {
     "stable": [
@@ -937,12 +967,13 @@
     "v0.5.4-dev-test-build0": [],
     "v0.5.4-dev-test-build1": [],
     "v0.5.4-dev-test-build2": [],
-    "v0.5.4-dev-test-build3": [
+    "v0.5.4-dev-test-build3": [],
+    "v0.5.4-dev-test-build4": [
       "cnb",
       "esa",
       "r2"
     ],
-    "v0.5.4-dev-test-build4": [
+    "v0.5.4-dev-test-build5": [
       "cnb",
       "esa",
       "r2"
