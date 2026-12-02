@@ -388,6 +388,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install -r requirements.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import cryptography, httpx, paramiko, smbprotocol, spnego, tornado, yaml; print('Deps OK, cryptography:', cryptography.__version__)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $pkgDir = Join-Path (Get-Location) "dist\packages"
           New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null

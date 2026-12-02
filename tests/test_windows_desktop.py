@@ -581,6 +581,57 @@ class WindowsDesktopUpdateAndBuildTest(unittest.TestCase):
         release_job = doc['jobs']['create-release']
         self.assertIn("!contains(needs.get-version.outputs.VERSION, 'dev')", release_job['if'])
 
+    def test_windows_arm64_cryptography_wheel_lock_and_build_checks(self):
+        try:
+            from packaging.requirements import Requirement
+        except ImportError:
+            from pip._vendor.packaging.requirements import Requirement
+
+        root = Path(__file__).resolve().parents[1]
+        verify_script = root / 'dockerfiles' / 'verify_requirements_lock.py'
+        req_in = root / 'requirements.in'
+        req_txt = root / 'requirements.txt'
+
+        verify_mod = runpy.run_path(str(verify_script))
+        with patch.object(sys, 'argv', [str(verify_script), str(req_in), str(req_txt)]):
+            self.assertEqual(verify_mod['main'](), 0)
+
+        crypto_reqs = []
+        for raw_line in req_txt.read_text(encoding='utf-8').splitlines():
+            line = raw_line.split('#', 1)[0].strip()
+            if not line:
+                continue
+            req = Requirement(line)
+            if req.name.lower() == 'cryptography':
+                crypto_reqs.append(req)
+        self.assertGreaterEqual(len(crypto_reqs), 2)
+
+        target_envs = [
+            ('win32', 'ARM64', '==51.0.0'),
+            ('win32', 'arm64', '==51.0.0'),
+            ('win32', 'AMD64', '==49.0.0'),
+            ('linux', 'x86_64', '==49.0.0'),
+            ('linux', 'aarch64', '==49.0.0'),
+            ('linux', 'armv7l', '==49.0.0'),
+            ('linux', 'armv6l', '==49.0.0'),
+            ('linux', 'i686', '==49.0.0'),
+            ('linux', 's390x', '==49.0.0'),
+            ('linux', 'ppc64le', '==49.0.0'),
+            ('darwin', 'x86_64', '==49.0.0'),
+            ('darwin', 'arm64', '==49.0.0'),
+        ]
+        for sys_platform, platform_machine, expected_spec in target_envs:
+            env = {'sys_platform': sys_platform, 'platform_machine': platform_machine}
+            matched = [req for req in crypto_reqs if req.marker is None or req.marker.evaluate(env)]
+            self.assertEqual(len(matched), 1, f'Expected 1 cryptography pin for {env}, got {matched}')
+            self.assertEqual(str(matched[0].specifier), expected_spec, f'Unexpected pin for {env}')
+
+        workflow_path = root / '.github' / 'workflows' / 'build.yml'
+        doc = yaml.safe_load(workflow_path.read_text(encoding='utf-8'))
+        build_script = '\n'.join(step.get('run', '') for step in doc['jobs']['build-windows']['steps'])
+        self.assertIn('python -m pip check', build_script)
+        self.assertIn('import cryptography', build_script)
+
 
 if __name__ == '__main__':
     unittest.main()

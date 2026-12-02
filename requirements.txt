@@ -5,7 +5,9 @@
 APScheduler==3.11.0
 charset-normalizer==3.4.9
 configparser==7.2.0
-cryptography==49.0.0
+# cryptography 49.0.0 has no win_arm64 wheel (dropped in 46.0.4..50.0.2, restored in 51.0.0).
+cryptography==51.0.0; sys_platform == "win32" and (platform_machine == "ARM64" or platform_machine == "arm64")
+cryptography==49.0.0; sys_platform != "win32" or (platform_machine != "ARM64" and platform_machine != "arm64")
 httpx==0.28.1
 paramiko==4.0.0
 pathspec==0.12.1
