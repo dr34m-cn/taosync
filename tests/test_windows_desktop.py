@@ -517,6 +517,70 @@ class WindowsDesktopUpdateAndBuildTest(unittest.TestCase):
         self.assertIn('Desktop.spec', build_script)
         self.assertIn('-desktop', build_script)
 
+    def test_build_workflow_dev_builds_full_windows_and_darwin_without_release(self):
+        workflow_path = Path(__file__).resolve().parents[1] / '.github' / 'workflows' / 'build.yml'
+        doc = yaml.safe_load(workflow_path.read_text(encoding='utf-8'))
+        get_ver = doc['jobs']['get-version']
+        self.assertIn('BUILD_DARWIN', get_ver['outputs'])
+        get_ver_run = get_ver['steps'][1]['run']
+
+        branches = {}
+        current = None
+        for raw_line in get_ver_run.splitlines():
+            line = raw_line.strip()
+            if line.startswith('if [[ "$cuVersion" == *dev-test* ]]'):
+                current = 'dev-test'
+                branches[current] = {}
+            elif line.startswith('elif [[ "$cuVersion" == *dev* ]]'):
+                current = 'dev'
+                branches[current] = {}
+            elif line == 'else' and current is not None:
+                current = 'release'
+                branches[current] = {}
+            elif line == 'fi' and current is not None:
+                current = None
+            elif current is not None and '=' in line:
+                key, value = line.split('=', 1)
+                branches[current][key.strip()] = value.strip().strip("'")
+
+        self.assertEqual(set(branches), {'dev-test', 'dev', 'release'})
+
+        full_windows = [
+            {'os': 'windows-latest', 'platform': 'amd64'},
+            {'os': 'windows-11-arm', 'platform': 'arm64'},
+        ]
+        # dev-test: single-arch Docker/Windows only, no Darwin
+        self.assertEqual(json.loads(branches['dev-test']['dockerPlatforms']), ['linux/amd64'])
+        self.assertEqual(branches['dev-test']['buildWindows'], 'true')
+        self.assertEqual(
+            json.loads(branches['dev-test']['windowsTargets']),
+            [{'os': 'windows-latest', 'platform': 'amd64'}],
+        )
+        self.assertEqual(branches['dev-test']['buildDarwin'], 'false')
+
+        # dev (non dev-test): full Docker, full Windows, full Darwin
+        self.assertEqual(
+            json.loads(branches['dev']['dockerPlatforms']),
+            json.loads(branches['release']['dockerPlatforms']),
+        )
+        self.assertGreater(len(json.loads(branches['dev']['dockerPlatforms'])), 1)
+        self.assertEqual(branches['dev']['buildWindows'], 'true')
+        self.assertEqual(json.loads(branches['dev']['windowsTargets']), full_windows)
+        self.assertEqual(branches['dev']['buildDarwin'], 'true')
+
+        # release: full Windows and full Darwin
+        self.assertEqual(branches['release']['buildWindows'], 'true')
+        self.assertEqual(json.loads(branches['release']['windowsTargets']), full_windows)
+        self.assertEqual(branches['release']['buildDarwin'], 'true')
+
+        darwin_job = doc['jobs']['build-darwin']
+        self.assertEqual(darwin_job['strategy']['matrix']['os'], ['macos-15-intel', 'macos-15'])
+        self.assertIn('BUILD_DARWIN', darwin_job['if'])
+        self.assertNotIn("'dev'", darwin_job['if'])
+
+        release_job = doc['jobs']['create-release']
+        self.assertIn("!contains(needs.get-version.outputs.VERSION, 'dev')", release_job['if'])
+
 
 if __name__ == '__main__':
     unittest.main()

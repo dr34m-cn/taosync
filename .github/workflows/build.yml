@@ -27,6 +27,7 @@ jobs:
       STATICX_TARGETS: ${{ steps.getVersion.outputs.STATICX_TARGETS }}
       BUILD_WINDOWS: ${{ steps.getVersion.outputs.BUILD_WINDOWS }}
       WINDOWS_TARGETS: ${{ steps.getVersion.outputs.WINDOWS_TARGETS }}
+      BUILD_DARWIN: ${{ steps.getVersion.outputs.BUILD_DARWIN }}
 
     steps:
       - name: 检出仓库代码
@@ -44,18 +45,22 @@ jobs:
             dockerPlatforms='["linux/amd64"]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"}]'
+            buildDarwin='false'
           elif [[ "$cuVersion" == *dev* ]]; then
             dockerPlatforms='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/arm/v6","linux/s390x","linux/ppc64le"]'
-            buildWindows='false'
-            windowsTargets='[{"os":"windows-latest","platform":"amd64"}]'
+            buildWindows='true'
+            windowsTargets='[{"os":"windows-latest","platform":"amd64"},{"os":"windows-11-arm","platform":"arm64"}]'
+            buildDarwin='true'
           else
             dockerPlatforms='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/arm/v6","linux/s390x","linux/ppc64le"]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"},{"os":"windows-11-arm","platform":"arm64"}]'
+            buildDarwin='true'
           fi
           echo "DOCKER_PLATFORMS=$dockerPlatforms" >> "$GITHUB_OUTPUT"
           echo "BUILD_WINDOWS=$buildWindows" >> "$GITHUB_OUTPUT"
           echo "WINDOWS_TARGETS=$windowsTargets" >> "$GITHUB_OUTPUT"
+          echo "BUILD_DARWIN=$buildDarwin" >> "$GITHUB_OUTPUT"
           staticxTargets=$(jq -cn --argjson platforms "$dockerPlatforms" '[
             {platform:"amd64", target_arch:"amd64",  cache_platform:"linux-amd64",  lib_path:"/usr/lib/x86_64-linux-gnu"},
             {platform:"arm64", target_arch:"arm64",  cache_platform:"linux-arm64",  lib_path:"/usr/lib/aarch64-linux-gnu"},
@@ -438,6 +443,7 @@ jobs:
   build-darwin:
     name: 构建darwin
     strategy:
+      fail-fast: false
       matrix:
         os:
           - macos-15-intel
@@ -445,8 +451,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     needs: [get-version, build-frontend]
     env:
-      VERSION: ${{needs.get-version.outputs.VERSION}}
-    if: ${{ !contains(needs.get-version.outputs.VERSION, 'dev') }}
+      VERSION: ${{ needs.get-version.outputs.VERSION }}
+    if: ${{ needs.get-version.outputs.BUILD_DARWIN == 'true' }}
 
     steps:
       - name: 判断平台
