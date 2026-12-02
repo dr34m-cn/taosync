@@ -781,8 +781,12 @@ class WindowsDesktopApp:
             os._exit(self._pending_exit_code)
         return 0
 
+    def _window_title(self):
+        base = self._t('desktop_window_title')
+        return f'{base} {self.version}' if self.version else base
+
     def _configure_window(self):
-        self.root.title(self._t('desktop_window_title'))
+        self.root.title(self._window_title())
         self.root.configure(bg=self.theme['bg'])
         self.root.geometry('800x640')
         self.root.minsize(700, 540)
@@ -969,7 +973,7 @@ class WindowsDesktopApp:
         self.lbl_meta_badge = self._bind_theme(
             tk.Label(
                 title_row,
-                text=f'{self.version}  ·  {self.target}',
+                text=self.target,
                 bg=c['sub_bg'],
                 fg=c['text_secondary'],
                 font=self._font(8),
@@ -1500,11 +1504,57 @@ class WindowsDesktopApp:
         c = self.theme
         tab_outer = self._bind_theme(tk.Frame(self.content_host, bg=c['bg']), bg='bg')
         tab_outer.columnconfigure(0, weight=1)
-        tab_outer.rowconfigure(0, weight=1)
+        tab_outer.rowconfigure(1, weight=1)
         self._tab_frames['config'] = tab_outer
 
+        # Sticky top action bar inside config tab
+        bar_wrap = self._bind_theme(tk.Frame(tab_outer, bg=c['sub_bg']), bg='sub_bg')
+        bar_wrap.grid(row=0, column=0, sticky='ew')
+        self._config_action_bar = bar_wrap
+        action_bar = self._bind_theme(tk.Frame(bar_wrap, bg=c['sub_bg'], padx=20, pady=10), bg='sub_bg')
+        action_bar.pack(fill='x')
+        self._bind_theme(tk.Frame(bar_wrap, bg=c['border'], height=1), bg='border').pack(fill='x')
+
+        self.lbl_cfg_feedback = self._bind_theme(
+            tk.Label(
+                action_bar,
+                text='',
+                bg=c['sub_bg'],
+                fg=c['success'],
+                font=self._font(9),
+                anchor='w',
+                justify='left',
+                wraplength=380,
+            ),
+            bg='sub_bg',
+        )
+        self.lbl_cfg_feedback.pack(side='left', fill='x', expand=True, padx=(0, 12))
+
+        self.btn_cfg_save_restart = ttk.Button(
+            action_bar,
+            text='',
+            style='Primary.TButton',
+            command=lambda: self._save_config(restart_after=True),
+        )
+        self.btn_cfg_save_restart.pack(side='right', padx=(8, 0))
+        self.btn_cfg_save = ttk.Button(
+            action_bar,
+            text='',
+            style='Secondary.TButton',
+            command=lambda: self._save_config(restart_after=False),
+        )
+        self.btn_cfg_save.pack(side='right', padx=(8, 0))
+        self.btn_cfg_reload = ttk.Button(
+            action_bar,
+            text='',
+            style='Secondary.TButton',
+            command=lambda: self._reload_config_form(silent=False),
+        )
+        self.btn_cfg_reload.pack(side='right')
+
         scroll_wrap, body = self._make_scrollable_tab(tab_outer)
-        scroll_wrap.grid(row=0, column=0, sticky='nsew')
+        scroll_wrap.grid(row=1, column=0, sticky='nsew')
+        self._config_scroll_wrap = scroll_wrap
 
         self.lbl_config_desc = self._bind_theme(
             tk.Label(
@@ -1576,48 +1626,6 @@ class WindowsDesktopApp:
         self._add_config_row(sync_card, 'source_full_scan_days', kind='entry', width=16)
         self._add_config_row(sync_card, 'aliyun_auth_server', kind='entry', width=34)
         self._add_config_row(sync_card, 'anonymous_stats', kind='check')
-
-        # Sticky bottom action bar inside config tab
-        bar_wrap = self._bind_theme(tk.Frame(tab_outer, bg=c['sub_bg']), bg='sub_bg')
-        bar_wrap.grid(row=1, column=0, sticky='ew')
-        self._bind_theme(tk.Frame(bar_wrap, bg=c['border'], height=1), bg='border').pack(fill='x')
-        action_bar = self._bind_theme(tk.Frame(bar_wrap, bg=c['sub_bg'], padx=20, pady=10), bg='sub_bg')
-        action_bar.pack(fill='x')
-
-        self.lbl_cfg_feedback = self._bind_theme(
-            tk.Label(
-                action_bar,
-                text='',
-                bg=c['sub_bg'],
-                fg=c['success'],
-                font=self._font(9),
-                justify='left',
-            ),
-            bg='sub_bg',
-        )
-        self.lbl_cfg_feedback.pack(side='left', fill='x', expand=True)
-
-        self.btn_cfg_save_restart = ttk.Button(
-            action_bar,
-            text='',
-            style='Primary.TButton',
-            command=lambda: self._save_config(restart_after=True),
-        )
-        self.btn_cfg_save_restart.pack(side='right', padx=(8, 0))
-        self.btn_cfg_save = ttk.Button(
-            action_bar,
-            text='',
-            style='Secondary.TButton',
-            command=lambda: self._save_config(restart_after=False),
-        )
-        self.btn_cfg_save.pack(side='right', padx=(8, 0))
-        self.btn_cfg_reload = ttk.Button(
-            action_bar,
-            text='',
-            style='Secondary.TButton',
-            command=lambda: self._reload_config_form(silent=False),
-        )
-        self.btn_cfg_reload.pack(side='right')
 
     def _add_config_row(self, parent, key, *, kind='entry', width=18, choices=None):
         c = self.theme
@@ -1758,7 +1766,7 @@ class WindowsDesktopApp:
             self._reload_config_form(silent=True)
 
     def _apply_texts(self):
-        self.root.title(self._t('desktop_window_title'))
+        self.root.title(self._window_title())
         self.lbl_subtitle.configure(text=self._t('desktop_subtitle'))
         self.btn_theme.configure(text=self._t('desktop_theme_to_light' if self.theme['dark'] else 'desktop_theme_to_dark'))
         self.btn_lang.configure(text=self._t('desktop_lang_switch'))

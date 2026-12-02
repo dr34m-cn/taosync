@@ -116,6 +116,10 @@ def due(now):
                                      'order by due,id limit 256', (now,))
 
 
+def nextDue():
+    return sqlBase.fetch_first_val('select min(due) from job_dispatch where result is null')
+
+
 @sqlBase.connect_sql
 def claim(conn, dispatchId, now):
     with conn:

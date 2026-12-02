@@ -78,7 +78,7 @@ class JobLinks(BaseHandler):
         elif req.get('action') == 'clearLogs':
             jobLinkMapper.clear(int(req['id']))
         elif req.get('action') == 'remove':
-            jobLinkMapper.remove(int(req['id']))
+            jobLinks.remove(int(req['id']))
         else:
             raise ValueError(G('link_invalid_action'))
 

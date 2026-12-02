@@ -326,6 +326,7 @@ def removeJobClient(jobId):
         client.stopJob(remove=True)
         jobMapper.deleteJob(jobId)
         del jobClientList[jobId]
+    jobLinks.syncSchedule(onlyIfScheduled=True)
 
 
 def continueJob(jobId):

@@ -307,6 +307,75 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_window_title_version_arch_badge_and_config_top_action_bar(self):
+        import tkinter as tk
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest('Tk display is unavailable in headless environment')
+        root.withdraw()
+
+        root_logger = logging.getLogger()
+        app = None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                app_dir = Path(tmp)
+                frontend_dir = app_dir / 'front'
+                frontend_dir.mkdir()
+                loaded_cfg = {
+                    'values': dict(desktopConfig.SERVER_DEFAULTS),
+                    'running': dict(desktopConfig.SERVER_DEFAULTS),
+                    'pending_restart': False,
+                }
+                autostart_off = {
+                    'supported': False,
+                    'enabled': False,
+                    'registered': False,
+                    'path_mismatch': False,
+                    'minimized': False,
+                    'expected_exe': '',
+                    'registered_exe': '',
+                }
+                with patch.object(desktopConfig, 'load_desktop_prefs', return_value={'close_to_tray': True, 'start_minimized': True, 'theme': 'light'}), \
+                        patch.object(desktopConfig, 'load_server_settings', return_value=loaded_cfg), \
+                        patch.object(desktopConfig, 'read_https_info', return_value={'enabled': False, 'port': 8025}), \
+                        patch.object(windowsAutostart, 'get_autostart_status', return_value=autostart_off), \
+                        patch.object(windowsDesktopApp.programUpdate, 'current_version', return_value='v0.5.5-test'), \
+                        patch.object(windowsDesktopApp.programUpdate, 'platform_target', return_value='windows-amd64-desktop'):
+                    app = windowsDesktopApp.WindowsDesktopApp(app_dir=app_dir, frontend_path=frontend_dir)
+                    app.lang = 'zh_CN'
+                    app.root = root
+                    app._configure_window()
+                    app._configure_styles()
+                    app._build_ui()
+                    app._apply_texts()
+                    app._select_tab('config', reload_config=False)
+                    root.update()
+
+                    # Version sits to the right of the title bar text; arch stays in its original badge.
+                    self.assertEqual(root.title(), 'TaoSync 桌面控制台 v0.5.5-test')
+                    self.assertEqual(app.lbl_meta_badge.cget('text'), 'windows-amd64-desktop')
+
+                    # Switching to English keeps version next to the localized title.
+                    app.lang = 'en'
+                    app._apply_texts()
+                    self.assertEqual(root.title(), 'TaoSync Desktop Console v0.5.5-test')
+                    self.assertEqual(app.lbl_meta_badge.cget('text'), 'windows-amd64-desktop')
+
+                    # Config tab action bar is positioned at the top (row 0) above the scrollable body (row 1).
+                    self.assertEqual(int(app._config_action_bar.grid_info()['row']), 0)
+                    self.assertEqual(int(app._config_scroll_wrap.grid_info()['row']), 1)
+                    for btn in (app.btn_cfg_reload, app.btn_cfg_save, app.btn_cfg_save_restart):
+                        self.assertEqual(btn.master.master, app._config_action_bar)
+                    root.update()
+        finally:
+            if app is not None:
+                root_logger.removeHandler(app.log_handler)
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
 
 class WindowsDesktopUpdateAndBuildTest(unittest.TestCase):
     def test_windows_amd64_and_desktop_targets_are_strictly_isolated(self):

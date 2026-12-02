@@ -1,23 +1,25 @@
 """Integration coverage for job links and edits against an isolated SQLite database."""
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.date import DateTrigger
 
 from common import sqlBase
 from mapper import jobLinkMapper, jobMapper
 from service.syncJob import jobClient, jobLinks, jobService
-from test_builtin_engine_sync import EngineTestBase
+from test_builtin_engine_sync import EngineTestBase, write
 
 
 class JobLinkEditTest(EngineTestBase):
     def setUp(self):
         super().setUp()
-        scheduler = BackgroundScheduler()
-        scheduler.start(paused=True)
-        self.addCleanup(scheduler.shutdown)
-        self.enterContext(mock.patch.object(jobClient, 'getScheduler', return_value=scheduler))
+        self.scheduler = BackgroundScheduler()
+        self.scheduler.start(paused=True)
+        self.addCleanup(self.scheduler.shutdown)
+        self.enterContext(mock.patch.object(jobClient, 'getScheduler', return_value=self.scheduler))
 
     def _scheduled(self):
         job = self._job()
@@ -125,3 +127,91 @@ class JobLinkEditTest(EngineTestBase):
         rules_final = {r['id']: r for r in jobLinkMapper.overview()['rules']}
         self.assertEqual(rules_final[first]['source'], c)
         self.assertEqual(rules_final[first]['targets'], [b])
+
+    def test_event_driven_schedule_lifecycle_and_cancellation(self):
+        a, b, c = [self._job(dst=f'/D/s{n}/', method=0) for n in range(3)]
+        write(self.src, 'demo.txt', 'ok')
+
+        # Idle startup leaves no polling job registered.
+        jobLinks.startScheduler()
+        self.assertIsNone(self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID))
+
+        # Immediate link dispatches right away and leaves no scheduled job behind.
+        immediate = jobLinks.create(dict(source=a, targets=[b], condition='success', minutes=0))
+        self.assertEqual(self._run(a)[0], 2)
+        self._wait(jobService.getJobClientById(b))
+        self.assertEqual(jobLinkMapper.history(immediate, 1)['count'], 1)
+        self.assertIsNone(self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID))
+
+        # Delayed deliveries schedule a single DateTrigger at the earliest due timestamp.
+        later = jobLinks.create(dict(source=a, targets=[c], condition='success', minutes=10))
+        sooner = jobLinks.create(dict(source=b, targets=[c], condition='success', minutes=5))
+        now = int(time.time())
+        t1 = jobMapper.addJobTask(dict(jobId=a, runTime=now))
+        self.assertTrue(jobLinkMapper.finishAndEnqueue(t1, 2, None, now))
+        jobLinks.dispatchDue()
+        scheduled = self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID)
+        self.assertIsNotNone(scheduled)
+        self.assertIsInstance(scheduled.trigger, DateTrigger)
+        self.assertIsNone(scheduled.misfire_grace_time)
+        self.assertEqual(scheduled.next_run_time, datetime.fromtimestamp(now + 600, tz=timezone.utc))
+
+        # Enqueueing an earlier delivery pulls the single wake-up forward.
+        t2 = jobMapper.addJobTask(dict(jobId=b, runTime=now))
+        self.assertTrue(jobLinkMapper.finishAndEnqueue(t2, 2, None, now))
+        jobLinks.dispatchDue()
+        scheduled = self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID)
+        self.assertEqual(scheduled.next_run_time, datetime.fromtimestamp(now + 300, tz=timezone.utc))
+
+        # Updating the earlier rule so its pending delivery is dropped postpones back to the 10-minute delivery.
+        jobLinks.update(dict(id=sooner, source=c, targets=[b], condition='success', minutes=5))
+        scheduled = self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID)
+        self.assertEqual(scheduled.next_run_time, datetime.fromtimestamp(now + 600, tz=timezone.utc))
+
+        # Removing the remaining rule cancels the scheduled wake-up completely.
+        jobLinks.remove(later)
+        self.assertIsNone(self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID))
+
+        # Deleting a job whose pending delayed delivery is scheduled also cancels the wake-up.
+        huge = jobLinks.create(dict(source=a, targets=[c], condition='success', minutes=2147483647))
+        t3 = jobMapper.addJobTask(dict(jobId=a, runTime=now))
+        self.assertTrue(jobLinkMapper.finishAndEnqueue(t3, 2, None, now))
+        jobLinks.dispatchDue()
+        scheduled = self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID)
+        self.assertIsNotNone(scheduled)
+        self.assertLessEqual(scheduled.next_run_time.timestamp(), time.time() + jobLinks.MAX_SCHEDULE_DELAY + 5)
+        jobService.removeJobClient(c)
+        self.assertIsNone(self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID))
+        self.assertEqual(jobLinkMapper.history(huge, 1)['count'], 0)
+
+    def test_start_scheduler_runs_overdue_and_delayed_deliveries_then_goes_idle(self):
+        source, target, delayed_target = [self._job(dst=f'/D/l{n}/', method=0) for n in range(3)]
+        write(self.src, 'live.txt', 'ok')
+        overdue_link = jobLinks.create(dict(source=source, targets=[target], condition='finished', minutes=1))
+        delayed_link = jobLinks.create(dict(source=source, targets=[delayed_target], condition='finished', minutes=1))
+
+        # Seed one overdue delivery (from before restart) and one short future delivery (~1s from now).
+        now = int(time.time())
+        t1 = jobMapper.addJobTask(dict(jobId=source, runTime=now - 120))
+        self.assertTrue(jobLinkMapper.finishAndEnqueue(t1, 2, None, now - 120))
+        sqlBase.execute_update(
+            'update job_dispatch set due=? where linkId=?',
+            (now + 1, delayed_link),
+        )
+
+        self.scheduler.resume()
+        jobLinks.startScheduler()
+
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if (jobLinkMapper.history(overdue_link, 1)['count'] == 1
+                    and jobLinkMapper.history(delayed_link, 1)['count'] == 1
+                    and self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID) is None):
+                break
+            time.sleep(0.05)
+
+        self._wait(jobService.getJobClientById(target))
+        self._wait(jobService.getJobClientById(delayed_target))
+        self.assertEqual(jobLinkMapper.history(overdue_link, 1)['rows'][0]['result'], 'executed')
+        self.assertEqual(jobLinkMapper.history(delayed_link, 1)['rows'][0]['result'], 'executed')
+        self.assertIsNone(self.scheduler.get_job(jobLinks.SCHEDULER_JOB_ID))

@@ -73,6 +73,7 @@ class EngineTestBase(unittest.TestCase):
         self._mount('D', self.dst)
 
     def tearDown(self):
+        jobLinks.cancelSchedule()
         for client in list(jobService.jobClientList.values()):
             client.stopJob(remove=True)
             deadline = time.time() + 30
