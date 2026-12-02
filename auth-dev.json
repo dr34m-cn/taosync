@@ -740,6 +740,61 @@
       "version": "v0.5.4-dev-test-build6",
       "arch": "windows-amd64",
       "sha256": "554f89e532558ae9a223e8acf878996192a7bf531166b128074252c6c5f1e5c0"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "android-arm64-v8a+armeabi-v7a",
+      "sha256": "c5aa2f057281277ab41a9064c22a61b42a1b7266dde219cc3b2ee477f54dd2b1"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-386",
+      "sha256": "c8e4bdca1ba107f02668a29be47f56e765b7ff5ceccaa8bca788568001baf67e"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-StaticX-amd64",
+      "sha256": "ad7ba0b429b3bf559b439f2a04c396f9f76ae13c47d85fb4272ee91085307de2"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-StaticX-arm32",
+      "sha256": "667665d624fd18ae4b5a8e7fcaea11a869b22c347e61acfa76979ab6a0228343"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-StaticX-arm64",
+      "sha256": "272b76827610dcb820f44eea37b9c0de0eae53357b9a54bde86813ede76e8061"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-amd64",
+      "sha256": "e96370f50a8213f4f28cc4265d1b7b88e6988f198bb53910acdbdde856148230"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-arm-v6",
+      "sha256": "65467f4d004f89070af10fac0c673acdfa4b85ec8852e8f9c3b0e0d9d3512ca3"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-arm-v7",
+      "sha256": "69a81e474411e0178a304e9804d3c216a7fe8755b1c5f3dc974bc2a772383b54"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-arm64",
+      "sha256": "42db25efa7e194d57725da2cccd91264d810af53ba6393c21e5818f799ec4c7d"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-ppc64le",
+      "sha256": "8dd549a83cc606c9445114f3b5676518c30eef30766e680656bd451b88cce231"
+    },
+    {
+      "version": "v0.5.4-dev-build7",
+      "arch": "linux-s390x",
+      "sha256": "802da29c9a565b6728b66b859e2930694b4c49eb4f5c8552d3f1e59ae279fe77"
     }
   ],
   "publishedAt": {
@@ -880,7 +935,18 @@
     "v0.5.4-dev-test-build6/linux-StaticX-amd64/fee4384bb2e34a0acd505c424f04c7f9e03e3f07d6319b023e7db9d7af82f183": "2026-12-02T04:03:04Z",
     "v0.5.4-dev-test-build6/linux-amd64/b75d9d657a61704a084857ae5a67f5c36e37bb470ddf7f3c2f1a2e58b10638f5": "2026-12-02T04:03:04Z",
     "v0.5.4-dev-test-build6/windows-amd64-desktop/d3b22a4b0dcb76e1bbecf80798c37e9b79ee5523ab94b85d2a25af66afb10658": "2026-12-02T04:03:04Z",
-    "v0.5.4-dev-test-build6/windows-amd64/554f89e532558ae9a223e8acf878996192a7bf531166b128074252c6c5f1e5c0": "2026-12-02T04:03:04Z"
+    "v0.5.4-dev-test-build6/windows-amd64/554f89e532558ae9a223e8acf878996192a7bf531166b128074252c6c5f1e5c0": "2026-12-02T04:03:04Z",
+    "v0.5.4-dev-build7/android-arm64-v8a+armeabi-v7a/c5aa2f057281277ab41a9064c22a61b42a1b7266dde219cc3b2ee477f54dd2b1": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-386/c8e4bdca1ba107f02668a29be47f56e765b7ff5ceccaa8bca788568001baf67e": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-StaticX-amd64/ad7ba0b429b3bf559b439f2a04c396f9f76ae13c47d85fb4272ee91085307de2": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-StaticX-arm32/667665d624fd18ae4b5a8e7fcaea11a869b22c347e61acfa76979ab6a0228343": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-StaticX-arm64/272b76827610dcb820f44eea37b9c0de0eae53357b9a54bde86813ede76e8061": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-amd64/e96370f50a8213f4f28cc4265d1b7b88e6988f198bb53910acdbdde856148230": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-arm-v6/65467f4d004f89070af10fac0c673acdfa4b85ec8852e8f9c3b0e0d9d3512ca3": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-arm-v7/69a81e474411e0178a304e9804d3c216a7fe8755b1c5f3dc974bc2a772383b54": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-arm64/42db25efa7e194d57725da2cccd91264d810af53ba6393c21e5818f799ec4c7d": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-ppc64le/8dd549a83cc606c9445114f3b5676518c30eef30766e680656bd451b88cce231": "2026-12-02T04:36:19Z",
+    "v0.5.4-dev-build7/linux-s390x/802da29c9a565b6728b66b859e2930694b4c49eb4f5c8552d3f1e59ae279fe77": "2026-12-02T04:36:19Z"
   },
   "downloadSources": {
     "stable": [
@@ -994,16 +1060,17 @@
     "v0.5.3-dev-test-build7": [],
     "v0.5.3-dev-test-build8": [],
     "v0.5.3-dev-test-build9": [],
+    "v0.5.4-dev-build7": [
+      "cnb",
+      "esa",
+      "r2"
+    ],
     "v0.5.4-dev-test-build0": [],
     "v0.5.4-dev-test-build1": [],
     "v0.5.4-dev-test-build2": [],
     "v0.5.4-dev-test-build3": [],
     "v0.5.4-dev-test-build4": [],
-    "v0.5.4-dev-test-build5": [
-      "cnb",
-      "esa",
-      "r2"
-    ],
+    "v0.5.4-dev-test-build5": [],
     "v0.5.4-dev-test-build6": [
       "cnb",
       "esa",
