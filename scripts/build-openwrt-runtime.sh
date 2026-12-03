@@ -51,6 +51,7 @@ done
 
 target_bin="/app/dist/openwrt-${OPENWRT_ARCH}/${APP_NAME}/${APP_NAME}"
 chmod 755 "$target_bin"
+chmod -R a+rX "/app/dist/openwrt-${OPENWRT_ARCH}"
 
 actual_interp=$(patchelf --print-interpreter "$target_bin")
 expected_interp="/usr/lib/taosync/_internal/${ld_musl_name}"

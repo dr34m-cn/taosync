@@ -44,19 +44,19 @@ jobs:
           cuVersion=$(printf '%s' "${versionList[0]}" | xargs)
           if [[ "$cuVersion" == *dev-test* ]]; then
             dockerPlatforms='["linux/amd64"]'
-            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64"},{"arch":"arm64","docker_platform":"linux/arm64"}]'
+            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64","os":"ubuntu-latest","use_qemu":false},{"arch":"arm64","docker_platform":"linux/arm64","os":"ubuntu-24.04-arm","use_qemu":false}]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"}]'
             buildDarwin='false'
           elif [[ "$cuVersion" == *dev* ]]; then
             dockerPlatforms='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/arm/v6","linux/s390x","linux/ppc64le"]'
-            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64"},{"arch":"arm64","docker_platform":"linux/arm64"},{"arch":"arm-v7","docker_platform":"linux/arm/v7"},{"arch":"386","docker_platform":"linux/386"},{"arch":"arm-v6","docker_platform":"linux/arm/v6"}]'
+            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64","os":"ubuntu-latest","use_qemu":false},{"arch":"arm64","docker_platform":"linux/arm64","os":"ubuntu-24.04-arm","use_qemu":false},{"arch":"arm-v7","docker_platform":"linux/arm/v7","os":"ubuntu-latest","use_qemu":true},{"arch":"386","docker_platform":"linux/386","os":"ubuntu-latest","use_qemu":false},{"arch":"arm-v6","docker_platform":"linux/arm/v6","os":"ubuntu-latest","use_qemu":true}]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"},{"os":"windows-11-arm","platform":"arm64"}]'
             buildDarwin='true'
           else
             dockerPlatforms='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/arm/v6","linux/s390x","linux/ppc64le"]'
-            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64"},{"arch":"arm64","docker_platform":"linux/arm64"},{"arch":"arm-v7","docker_platform":"linux/arm/v7"},{"arch":"386","docker_platform":"linux/386"},{"arch":"arm-v6","docker_platform":"linux/arm/v6"}]'
+            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64","os":"ubuntu-latest","use_qemu":false},{"arch":"arm64","docker_platform":"linux/arm64","os":"ubuntu-24.04-arm","use_qemu":false},{"arch":"arm-v7","docker_platform":"linux/arm/v7","os":"ubuntu-latest","use_qemu":true},{"arch":"386","docker_platform":"linux/386","os":"ubuntu-latest","use_qemu":false},{"arch":"arm-v6","docker_platform":"linux/arm/v6","os":"ubuntu-latest","use_qemu":true}]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"},{"os":"windows-11-arm","platform":"arm64"}]'
             buildDarwin='true'
@@ -962,7 +962,7 @@ jobs:
 
   build-openwrt:
     name: 构建OpenWrt
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     needs: [get-version, build-frontend]
     env:
       VERSION: ${{ needs.get-version.outputs.VERSION }}
@@ -984,6 +984,7 @@ jobs:
           path: web/dist
 
       - name: 设置QEMU
+        if: ${{ matrix.use_qemu }}
         uses: docker/setup-qemu-action@v3
         with:
           platforms: all
@@ -1012,6 +1013,8 @@ jobs:
             sleep "$delay"
           done
 
+          mkdir -p "dist/openwrt-${OPENWRT_ARCH}" "build/openwrt-${OPENWRT_ARCH}"
+
           docker run --rm --pull=never \
             --platform "${DOCKER_PLATFORM}" \
             -v "$(pwd):/app" \
@@ -1039,18 +1042,19 @@ jobs:
       - name: 打包OpenWrt IPK发布包
         run: |
           set -euo pipefail
-          mkdir -p dist/openwrt-packages
+          pkg_dir="${RUNNER_TEMP}/openwrt-packages"
+          mkdir -p "$pkg_dir"
           python3 scripts/build-openwrt-pkg.py \
             --dist-dir "dist/openwrt-${OPENWRT_ARCH}/${APP_NAME}" \
             --version "${VERSION}" \
             --arch "${OPENWRT_ARCH}" \
-            --output "dist/openwrt-packages/${APP_NAME}-${VERSION}-openwrt-${OPENWRT_ARCH}.tar.gz"
+            --output "${pkg_dir}/${APP_NAME}-${VERSION}-openwrt-${OPENWRT_ARCH}.tar.gz"
 
       - name: 上传OpenWrt产物到artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-openwrt-${{ matrix.arch }}
-          path: dist/openwrt-packages/*.tar.gz
+          path: ${{ runner.temp }}/openwrt-packages/*.tar.gz
           if-no-files-found: error
           retention-days: 1
 

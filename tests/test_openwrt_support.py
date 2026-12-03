@@ -347,7 +347,9 @@ class OpenWrtPackagingTest(unittest.TestCase):
         for publisher in ('create-release', 'publish-r2', 'publish-cnb'):
             self.assertIn('build-openwrt', jobs[publisher]['needs'])
         version_script = jobs['get-version']['steps'][1]['run']
-        self.assertIn('openwrtTargets=\'[{"arch":"amd64","docker_platform":"linux/amd64"},{"arch":"arm64","docker_platform":"linux/arm64"}]\'', version_script)
+        self.assertEqual(jobs['build-openwrt']['runs-on'], '${{ matrix.os }}')
+        self.assertIn('"arch":"amd64","docker_platform":"linux/amd64","os":"ubuntu-latest","use_qemu":false', version_script)
+        self.assertIn('"arch":"arm64","docker_platform":"linux/arm64","os":"ubuntu-24.04-arm","use_qemu":false', version_script)
         self.assertIn('"arch":"arm-v7"', version_script)
         self.assertIn('"arch":"386"', version_script)
         self.assertIn('"arch":"arm-v6"', version_script)
