@@ -18,6 +18,8 @@ import {
 } from "@/utils/jobGroupFilter";
 import { loadJobPageSize } from "@/utils/jobPagination";
 import fileSizeFilter from "./components/fileSizeFilter.vue";
+import cronGeneratorDialog from "./components/cronGeneratorDialog.vue";
+import cronNextRuns from "./components/cronNextRuns.vue";
 import jobLastRun from "./components/jobLastRun.vue";
 import JobGroupBar from "./components/jobGroupBar.vue";
 import JobGroups from "./components/jobGroups.vue";
@@ -60,6 +62,7 @@ const excludeTmp = ref("");
 const currentPathType = ref("source");
 const jobRule = ref();
 const pathSelectRef = ref();
+const cronGenRef = ref();
 const jobGroupsRef = ref();
 const jobGroups = ref([]);
 const expandedCardIds = ref(new Set());
@@ -476,6 +479,18 @@ const handleCurrentChange = (value) => {
 const toCron = () => window.open("https://dr34m.cn/2024/08/newpost-58/", "_blank");
 const toIgnore = () => window.open("https://dr34m.cn/2024/09/newpost-60/", "_blank");
 
+const openCronGenerator = () => {
+  if (!editData.value) return;
+  cronGenRef.value?.open(editData.value);
+};
+
+const applyCronGenerated = (fields) => {
+  if (!editData.value) return;
+  cronList.value.forEach((item) => {
+    editData.value[item.key] = fields[item.key] ?? null;
+  });
+};
+
 onMounted(refreshAll);
 </script>
 
@@ -539,6 +554,10 @@ onMounted(refreshAll);
             <div>
               <span>{{ $t("home.callType") }}</span>
               <strong>{{ cronText(item.isCron) }}</strong>
+            </div>
+            <div v-if="item.isCron == 1" class="cron-next-meta">
+              <span>{{ $t("home.nextRunTime") }}</span>
+              <cron-next-runs :job="item" mobile />
             </div>
             <div class="size-filter-meta">
               <span>{{ $t("home.fileSizeFilter") }}</span>
@@ -747,7 +766,10 @@ onMounted(refreshAll);
         <section class="editor-section">
           <div class="section-title-row">
             <h2>{{ $t("home.mobileTrigger") }}</h2>
-            <el-link v-if="editData.isCron == 1" type="primary" @click="toCron">{{ $t("home.cronGuide") }}</el-link>
+            <div v-if="editData.isCron == 1" class="cron-title-actions">
+              <el-link type="primary" @click="toCron">{{ $t("home.cronTutorial") }}</el-link>
+              <el-button type="primary" plain size="small" @click="openCronGenerator">{{ $t("home.cronGenerate") }}</el-button>
+            </div>
           </div>
           <el-form-item :label="$t('home.callType')" prop="isCron">
             <el-select v-model="editData.isCron">
@@ -779,6 +801,7 @@ onMounted(refreshAll);
     </el-drawer>
 
     <pathSelect v-if="editData" ref="pathSelectRef" :alist-id="editData.alistId" @submit="submitPath" />
+    <cron-generator-dialog ref="cronGenRef" @apply="applyCronGenerated" />
   </div>
 </template>
 
@@ -915,6 +938,7 @@ onMounted(refreshAll);
         white-space: nowrap;
       }
 
+      .cron-next-meta,
       .size-filter-meta {
         grid-column: 1 / -1;
 
@@ -1075,14 +1099,22 @@ onMounted(refreshAll);
 
 :global(.mobile-job-drawer .section-title-row) {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
+:global(.mobile-job-drawer .cron-title-actions) {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
 :global(.mobile-job-drawer .section-title-row .el-link) {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 :global(.mobile-job-drawer .path-editor) {

@@ -1829,6 +1829,17 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else-if="mountData.driverType === 'aliyun'">
+            <div class="form-span-2 aliyun-benefits-banner">
+              <el-link
+                href="https://www.alipan.com/cpx/member?userCode=MjAyMzkx"
+                target="_blank"
+                rel="noopener noreferrer"
+                type="primary"
+                :icon="Link"
+              >
+                {{ $t("engine.aliyunThirdPartyBenefits") }}
+              </el-link>
+            </div>
             <el-form-item class="form-span-2" prop="config.auth_mode" :label="$t('engine.authenticationMethod')">
               <el-radio-group
                 class="aliyun-auth-methods"
@@ -2518,6 +2529,24 @@ onBeforeUnmount(() => {
 :global(.mount-editor-dialog .sftp-auth-methods) {
   display: flex;
   width: 100%;
+}
+
+:global(.mount-editor-dialog .aliyun-benefits-banner) {
+  display: flex;
+  align-items: center;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 6px;
+  background: var(--el-color-primary-light-9);
+  box-sizing: border-box;
+}
+
+:global(.mount-editor-dialog .aliyun-benefits-banner .el-link) {
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: break-word;
 }
 
 :global(.mount-editor-dialog .aliyun-auth-methods) {

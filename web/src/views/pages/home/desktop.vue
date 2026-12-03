@@ -3,6 +3,8 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { alistGet, getJobGroups, jobDelete, jobGetJob, jobPost, jobPut, updateJobGroup } from "@/api/job";
 import fileSizeFilter from "./components/fileSizeFilter.vue";
+import cronGeneratorDialog from "./components/cronGeneratorDialog.vue";
+import cronNextRuns from "./components/cronNextRuns.vue";
 import jobLastRun from "./components/jobLastRun.vue";
 import JobGroupBar from "./components/jobGroupBar.vue";
 import JobGroups from "./components/jobGroups.vue";
@@ -66,6 +68,7 @@ const disableCu = ref({
 });
 const jobRule = ref();
 const pathSelectRef = ref();
+const cronGenRef = ref();
 const jobTableRef = ref();
 const jobGroupsRef = ref();
 const expandedRowIds = ref(new Set());
@@ -359,6 +362,18 @@ const changeEngine = () => {
 
 const toCron = () => {
   window.open("https://dr34m.cn/2024/08/newpost-58/", "_blank");
+};
+
+const openCronGenerator = () => {
+  if (!editData.value) return;
+  cronGenRef.value?.open(editData.value);
+};
+
+const applyCronGenerated = (fields) => {
+  if (!editData.value) return;
+  cronList.value.forEach((item) => {
+    editData.value[item.key] = fields[item.key] ?? null;
+  });
 };
 
 const toIgnore = () => {
@@ -704,6 +719,12 @@ onMounted(() => {
               <div class="form-box-item-value">{{ props.row.interval }} {{ $t("home.minute") }}</div>
             </div>
             <template v-else-if="props.row.isCron == 1">
+              <div class="form-box-item">
+                <div class="form-box-item-label">{{ $t("home.nextRunTime") }}</div>
+                <div class="form-box-item-value">
+                  <cron-next-runs :job="props.row" />
+                </div>
+              </div>
               <div class="form-box-item" v-for="item in cronList" :key="item.key">
                 <div class="form-box-item-label">{{ item.key }}</div>
                 <div class="form-box-item-value">{{ props.row[item.key] || "-" }}</div>
@@ -978,8 +999,9 @@ onMounted(() => {
           </template>
           <template v-else-if="editData.isCron == 1">
             <el-form-item prop="isCron" :label="$t('common.tips')">
-              <div class="label-width">
-                <span @click="toCron" class="to-link">{{ $t("home.cronGuide") }}</span>
+              <div class="label-width cron-tip-actions">
+                <el-link type="primary" @click="toCron">{{ $t("home.cronTutorial") }}</el-link>
+                <el-button type="primary" plain size="small" @click="openCronGenerator">{{ $t("home.cronGenerate") }}</el-button>
               </div>
             </el-form-item>
             <el-form-item v-for="item in cronList" :key="item.key" :prop="item.key" :label="item.key">
@@ -1006,6 +1028,7 @@ onMounted(() => {
     </el-dialog>
 
     <pathSelect v-if="editData" :alistId="editData.alistId" ref="pathSelectRef" @submit="submitPath" />
+    <cron-generator-dialog ref="cronGenRef" @apply="applyCronGenerated" />
   </div>
 </template>
 
@@ -1172,6 +1195,13 @@ onMounted(() => {
   color: var(--active-color);
   text-decoration: underline;
   cursor: pointer;
+}
+
+:global(.job-dialog .cron-tip-actions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 :global(.option-left) {

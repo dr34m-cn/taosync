@@ -734,6 +734,29 @@ class PublishCnbTest(unittest.TestCase):
         self.assertEqual(patch_body['body'], 'changelog text')
         self.assertTrue(any(m == 'DELETE' and u.endswith('/assets/asset-stale') for m, u, _ in recorded))
 
+    def test_publish_client_retries_http_499(self):
+        import urllib.error
+
+        attempts = {'delete': 0}
+        sleeps = []
+
+        def fake_urlopen(req, timeout=None):
+            attempts['delete'] += 1
+            if attempts['delete'] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    499,
+                    'status code 499',
+                    {},
+                    io.BytesIO(b'{"errcode":1,"errmsg":"The operation was canceled."}'),
+                )
+            return _FakeHttpResponse(204, b'')
+
+        client = self.mod['CnbClient']('dr34m/taosync', 'cnb-secret', urlopen=fake_urlopen, sleep_fn=sleeps.append)
+        client.delete_release('rel-old')
+        self.assertEqual(attempts['delete'], 2)
+        self.assertEqual(sleeps, [2])
+
 
 class PruneCnbDockerTest(unittest.TestCase):
     def setUp(self):
@@ -850,6 +873,80 @@ class PruneCnbDockerTest(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             self.mod['prune_cnb_docker_dev_tags'](repo='dr34m/taosync', token='cnb-secret', keep_dev=3, client=client)
         self.assertIn('registry-package-delete:rw', str(ctx.exception))
+
+    def test_delete_retries_http_499_and_handles_idempotent_404(self):
+        import urllib.error
+
+        attempts = {}
+        sleeps = []
+
+        def fake_urlopen(req, timeout=None):
+            method = req.get_method()
+            url = req.full_url
+            if method == 'GET' and '/-/packages?' in url:
+                return _FakeHttpResponse(200, json.dumps([{'name': 'taosync', 'package_type': 'docker'}]).encode('utf-8'))
+            if method == 'GET' and '/-/tags?' in url:
+                return _FakeHttpResponse(200, json.dumps({
+                    'docker': [
+                        {'name': 'v0.5.4-dev-build1', 'last_pusher': {'push_at': '2026-11-01T00:00:00Z'}},
+                        {'name': 'v0.5.4-dev-build2', 'last_pusher': {'push_at': '2026-11-02T00:00:00Z'}},
+                        {'name': 'v0.5.4-dev-build3', 'last_pusher': {'push_at': '2026-11-03T00:00:00Z'}},
+                        {'name': 'v0.5.4-dev-build4', 'last_pusher': {'push_at': '2026-11-04T00:00:00Z'}},
+                        {'name': 'v0.5.4-dev-build5', 'last_pusher': {'push_at': '2026-11-05T00:00:00Z'}},
+                    ],
+                }).encode('utf-8'))
+            if method == 'DELETE':
+                tag = url.rsplit('/', 1)[-1]
+                attempts[tag] = attempts.get(tag, 0) + 1
+                if attempts[tag] == 1:
+                    raise urllib.error.HTTPError(
+                        url,
+                        499,
+                        'status code 499',
+                        {},
+                        io.BytesIO(b'{"errcode":1,"errmsg":"The operation was canceled."}'),
+                    )
+                if tag == 'v0.5.4-dev-build2':
+                    return _FakeHttpResponse(200, b'')
+                # Simulate backend having completed deletion before returning 499 on attempt 1.
+                raise urllib.error.HTTPError(url, 404, 'Not Found', {}, io.BytesIO(b'not found'))
+            raise AssertionError(f'Unexpected request: {method} {url}')
+
+        client = self.mod['CnbDockerClient']('dr34m/taosync', 'cnb-secret', urlopen=fake_urlopen, sleep_fn=sleeps.append)
+        pkg, pruned, kept = self.mod['prune_cnb_docker_dev_tags'](
+            repo='dr34m/taosync',
+            token='cnb-secret',
+            keep_dev=3,
+            client=client,
+        )
+        self.assertEqual(pkg, 'taosync')
+        self.assertEqual(pruned, ['v0.5.4-dev-build2', 'v0.5.4-dev-build1'])
+        self.assertEqual(kept, ['v0.5.4-dev-build5', 'v0.5.4-dev-build4', 'v0.5.4-dev-build3'])
+        self.assertEqual(attempts, {'v0.5.4-dev-build2': 2, 'v0.5.4-dev-build1': 2})
+        self.assertEqual(sleeps, [2, 2])
+
+    def test_delete_raises_after_exhausting_http_499_retries(self):
+        import urllib.error
+
+        attempts = {'delete': 0}
+        sleeps = []
+
+        def fake_urlopen(req, timeout=None):
+            attempts['delete'] += 1
+            raise urllib.error.HTTPError(
+                req.full_url,
+                499,
+                'status code 499',
+                {},
+                io.BytesIO(b'{"errcode":1,"errmsg":"The operation was canceled."}'),
+            )
+
+        client = self.mod['CnbDockerClient']('dr34m/taosync', 'cnb-secret', urlopen=fake_urlopen, sleep_fn=sleeps.append)
+        with self.assertRaises(RuntimeError) as ctx:
+            client.delete_docker_tag('taosync', 'v0.5.4-dev-build8')
+        self.assertEqual(attempts['delete'], self.mod['MAX_RETRIES'])
+        self.assertEqual(sleeps, [2, 4, 8])
+        self.assertIn('(499)', str(ctx.exception))
 
     def test_cli_parses_keep_dev_and_current_tags(self):
         captured = {}

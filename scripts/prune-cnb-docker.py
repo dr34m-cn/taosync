@@ -25,7 +25,7 @@ API_TIMEOUT = 60
 MAX_RETRIES = 4
 USER_AGENT = 'TaoSync-CNBDockerPruner/1.0'
 CNB_API_ACCEPT = 'application/vnd.cnb.api+json'
-RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+RETRYABLE_STATUS_CODES = frozenset({408, 429, 499, 500, 502, 503, 504})
 
 
 def normalize_repo_slug(repo):
@@ -189,7 +189,13 @@ class CnbDockerClient:
                     return None
                 if exc.code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES:
                     delay = min(2 ** attempt, 16)
-                    print(f'CNB HTTP {exc.code} on {url}; retrying in {delay}s...', file=sys.stderr)
+                    detail = f': {err_body}' if err_body else ''
+                    print(
+                        f'CNB HTTP {exc.code} on {method} {url} (attempt {attempt}/{MAX_RETRIES}){detail}; '
+                        f'retrying in {delay}s...',
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     self.sleep(delay)
                     continue
                 hint = ''
@@ -201,7 +207,12 @@ class CnbDockerClient:
             except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
                 if attempt < MAX_RETRIES:
                     delay = min(2 ** attempt, 16)
-                    print(f'CNB network error on {url}: {exc}; retrying in {delay}s...', file=sys.stderr)
+                    print(
+                        f'CNB network error on {method} {url} (attempt {attempt}/{MAX_RETRIES}): {exc}; '
+                        f'retrying in {delay}s...',
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     self.sleep(delay)
                     continue
                 raise RuntimeError(f'CNB Docker API failed for {method} {url}: {exc}') from exc
@@ -288,11 +299,11 @@ def prune_cnb_docker_dev_tags(
 
     pruned, kept_dev = select_pruned_dev_tags(tags, keep_dev=keep_dev, current_tags=current_tags)
     if not pruned:
-        print(f'CNB Docker package {resolved_package}: keeping {len(kept_dev)} DEV tag(s); nothing to prune.')
+        print(f'CNB Docker package {resolved_package}: keeping {len(kept_dev)} DEV tag(s); nothing to prune.', flush=True)
         return resolved_package, [], kept_dev
 
     for tag in pruned:
-        print(f'Pruning old CNB DEV Docker tag {resolved_package}:{tag}')
+        print(f'Pruning old CNB DEV Docker tag {resolved_package}:{tag}', flush=True)
         cnb.delete_docker_tag(resolved_package, tag)
     return resolved_package, pruned, kept_dev
 

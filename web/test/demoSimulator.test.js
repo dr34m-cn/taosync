@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { DEMO_READONLY_CODE } from "../src/demo/mode.js";
 import { createDemoEngine } from "../src/demo/simulator.js";
 import { createDemoAxiosAdapter } from "../src/demo/adapter.js";
+import { evaluateCronSchedule } from "../src/utils/apschedulerCron.js";
+import { buildJobLinkGraph } from "../src/utils/jobLinkGraph.js";
 
 test("demo engine returns rich localized read-only datasets", () => {
   const engine = createDemoEngine({
@@ -18,22 +20,34 @@ test("demo engine returns rich localized read-only datasets", () => {
   const zhJobs = engine.handleRequest({
     method: "get",
     url: "/job",
-    params: { pageNum: 1, pageSize: 10 },
+    params: { pageNum: 1, pageSize: 50 },
     headers: { "Accept-Language": "zh-CN" },
   });
   assert.equal(zhJobs.code, 200);
-  assert.equal(zhJobs.data.count, 6);
-  assert.match(zhJobs.data.dataList[0].remark, /家庭相册/);
+  assert.equal(zhJobs.data.count, 32);
+  assert.equal(zhJobs.data.dataList.length, 32);
+  assert.match(zhJobs.data.dataList[0].remark, /相册/);
   assert.ok(zhJobs.data.dataList[0].lastTask);
   assert.equal(typeof zhJobs.data.dataList[0].lastTask.successFileNum, "number");
 
   const enJobs = engine.handleRequest({
     method: "get",
     url: "/job",
-    params: { pageNum: 1, pageSize: 10 },
+    params: { pageNum: 1, pageSize: 50 },
     headers: { "Accept-Language": "en" },
   });
   assert.match(enJobs.data.dataList[0].remark, /Family Photos/);
+
+  const cronJobs = zhJobs.data.dataList.filter((job) => job.isCron === 1);
+  assert.ok(cronJobs.length >= 10);
+  for (const cronJob of cronJobs) {
+    const preview = evaluateCronSchedule(cronJob, { count: 10, now: new Date(1796123456000) });
+    assert.equal(preview.valid, true, `demo cron job ${cronJob.id} should be valid`);
+    assert.ok(preview.runs.length >= 1, `demo cron job ${cronJob.id} should have upcoming runs`);
+  }
+  const prodBackupJob = cronJobs.find((job) => job.id === 104);
+  assert.equal(prodBackupJob.day_of_week, "mon-fri");
+  assert.match(prodBackupJob.start_date, /^\d{4}-\d{2}-\d{2} 00:00:00$/);
 
   const groupsRes = engine.handleRequest({
     method: "get",
@@ -42,10 +56,10 @@ test("demo engine returns rich localized read-only datasets", () => {
     headers: { "Accept-Language": "en" },
   });
   assert.equal(groupsRes.code, 200);
-  assert.equal(groupsRes.data.totalCount, 6);
-  assert.equal(groupsRes.data.ungroupedCount, 1);
-  assert.equal(groupsRes.data.groups.length, 3);
-  assert.equal(groupsRes.data.jobs.length, 6);
+  assert.equal(groupsRes.data.totalCount, 32);
+  assert.equal(groupsRes.data.ungroupedCount, 2);
+  assert.equal(groupsRes.data.groups.length, 5);
+  assert.equal(groupsRes.data.jobs.length, 32);
 
   const enginesRes = engine.handleRequest({ method: "get", url: "/alist" });
   assert.equal(enginesRes.code, 200);
@@ -111,7 +125,19 @@ test("demo engine returns rich localized read-only datasets", () => {
 
   const linksRes = engine.handleRequest({ method: "get", url: "/job/links" });
   assert.equal(linksRes.code, 200);
-  assert.equal(linksRes.data.rules.length, 2);
+  assert.equal(linksRes.data.rules.length, 15);
+  const graph = buildJobLinkGraph(linksRes.data.rules, linksRes.data.jobs);
+  assert.ok(graph.nodes.length >= 20);
+  assert.ok(graph.edges.length >= 20);
+  assert.equal(graph.componentCount, 5);
+  // Ensure every link target is at a strictly deeper DAG column than its source (acyclic).
+  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+  for (const edge of graph.edges) {
+    assert.ok(
+      nodeById.get(edge.target).x > nodeById.get(edge.source).x,
+      `expected acyclic forward edge ${edge.source} -> ${edge.target}`,
+    );
+  }
 
   const notifyRes = engine.handleRequest({ method: "get", url: "/notify" });
   assert.equal(notifyRes.code, 200);

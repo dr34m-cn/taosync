@@ -277,6 +277,12 @@ home:
   syncInterval: Sync Interval
   intervalTip: Interval jobs do not run immediately. You can run it manually after creation.
   cronGuide: View cron guide
+  cronTutorial: Guide
+  cronGenerate: Generate
+  nextRunTime: Next Run
+  cronNoNextRun: No upcoming runs
+  cronNextRunsTitle: Next {count} scheduled runs
+  cronNextDisabledTip: This job is currently disabled. Once enabled, it will run on this schedule.
   minute: minutes
   second: seconds
   intervalRequired: Interval is required for interval jobs
@@ -558,6 +564,7 @@ engine:
   scanAuthorization: Scan to Authorize
   ownApplication: Own Application
   aliyunAuthorization: Aliyun Drive Authorization
+  aliyunThirdPartyBenefits: Activate Aliyun Drive Third-Party Benefits Pack for higher download speeds and more
   authorized: Authorized
   notAuthorized: Not authorized
   waitingForScan: Waiting for scan
@@ -885,3 +892,106 @@ demo:
   description: This is a pure frontend demo site. All data lives in browser memory and resets on page refresh. You can explore every page, run jobs, and watch live sync progress, while editing and saving configurations are disabled.
   reset: Reset demo data
   loginHint: "Online demo mode: demo credentials are pre-filled—click Sign in to enter."
+
+cronGen:
+  title: Cron Schedule Generator
+  presets: Quick Presets
+  presetLabels:
+    every30Min: Every 30 min
+    hourly: Every hour
+    dailyMidnight: Daily 00:00
+    daily2am: Daily 02:00
+    weekdays2am: Weekdays 02:00
+    weeklyMon2am: Mondays 02:00
+    monWedFri3am: Mon/Wed/Fri 03:00
+    tueThuSat3am: Tue/Thu/Sat 03:00
+    monthly1st2am: 1st of month 02:00
+    monthlyLast23: Last day 23:00
+  tabs:
+    second: Sec
+    minute: Min
+    hour: Hour
+    day: Day
+    month: Month
+    day_of_week: Weekday
+    year: Year
+    week: ISO Week
+  every:
+    second: Every second (*)
+    minute: Every minute (*)
+    hour: Every hour (*)
+    day: Every day (*)
+    month: Every month (*)
+    day_of_week: Any weekday (*)
+    year: Every year (unlimited)
+    week: Any ISO week (*)
+  units:
+    second: sec
+    minute: min
+    hour: hr
+    day: day
+    month: mo
+    year: yr
+    week: wk
+  modeInterval: Interval
+  intervalFrom: Start at
+  intervalEvery: ", every"
+  intervalSuffix: ""
+  modeRange: Range
+  rangeFrom: From
+  rangeTo: to
+  lastDayOfMonth: Last day of the month (last)
+  nthWeekdayPrefix: Nth weekday
+  positions:
+    1st: 1st
+    2nd: 2nd
+    3rd: 3rd
+    4th: 4th
+    5th: 5th
+    last: Last
+  weekdays:
+    mon: Monday
+    tue: Tuesday
+    wed: Wednesday
+    thu: Thursday
+    fri: Friday
+    sat: Saturday
+    sun: Sunday
+  weekdaysShort:
+    mon: Mon
+    tue: Tue
+    wed: Wed
+    thu: Thu
+    fri: Fri
+    sat: Sat
+    sun: Sun
+  specific: Specific
+  specificYear: Specific year
+  selectAll: Select all
+  clear: Clear
+  specificEmptyTip: When nothing is checked, this field defaults to unlimited (*)
+  custom: Custom
+  customPlaceholders:
+    second: e.g. 0,30 or */15
+    minute: e.g. 0,15,30,45 or */10
+    hour: e.g. 2,14 or 9-18/2
+    day: e.g. 1,15, last, or 1st fri
+    month: e.g. 1-6 or jan,jun,dec
+    day_of_week: e.g. mon-fri or mon,wed,fri
+    year: e.g. 2026 or 2026-2028
+    week: e.g. 1-52/2
+  effectiveRange: Effective Time Window (Optional)
+  startDate: Start time (start_date)
+  endDate: End time (end_date)
+  startDatePlaceholder: Select earliest start time
+  endDatePlaceholder: Select latest end time
+  effectiveRangeTip: Leave blank for no time limit; triggers only run within this window.
+  fieldSummary: Fields to Fill
+  nextRunsTitle: Upcoming Executions
+  runsCountBadge: "{count} runs"
+  invalidBadge: Invalid
+  dateRangeInvalid: Start time cannot be later than end time
+  invalidExpression: Invalid cron expression. Please check custom inputs.
+  noRunsInWindow: No upcoming executions within the configured schedule.
+  fewerRunsTip: Found {count} upcoming execution(s) in range (fewer than 10).
+  reset: Reset

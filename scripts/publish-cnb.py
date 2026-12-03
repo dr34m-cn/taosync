@@ -32,7 +32,7 @@ MAX_RETRIES = 4
 USER_AGENT = 'TaoSync-CNBPublisher/1.0'
 CNB_API_ACCEPT = 'application/vnd.cnb.api+json'
 REPO_SLUG = re.compile(r'^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+$')
-RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+RETRYABLE_STATUS_CODES = frozenset({408, 429, 499, 500, 502, 503, 504})
 
 
 def normalize_repo_slug(repo):
@@ -194,14 +194,25 @@ class CnbClient:
                     return 404, b''
                 if exc.code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES:
                     delay = min(2 ** attempt, 16)
-                    print(f'CNB HTTP {exc.code} on {req.full_url}; retrying in {delay}s...', file=sys.stderr)
+                    detail = f': {err_body}' if err_body else ''
+                    print(
+                        f'CNB HTTP {exc.code} on {req.get_method()} {req.full_url} '
+                        f'(attempt {attempt}/{MAX_RETRIES}){detail}; retrying in {delay}s...',
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     self.sleep(delay)
                     continue
                 raise RuntimeError(f'CNB request failed ({exc.code}) for {req.get_method()} {req.full_url}: {err_body}') from exc
             except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
                 if attempt < MAX_RETRIES:
                     delay = min(2 ** attempt, 16)
-                    print(f'CNB network error on {req.full_url}: {exc}; retrying in {delay}s...', file=sys.stderr)
+                    print(
+                        f'CNB network error on {req.get_method()} {req.full_url} '
+                        f'(attempt {attempt}/{MAX_RETRIES}): {exc}; retrying in {delay}s...',
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     self.sleep(delay)
                     continue
                 raise RuntimeError(f'CNB request failed for {req.get_method()} {req.full_url}: {exc}') from exc
@@ -352,14 +363,25 @@ class CnbClient:
                     pass
                 if exc.code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES:
                     delay = min(2 ** attempt, 16)
-                    print(f'CNB asset upload HTTP {exc.code} for {path.name}; retrying in {delay}s...', file=sys.stderr)
+                    detail = f': {err_body}' if err_body else ''
+                    print(
+                        f'CNB asset upload HTTP {exc.code} for {path.name} '
+                        f'(attempt {attempt}/{MAX_RETRIES}){detail}; retrying in {delay}s...',
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     self.sleep(delay)
                     continue
                 raise RuntimeError(f'CNB asset upload failed ({exc.code}) for {path.name}: {err_body}') from exc
             except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
                 if attempt < MAX_RETRIES:
                     delay = min(2 ** attempt, 16)
-                    print(f'CNB asset upload network error for {path.name}: {exc}; retrying in {delay}s...', file=sys.stderr)
+                    print(
+                        f'CNB asset upload network error for {path.name} '
+                        f'(attempt {attempt}/{MAX_RETRIES}): {exc}; retrying in {delay}s...',
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     self.sleep(delay)
                     continue
                 raise RuntimeError(f'CNB asset upload failed for {path.name}: {exc}') from exc

@@ -277,6 +277,12 @@ home:
   syncInterval: 同步间隔
   intervalTip: 间隔方式不会立即调用，如有需要，可在创建后立即手动调用
   cronGuide: 点击查看 cron 简易教程
+  cronTutorial: 简易教程
+  cronGenerate: 生成
+  nextRunTime: 下次执行时间
+  cronNoNextRun: 无未来执行计划
+  cronNextRunsTitle: 未来 {count} 次预计执行时间
+  cronNextDisabledTip: 当前作业已禁用，启用后将按以下时间执行
   minute: 分钟
   second: 秒
   intervalRequired: 选择间隔方式时，间隔必填
@@ -558,6 +564,7 @@ engine:
   scanAuthorization: 扫码授权
   ownApplication: 自有应用
   aliyunAuthorization: 阿里云盘授权
+  aliyunThirdPartyBenefits: 开通阿里云盘三方权益包享受更高下载速度等权益
   authorized: 已授权
   notAuthorized: 未授权
   waitingForScan: 等待扫码
@@ -885,3 +892,106 @@ demo:
   description: 当前为纯前端演示站点，所有数据均保存在浏览器内存中，刷新页面即恢复初始状态。支持浏览全部界面、执行作业与查看实时同步详情，不支持编辑或保存配置。
   reset: 重置演示数据
   loginHint: 在线演示模式：已预填演示账号，直接点击登录即可体验。
+
+cronGen:
+  title: Cron 定时生成器
+  presets: 常用预设
+  presetLabels:
+    every30Min: 每 30 分钟
+    hourly: 每小时整点
+    dailyMidnight: 每天 00:00
+    daily2am: 每天 02:00
+    weekdays2am: 工作日 02:00
+    weeklyMon2am: 每周一 02:00
+    monWedFri3am: 每周一三五 03:00
+    tueThuSat3am: 每周二四六 03:00
+    monthly1st2am: 每月 1 日 02:00
+    monthlyLast23: 每月最后一天 23:00
+  tabs:
+    second: 秒
+    minute: 分
+    hour: 时
+    day: 日
+    month: 月
+    day_of_week: 周
+    year: 年
+    week: 第几周
+  every:
+    second: 每秒（*）
+    minute: 每分钟（*）
+    hour: 每小时（*）
+    day: 每天（*）
+    month: 每月（*）
+    day_of_week: 不限星期（*）
+    year: 每年（不限）
+    week: 不限周数（*）
+  units:
+    second: 秒
+    minute: 分
+    hour: 时
+    day: 日
+    month: 月
+    year: 年
+    week: 周
+  modeInterval: 周期
+  intervalFrom: 从
+  intervalEvery: 开始，每
+  intervalSuffix: 执行一次
+  modeRange: 范围
+  rangeFrom: 从
+  rangeTo: 到
+  lastDayOfMonth: 每月最后一天（last）
+  nthWeekdayPrefix: 每月指定星期
+  positions:
+    1st: 第 1 个
+    2nd: 第 2 个
+    3rd: 第 3 个
+    4th: 第 4 个
+    5th: 第 5 个
+    last: 最后一个
+  weekdays:
+    mon: 周一
+    tue: 周二
+    wed: 周三
+    thu: 周四
+    fri: 周五
+    sat: 周六
+    sun: 周日
+  weekdaysShort:
+    mon: 周一
+    tue: 周二
+    wed: 周三
+    thu: 周四
+    fri: 周五
+    sat: 周六
+    sun: 周日
+  specific: 指定
+  specificYear: 指定年份
+  selectAll: 全选
+  clear: 清空
+  specificEmptyTip: 未勾选任何项时将按“不限（*）”处理
+  custom: 自定义
+  customPlaceholders:
+    second: 例如 0,30 或 */15
+    minute: 例如 0,15,30,45 或 */10
+    hour: 例如 2,14 或 9-18/2
+    day: 例如 1,15、last 或 1st fri
+    month: 例如 1-6 或 jan,jun,dec
+    day_of_week: 例如 mon-fri 或 mon,wed,fri
+    year: 例如 2026 或 2026-2028
+    week: 例如 1-52/2
+  effectiveRange: 生效时间范围（选填）
+  startDate: 开始时间（start_date）
+  endDate: 结束时间（end_date）
+  startDatePlaceholder: 选择最早开始时间
+  endDatePlaceholder: 选择最晚结束时间
+  effectiveRangeTip: 留空表示不限制生效起止时间；仅在此时间窗口内触发同步
+  fieldSummary: 将填充的字段
+  nextRunsTitle: 未来预计执行时间
+  runsCountBadge: "{count} 次"
+  invalidBadge: 格式有误
+  dateRangeInvalid: 开始时间不能晚于结束时间
+  invalidExpression: 表达式格式无效，请检查自定义输入
+  noRunsInWindow: 当前配置在有效期内没有未来的执行时间
+  fewerRunsTip: 有效范围内共找到 {count} 次执行时间（不足 10 次）
+  reset: 重置
