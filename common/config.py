@@ -7,6 +7,7 @@ import threading
 from urllib.parse import urlsplit
 
 from common.LNG import get_context_lang
+from common.dataPaths import data_dir, data_path
 from common.locales import t
 from common.commonUtils import generatePasswd, readOrSet
 
@@ -21,7 +22,7 @@ def getPasswordStr():
     获取加密字符串
     :return: 加密字符串
     """
-    fileName = 'data/secret.key'
+    fileName = str(data_path('secret.key'))
     passwdStr = readOrSet(fileName, generatePasswd(256))
     return passwdStr
 
@@ -30,7 +31,7 @@ def getConfig():
     global sysConfig
     if sysConfig is None:
         passwdStr = getPasswordStr()
-        dbname = 'data/taoSync.db'
+        dbname = str(data_path('taoSync.db'))
         sCfg = {
             'port': 8023,
             'expires': 2,
@@ -71,10 +72,11 @@ def getConfig():
                     sCfg[key] = readValue(key, value)
             except (TypeError, ValueError):
                 logging.getLogger().error(f'环境变量读取失败_/_Invalid environment setting: {envKey}')
-        if os.path.exists('data/config.ini'):
+        config_path = str(data_path('config.ini'))
+        if os.path.exists(config_path):
             try:
                 cfg = configparser.ConfigParser(interpolation=None)
-                cfg.read('data/config.ini', encoding='utf8')
+                cfg.read(config_path, encoding='utf8')
                 if cfg.has_section('tao'):
                     tao = cfg['tao']
                     if 'password' in tao:
@@ -147,8 +149,10 @@ def updateSettings(values):
     with CONFIG_LOCK:
         server = getConfig()['server']
         parser = configparser.ConfigParser(interpolation=None)
-        if os.path.exists('data/config.ini'):
-            with open('data/config.ini', encoding='utf-8') as source:
+        target_dir = str(data_dir())
+        config_path = str(data_path('config.ini'))
+        if os.path.exists(config_path):
+            with open(config_path, encoding='utf-8') as source:
                 parser.read_file(source)
         if not parser.has_section('tao'):
             parser.add_section('tao')
@@ -158,14 +162,14 @@ def updateSettings(values):
         parser.remove_option('tao', 'source_full_scan_hours')
         if parser.has_option('tao', 'task_timeout'):
             parser.set('tao', 'task_timeout', str(settings['timeout']))
-        os.makedirs('data', exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix='config-', suffix='.ini', dir='data')
+        os.makedirs(target_dir, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix='config-', suffix='.ini', dir=target_dir)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as output:
                 parser.write(output)
                 output.flush()
                 os.fsync(output.fileno())
-            os.replace(temporary, 'data/config.ini')
+            os.replace(temporary, config_path)
         finally:
             if os.path.exists(temporary):
                 os.remove(temporary)

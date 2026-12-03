@@ -4,6 +4,7 @@ Compatibility wrapper for the old flat-key language API.
 import threading
 
 from common.commonUtils import readOrSet
+from common.dataPaths import data_path
 from common.locales import getOrSetDefaultLang, t
 
 sysLanguage = None
@@ -26,7 +27,7 @@ def language(lang=None):
     :return: 读取时为值，否则为空
     """
     global sysLanguage
-    fileName = 'data/language.txt'
+    fileName = str(data_path('language.txt'))
     if lang is None:
         if sysLanguage is None:
             sysLanguage = getOrSetDefaultLang(readOrSet(fileName, 'zh_CN'))

@@ -93,7 +93,11 @@ function makeItem(id, taskId, overrides) {
   };
 }
 
-export function createInitialDemoState({ nowSec = Math.floor(Date.now() / 1000), version = "v0.5.4" } = {}) {
+export function createInitialDemoState({
+  nowSec = Math.floor(Date.now() / 1000),
+  version = "v0.5.4",
+  updateMode = "executable",
+} = {}) {
   const user = {
     id: 1,
     userName: "demo",
@@ -1296,18 +1300,32 @@ export function createInitialDemoState({ nowSec = Math.floor(Date.now() / 1000),
     execute: { enabled: true },
   };
 
-  const updateInfo = {
-    architecture: "x86_64",
-    target: "linux-amd64",
-    version,
-    supported: true,
-    onlineSupported: true,
-    manualSupported: true,
-    mode: "executable",
-    maxBytes: 256 * MB,
-    container: false,
-    result: {},
-  };
+  const isOpenWrtDemo = String(updateMode || "").toLowerCase() === "openwrt";
+  const updateInfo = isOpenWrtDemo
+    ? {
+        architecture: "aarch64",
+        target: "openwrt-arm64",
+        version,
+        supported: false,
+        onlineSupported: false,
+        manualSupported: false,
+        mode: "openwrt",
+        maxBytes: 256 * MB,
+        container: false,
+        result: {},
+      }
+    : {
+        architecture: "x86_64",
+        target: "linux-amd64",
+        version,
+        supported: true,
+        onlineSupported: true,
+        manualSupported: true,
+        mode: "executable",
+        maxBytes: 256 * MB,
+        container: false,
+        result: {},
+      };
 
   const demoReleaseVersions = computeDemoReleaseVersions(version);
 

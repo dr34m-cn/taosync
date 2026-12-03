@@ -7,6 +7,7 @@ from pathlib import Path
 from tornado.ioloop import IOLoop
 
 from common.LNG import G
+from common.dataPaths import data_path
 
 
 # Keep the startup choice and key pair in one atomic file. Legacy PEMs have no header.
@@ -21,9 +22,9 @@ class HttpsError(ValueError):
 class HttpsListener:
     """All changes run on the business application's I/O loop."""
 
-    def __init__(self, app, path=Path('data/https.pem'), port=8025, address=None, http_port=None):
+    def __init__(self, app, path=None, port=8025, address=None, http_port=None):
         self.app = app
-        self.path = path
+        self.path = data_path('https.pem') if path is None else Path(path)
         self.default_port = port
         self.http_port = http_port
         self.active_port = None

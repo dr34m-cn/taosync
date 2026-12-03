@@ -289,7 +289,7 @@ def artifact_filename(version, arch):
         return None
     if arch.startswith('windows-') or arch.startswith('linux-StaticX-'):
         return f'taoSync-{version}-{arch}.zip'
-    if arch.startswith('darwin-') or arch.startswith('linux-'):
+    if arch.startswith('darwin-') or arch.startswith('linux-') or arch.startswith('openwrt-'):
         return f'taoSync-{version}-{arch}.tar.gz'
     if arch == 'android-arm64-v8a+armeabi-v7a':
         return f'taoSync-{version}-android-debug.apk'

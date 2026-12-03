@@ -7,16 +7,15 @@ import os
 
 from common import sqlInit, commonService, locales
 from common.config import DEFAULT_PASSWORD, getConfig
+from common.dataPaths import data_dir, data_path
 from common.LNG import G
 from service.syncJob.jobService import initJob
 from service.system import logJobService
 
 
 def init():
-    if not os.path.exists('data'):
-        os.mkdir('data')
-    if not os.path.exists('data/log'):
-        os.mkdir('data/log')
+    os.makedirs(data_dir(), exist_ok=True)
+    os.makedirs(data_path('log'), exist_ok=True)
     # 读取语言包
     locales.initLang()
     # 初始化日志

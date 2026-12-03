@@ -33,7 +33,7 @@ const handleIgnore = () => {
     </div>
     <div class="banner-actions">
       <button type="button" class="banner-action is-primary" @click="handleUpdateNow">
-        {{ t('updateNotice.updateNow') }}
+        {{ t(updateStore.isOpenWrt ? 'updateNotice.howToUpdate' : 'updateNotice.updateNow') }}
       </button>
       <button type="button" class="banner-action is-muted" @click="handleIgnore">
         {{ t('updateNotice.ignoreVersion') }}

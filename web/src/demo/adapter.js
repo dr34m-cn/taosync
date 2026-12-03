@@ -2,9 +2,20 @@ import { createDemoEngine } from "./simulator.js";
 
 let sharedEngine = null;
 
+function detectDemoUpdateMode() {
+  try {
+    if (typeof window === "undefined" || !window.location) return "executable";
+    const params = new URLSearchParams(window.location.search);
+    const mode = String(params.get("demoUpdateMode") || "").trim().toLowerCase();
+    return mode === "openwrt" ? "openwrt" : "executable";
+  } catch {
+    return "executable";
+  }
+}
+
 export function getDemoEngine() {
   if (!sharedEngine) {
-    sharedEngine = createDemoEngine();
+    sharedEngine = createDemoEngine({ updateMode: detectDemoUpdateMode() });
   }
   return sharedEngine;
 }

@@ -1,0 +1,83 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "TaoSync"
+msgstr ""
+
+msgid "RUNNING"
+msgstr ""
+
+msgid "NOT RUNNING"
+msgstr ""
+
+msgid "Open Web Interface"
+msgstr ""
+
+msgid "Multi-cloud and local file synchronization service with built-in WebUI."
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Basic Settings"
+msgstr ""
+
+msgid "Advanced Settings"
+msgstr ""
+
+msgid "Enable"
+msgstr ""
+
+msgid "HTTP Port"
+msgstr ""
+
+msgid "Listening port for the TaoSync WebUI (default: 8023)."
+msgstr ""
+
+msgid "Data Directory"
+msgstr ""
+
+msgid "Directory storing database, keys, config and logs (TAO_DATA_DIR). Placing this on external storage (e.g. /mnt/sda1/taosync) is recommended to preserve router flash."
+msgstr ""
+
+msgid "Initial Admin Password"
+msgstr ""
+
+msgid "Optional initial password for the first database initialization. Leave blank to generate a random password (check system log via logread -e taosync or the log file inside Data Directory)."
+msgstr ""
+
+msgid "Session Expiry (days)"
+msgstr ""
+
+msgid "Login session validity in days (default: 2)."
+msgstr ""
+
+msgid "File Log Level"
+msgstr ""
+
+msgid "Console Log Level"
+msgstr ""
+
+msgid "Log Retention (days)"
+msgstr ""
+
+msgid "Number of days to keep log files. 0 keeps all logs."
+msgstr ""
+
+msgid "Task Record Retention (days)"
+msgstr ""
+
+msgid "Number of days to keep sync task records. 0 keeps all records."
+msgstr ""
+
+msgid "Task Timeout (hours)"
+msgstr ""
+
+msgid "Maximum execution time per sync task in hours. 0 means unlimited."
+msgstr ""
+
+msgid "Timezone"
+msgstr ""
+
+msgid "IANA timezone name used for scheduled jobs and logs (default: Asia/Shanghai)."
+msgstr ""

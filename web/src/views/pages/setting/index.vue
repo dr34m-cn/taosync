@@ -162,7 +162,7 @@ onBeforeUnmount(() => {
             {{ $t('setting.downloadLatest') }}
           </a>
           <a href="#program-update-title" @click.prevent="scrollToProgramUpdate">
-            {{ $t('setting.goToProgramUpdate') }}
+            {{ $t(updateNoticeStore.isOpenWrt ? 'setting.viewUpdateGuide' : 'setting.goToProgramUpdate') }}
           </a>
         </div>
       </div>
@@ -222,6 +222,7 @@ onBeforeUnmount(() => {
       class="settings-section"
       :class="{ 'is-highlighted': highlightProgramUpdate }"
       :update-check="updateNoticeStore.checkResult"
+      :checking-update="updateNoticeStore.checking"
       @update-check="applyUpdateCheck"
       @check-update="checkUpdate"
       @ready="handleProgramUpdateReady"

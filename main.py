@@ -4,12 +4,63 @@ import os
 import sys
 from pathlib import Path
 
-from service.system import updateLauncher
+from service.system import programUpdate, updateLauncher
 
-if __name__ == '__main__' and getattr(sys, 'frozen', False):
-    if sys.argv[1:2] != [updateLauncher.WORKER]:
-        sys.exit(updateLauncher.supervise(updateLauncher.executable(), sys.argv[1:]))
-    del sys.argv[1]
+
+def _env_flag(name):
+    return (os.getenv(name) or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _handle_cli_flags(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if '--version' in args:
+        version = programUpdate.current_version() or 'unknown'
+        target = programUpdate.platform_target()
+        print(f'taoSync {version} ({target})')
+        return 0
+    if '--check-runtime' in args:
+        from zoneinfo import ZoneInfo
+        import apscheduler  # noqa: F401
+        import cryptography  # noqa: F401
+        import httpx  # noqa: F401
+        import paramiko  # noqa: F401
+        import smbprotocol  # noqa: F401
+        import tornado  # noqa: F401
+        import yaml  # noqa: F401
+
+        ZoneInfo('Asia/Shanghai')
+        root = Path(getattr(sys, '_MEIPASS', '.'))
+        if not (root / 'front' / 'index.html').is_file():
+            raise RuntimeError(f'Missing frontend entry under {root}')
+        if not (root / 'locales' / 'zh_CN.yaml').is_file():
+            raise RuntimeError(f'Missing locale data under {root}')
+        version = programUpdate.current_version() or 'unknown'
+        target = programUpdate.platform_target()
+        print(f'taoSync runtime OK: {version} ({target})')
+        return 0
+    return None
+
+
+def _should_supervise(argv=None):
+    if not getattr(sys, 'frozen', False):
+        return False
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args[:1] == [updateLauncher.WORKER]:
+        return False
+    if _env_flag('TAO_NO_SUPERVISOR') or programUpdate.is_openwrt():
+        return False
+    return True
+
+
+if __name__ == '__main__':
+    _cli_exit = _handle_cli_flags()
+    if _cli_exit is not None:
+        sys.exit(_cli_exit)
+    if getattr(sys, 'frozen', False):
+        if _should_supervise():
+            sys.exit(updateLauncher.supervise(updateLauncher.executable(), sys.argv[1:]))
+        if sys.argv[1:2] == [updateLauncher.WORKER]:
+            del sys.argv[1]
 
 from tornado.web import Application, RequestHandler, StaticFileHandler
 
@@ -67,7 +118,7 @@ async def main():
     http = app.listen(server['port'])
     https = app.settings['https_listener'] = HttpsListener(app, http_port=int(server['port']))
     https.restore()
-    if getattr(sys, 'frozen', False) and os.getenv('TAO_UPDATE_CHANNEL'):
+    if getattr(sys, 'frozen', False) and os.getenv('TAO_UPDATE_CHANNEL') and not programUpdate.is_openwrt():
         app.settings['restart_for_update'] = restart.set
         (Path(os.environ['TAO_UPDATE_CHANNEL']) / 'ready').touch()
     successMsg = G('running_success').format(url=f"http://127.0.0.1:{server['port']}/")

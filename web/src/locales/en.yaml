@@ -781,6 +781,7 @@ setting:
   updateAvailableDesc: "Current version is {current}; the latest official release is {latest}."
   downloadLatest: Download release
   goToProgramUpdate: Program update
+  viewUpdateGuide: How to update
   issues: Issues (GitHub)
 taskStatus:
   waiting: Waiting
@@ -852,6 +853,18 @@ programUpdate:
   online: You can install development, prerelease and stable builds listed for this platform in the {registry}.
   registry: trusted build registry
   container: Running in a Docker container. In-app updates survive container restarts, but recreating the container reverts to the selected image version and may downgrade TaoSync. Avoid recreating the container, or update by pulling a newer Docker image instead.
+  openwrtNotice: Running on OpenWrt. In-app online and manual updates are disabled; please upgrade via OpenWrt packages.
+  openwrtTitle: How to update on OpenWrt
+  checkNow: Check for updates
+  openwrtStepDownload: "Download the OpenWrt package bundle matching this device ({archive}):"
+  openwrtStepCommand: "Upload and extract the bundle over SSH, then upgrade with opkg (OpenWrt 24.10 and earlier):"
+  openwrtStepLuci: "Alternatively, extract the archive and upload all three .ipk files in OpenWrt LuCI under System -> Software, then restart the TaoSync service."
+  openwrtPreserveData: "Upgrading preserves /etc/config/taosync and your configured data directory (TAO_DATA_DIR); jobs and database data will not be lost."
+  openwrtCopyCommand: Copy commands
+  openwrtCopied: Update commands copied
+  openwrtCopyFailed: Could not copy commands; please copy them manually
+  openwrtGithubReleases: GitHub Releases
+  openwrtCnbReleases: CNB China Mirror Releases
   unsupported: This deployment does not support in-app updates. Use the original installation method to update.
   source: 'Never upload an update file from an unknown source. Official downloads:'
   manualDowngradeWarning: Manual updates are not version-restricted, but downgrading to an older version may cause unexpected issues. Back up your data first.
@@ -884,6 +897,8 @@ updateNotice:
   bannerText: "New version {latest}"
   bannerAria: Version update reminder
   updateNow: Update now
+  howToUpdate: How to update
+  openwrtHint: OpenWrt deployments are upgraded via system packages. Click below for update steps.
   ignoreVersion: Ignore this version
 demo:
   badge: Demo

@@ -12,6 +12,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from common.LNG import G
 from common.commonService import setLogger
 from common.config import getConfig
+from common.dataPaths import data_path
 from mapper.jobMapper import deleteJobTaskByRunTime
 
 
@@ -26,11 +27,12 @@ def logClearJob():
             dateName = time.strftime('%Y-%m-%d', time.localtime(dayNow))
             saveLogList.append(f'sys_{dateName}.log')
             dayNow -= 60 * 60 * 24
-        for file in os.listdir('data/log'):
+        log_dir = data_path('log')
+        for file in os.listdir(log_dir):
             if file.endswith('.log') and file not in saveLogList:
                 logger = logging.getLogger()
                 try:
-                    os.remove(f'data/log/{file}')
+                    os.remove(log_dir / file)
                     logger.info(G('log_del_success').format(file))
                 except Exception as e:
                     logger.error(G('log_del_fail').format(file, str(e)))

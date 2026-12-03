@@ -5,6 +5,7 @@ import {
   AUTO_SOURCE_OPTION,
   IGNORED_UPDATE_VERSION_STORAGE_KEY,
   LATEST_STABLE_OPTION,
+  buildOpenWrtUpdateGuide,
   buildSourceOptions,
   buildUpdateCheckFromReleases,
   buildVersionOptions,
@@ -322,4 +323,29 @@ test('ignored update version helpers persist, match exact version, and re-show o
   assert.equal(store.has(IGNORED_UPDATE_VERSION_STORAGE_KEY), false);
   assert.equal(loadIgnoredUpdateVersion(null), '');
   assert.equal(saveIgnoredUpdateVersion('v0.5.5', null), false);
+});
+
+test('buildOpenWrtUpdateGuide generates target-matched archive name, release links, and opkg commands', () => {
+  const withUpdate = buildOpenWrtUpdateGuide({
+    target: 'openwrt-arm64',
+    currentVersion: 'v0.5.4',
+    latestVersion: 'v0.5.5',
+  });
+  assert.equal(withUpdate.target, 'openwrt-arm64');
+  assert.equal(withUpdate.version, 'v0.5.5');
+  assert.equal(withUpdate.archiveName, 'taoSync-v0.5.5-openwrt-arm64.tar.gz');
+  assert.equal(withUpdate.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/tag/v0.5.5');
+  assert.equal(withUpdate.cnbReleasesUrl, 'https://cnb.cool/dr34m/taosync/-/releases/tag/v0.5.5');
+  assert.match(withUpdate.opkgCommand, /tar -xzf taoSync-v0\.5\.5-openwrt-arm64\.tar\.gz/);
+  assert.match(withUpdate.opkgCommand, /opkg install \.\/taosync_\*\.ipk \.\/luci-app-taosync_\*\.ipk \.\/luci-i18n-taosync-zh-cn_\*\.ipk/);
+  assert.match(withUpdate.opkgCommand, /\/etc\/init\.d\/taosync restart/);
+
+  const fallback = buildOpenWrtUpdateGuide({
+    target: 'invalid-target',
+    currentVersion: 'v0.5.4',
+    latestVersion: '',
+  });
+  assert.equal(fallback.target, 'openwrt-amd64');
+  assert.equal(fallback.archiveName, 'taoSync-v0.5.4-openwrt-amd64.tar.gz');
+  assert.equal(fallback.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/latest');
 });

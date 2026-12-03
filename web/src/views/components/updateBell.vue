@@ -75,12 +75,13 @@ const handleIgnore = () => {
           <span>{{ t('updateNotice.popoverTitle', { latest: updateStore.latestVersion }) }}</span>
         </div>
         <p class="update-popover-desc">{{ popoverDesc }}</p>
+        <p v-if="updateStore.isOpenWrt" class="update-popover-desc">{{ t('updateNotice.openwrtHint') }}</p>
         <div class="update-popover-actions">
           <el-button size="small" text @click="handleIgnore">
             {{ t('updateNotice.ignoreVersion') }}
           </el-button>
           <el-button size="small" type="primary" @click="handleUpdateNow">
-            {{ t('updateNotice.updateNow') }}
+            {{ t(updateStore.isOpenWrt ? 'updateNotice.howToUpdate' : 'updateNotice.updateNow') }}
           </el-button>
         </div>
       </div>

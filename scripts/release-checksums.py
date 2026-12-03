@@ -224,7 +224,10 @@ def manifest(directory, tag, include_apk=False):
     prefix = f'taoSync-{tag}-'
     for archive in sorted(directory.glob(prefix + '*')):
         name = archive.name[len(prefix):]
-        if name.endswith('.zip'):
+        if name.startswith('openwrt-') and name.endswith('.tar.gz'):
+            with archive.open('rb') as fp:
+                yield hashlib.file_digest(fp, 'sha256').hexdigest(), name[:-7]
+        elif name.endswith('.zip'):
             with zipfile.ZipFile(archive) as package:
                 with package.open('taoSync.exe' if name.startswith('windows-') else 'taoSync') as fp:
                     yield hashlib.file_digest(fp, 'sha256').hexdigest(), name[:-4]

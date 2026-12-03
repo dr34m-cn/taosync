@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from common.LNG import get_context_lang
+from common.dataPaths import data_dir
 from common.fileRetryReason import FileRetryError
 from common.locales import t
 
@@ -27,7 +28,7 @@ def denied():
 
 
 def protected_paths():
-    roots = [Path(__file__).resolve().parents[2], Path.cwd() / 'data']
+    roots = [Path(__file__).resolve().parents[2], data_dir().resolve()]
     if os.getenv('ANDROID_PRIVATE'):
         roots.append(Path(os.getenv('ANDROID_PRIVATE')))
     if getattr(sys, 'frozen', False):

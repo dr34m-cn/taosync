@@ -151,8 +151,9 @@ export function createDemoEngine({
   now = () => Date.now(),
   version = getDemoVersion(),
   enableTimers = true,
+  updateMode = "executable",
 } = {}) {
-  let state = createInitialDemoState({ nowSec: Math.floor(now() / 1000), version });
+  let state = createInitialDemoState({ nowSec: Math.floor(now() / 1000), version, updateMode });
   const activeRuns = new Map();
   const activeRetries = new Map();
   let heartbeatTimer = null;
@@ -1009,7 +1010,7 @@ export function createDemoEngine({
     stopHeartbeat();
     activeRuns.clear();
     activeRetries.clear();
-    state = createInitialDemoState({ nowSec: Math.floor(now() / 1000), version });
+    state = createInitialDemoState({ nowSec: Math.floor(now() / 1000), version, updateMode });
   }
 
   return {

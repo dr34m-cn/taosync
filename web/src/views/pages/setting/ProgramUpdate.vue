@@ -1,12 +1,14 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ElMessageBox } from 'element-plus';
-import { Close, Download, Refresh, Upload, UploadFilled, Warning } from '@element-plus/icons-vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { Close, CopyDocument, Download, Refresh, Upload, UploadFilled, Warning } from '@element-plus/icons-vue';
 import axios from 'axios';
 import { useI18n } from 'vue-i18n';
+import { useUpdateNoticeStore } from '@/store/useUpdateNoticeStore';
 import {
   AUTO_SOURCE_OPTION,
   LATEST_STABLE_OPTION,
+  buildOpenWrtUpdateGuide,
   buildSourceOptions,
   buildUpdateCheckFromReleases,
   buildVersionOptions,
@@ -25,11 +27,16 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  checkingUpdate: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const emit = defineEmits(['update-check', 'check-update', 'ready']);
 
 const { t, locale } = useI18n();
+const updateNoticeStore = useUpdateNoticeStore();
 const endpoint = '/svr/settings/update';
 const info = ref(null);
 const releases = ref(null);
@@ -54,6 +61,12 @@ let refreshTimer;
 const onlineSupported = computed(() => Boolean(info.value?.onlineSupported ?? info.value?.supported));
 const manualSupported = computed(() => Boolean(info.value?.manualSupported ?? info.value?.supported));
 const isAndroidMode = computed(() => info.value?.mode === 'android');
+const isOpenWrtMode = computed(() => info.value?.mode === 'openwrt');
+const openwrtGuide = computed(() => buildOpenWrtUpdateGuide({
+  target: info.value?.target,
+  currentVersion: info.value?.version,
+  latestVersion: props.updateCheck?.latestVersion,
+}));
 const versionOptions = computed(() => buildVersionOptions(releases.value, info.value?.version, { includeDev: includeDev.value }));
 const selectedVersionEntry = computed(() => resolveSelectedVersionEntry(releases.value, selectedVersion.value, info.value?.version, { includeDev: includeDev.value }));
 const isDevSelected = computed(() => selectedVersionEntry.value?.channel === 'dev');
@@ -303,6 +316,7 @@ async function load() {
   phase.value = 'loading';
   try {
     info.value = await status();
+    updateNoticeStore.setUpdateInfo(info.value);
     phase.value = 'idle';
     emit('ready');
     const url = new URL(window.location.href);
@@ -490,6 +504,29 @@ async function install() {
   }
 }
 
+async function copyOpenWrtCommand() {
+  const text = openwrtGuide.value.opkgCommand;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (!copied) throw new Error('copy_failed');
+    }
+    ElMessage.success(t('programUpdate.openwrtCopied'));
+  } catch {
+    ElMessage.error(t('programUpdate.openwrtCopyFailed'));
+  }
+}
+
 onMounted(load);
 onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 </script>
@@ -529,7 +566,62 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
           class="deployment-alert"
           :description="t('programUpdate.container')"
         />
+        <el-alert
+          v-else-if="isOpenWrtMode"
+          type="info"
+          :closable="false"
+          show-icon
+          class="deployment-alert"
+          :description="t('programUpdate.openwrtNotice')"
+        />
         <p v-else-if="!onlineSupported && !manualSupported" class="deployment-note">{{ t('programUpdate.unsupported') }}</p>
+      </div>
+
+      <div v-if="isOpenWrtMode" class="update-panel openwrt-guide-panel">
+        <div class="panel-header">
+          <h3 class="panel-title"><el-icon aria-hidden="true"><Download /></el-icon>{{ t('programUpdate.openwrtTitle') }}</h3>
+          <el-button link size="small" :icon="Refresh" :loading="checkingUpdate" @click="emit('check-update')">
+            {{ t('programUpdate.checkNow') }}
+          </el-button>
+        </div>
+
+        <ol class="openwrt-steps">
+          <li>
+            <i18n-t keypath="programUpdate.openwrtStepDownload" tag="p" class="openwrt-step-text">
+              <template #archive><code class="openwrt-inline-code">{{ openwrtGuide.archiveName }}</code></template>
+            </i18n-t>
+            <div class="openwrt-links">
+              <a :href="openwrtGuide.githubReleasesUrl" target="_blank" rel="noopener noreferrer">
+                {{ t('programUpdate.openwrtGithubReleases') }}
+              </a>
+              <a :href="openwrtGuide.cnbReleasesUrl" target="_blank" rel="noopener noreferrer">
+                {{ t('programUpdate.openwrtCnbReleases') }}
+              </a>
+            </div>
+          </li>
+          <li>
+            <p class="openwrt-step-text">{{ t('programUpdate.openwrtStepCommand') }}</p>
+            <div class="openwrt-command-box">
+              <pre class="openwrt-command"><code>{{ openwrtGuide.opkgCommand }}</code></pre>
+              <div class="openwrt-command-actions">
+                <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtCommand">
+                  {{ t('programUpdate.openwrtCopyCommand') }}
+                </el-button>
+              </div>
+            </div>
+          </li>
+          <li>
+            <p class="openwrt-step-text">{{ t('programUpdate.openwrtStepLuci') }}</p>
+          </li>
+        </ol>
+
+        <el-alert
+          type="success"
+          :closable="false"
+          show-icon
+          class="panel-alert"
+          :description="t('programUpdate.openwrtPreserveData')"
+        />
       </div>
 
       <div v-if="onlineSupported || manualSupported" class="update-panels" :class="{ 'is-single': !(onlineSupported && manualSupported) }">
@@ -807,6 +899,41 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 .update-status.is-error p { color: var(--el-color-danger); }
 .recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .recovery-actions .el-button { margin: 0; }
+.openwrt-guide-panel { gap: 14px; }
+.openwrt-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 12px;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.openwrt-step-text { margin: 0; color: var(--text-primary) !important; }
+.openwrt-inline-code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--home-item-background-color);
+  border: 1px solid var(--border-color);
+  font-size: 12px;
+  word-break: break-all;
+}
+.openwrt-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 6px; }
+.openwrt-links a { color: var(--el-color-primary); font-weight: 500; text-underline-offset: 3px; }
+.openwrt-command-box { display: grid; gap: 8px; margin-top: 8px; }
+.openwrt-command {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--home-item-background-color);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+}
+.openwrt-command-actions { display: flex; justify-content: flex-end; }
 @container (max-width: 760px) {
   .update-panels { grid-template-columns: minmax(0, 1fr); }
 }

@@ -1,0 +1,14 @@
+{
+	"luci-app-taosync": {
+		"description": "Grant UCI and service access for luci-app-taosync",
+		"read": {
+			"ubus": {
+				"service": [ "list" ]
+			},
+			"uci": [ "taosync" ]
+		},
+		"write": {
+			"uci": [ "taosync" ]
+		}
+	}
+}

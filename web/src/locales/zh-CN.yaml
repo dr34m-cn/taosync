@@ -781,6 +781,7 @@ setting:
   updateAvailableDesc: 当前版本为 {current}，最新正式版为 {latest}，建议及时更新。
   downloadLatest: 前往下载
   goToProgramUpdate: 在线更新
+  viewUpdateGuide: 查看更新方式
   issues: 问题反馈（GitHub Issues）
 taskStatus:
   waiting: 等待中
@@ -852,6 +853,18 @@ programUpdate:
   online: 允许安装{registry}中与当前平台匹配的开发版、预发布版和正式版。
   registry: 授信清单
   container: 当前运行在 Docker 容器中。程序内更新在重启容器后保留，但重建容器会恢复为所选镜像的版本，可能导致版本降级。建议不要操作重建，或者通过更新 Docker 镜像的方式来更新。
+  openwrtNotice: 当前运行在 OpenWrt 环境中，已禁用程序内在线更新与手动更新，请通过 OpenWrt 软件包完成升级。
+  openwrtTitle: OpenWrt 更新方式
+  checkNow: 检查更新
+  openwrtStepDownload: 下载与当前平台匹配的 OpenWrt 安装包 {archive}：
+  openwrtStepCommand: 通过 SSH 上传并解压安装包后执行升级命令（OpenWrt 24.10 及以前使用 opkg）：
+  openwrtStepLuci: 也可以解压后在 OpenWrt LuCI 的「系统 → 软件包」页面依次上传安装其中的三个 .ipk 文件，完成后重启 TaoSync 服务。
+  openwrtPreserveData: 升级会自动保留 /etc/config/taosync 配置文件与已配置的数据目录（TAO_DATA_DIR），不会丢失作业与数据库。
+  openwrtCopyCommand: 复制命令
+  openwrtCopied: 更新命令已复制
+  openwrtCopyFailed: 复制失败，请手动选择并复制命令
+  openwrtGithubReleases: GitHub Releases
+  openwrtCnbReleases: CNB 国内源 Releases
   unsupported: 当前部署方式不支持程序内更新，请通过原安装方式更新。
   source: 切勿上传来历不明的更新文件。官方下载：
   manualDowngradeWarning: 手动更新不限制版本升降，但降级到旧版本可能导致无法预期的问题，请谨慎操作并提前备份数据。
@@ -884,6 +897,8 @@ updateNotice:
   bannerText: 发现新版本 {latest}
   bannerAria: 版本更新提醒
   updateNow: 立即更新
+  howToUpdate: 查看更新方式
+  openwrtHint: OpenWrt 部署请通过系统软件包升级，点击查看详细更新步骤。
   ignoreVersion: 忽略此版本
 demo:
   badge: 在线演示

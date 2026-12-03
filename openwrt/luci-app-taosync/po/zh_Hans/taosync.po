@@ -1,0 +1,85 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+
+msgid "TaoSync"
+msgstr "TaoSync"
+
+msgid "RUNNING"
+msgstr "运行中"
+
+msgid "NOT RUNNING"
+msgstr "未运行"
+
+msgid "Open Web Interface"
+msgstr "打开 Web 界面"
+
+msgid "Multi-cloud and local file synchronization service with built-in WebUI."
+msgstr "支持多云盘与本地存储的文件同步服务，内置完整 Web 管理界面。"
+
+msgid "Settings"
+msgstr "基本配置"
+
+msgid "Basic Settings"
+msgstr "基础设置"
+
+msgid "Advanced Settings"
+msgstr "高级设置"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "HTTP Port"
+msgstr "HTTP 端口"
+
+msgid "Listening port for the TaoSync WebUI (default: 8023)."
+msgstr "TaoSync Web 管理界面的监听端口（默认：8023）。"
+
+msgid "Data Directory"
+msgstr "数据目录"
+
+msgid "Directory storing database, keys, config and logs (TAO_DATA_DIR). Placing this on external storage (e.g. /mnt/sda1/taosync) is recommended to preserve router flash."
+msgstr "用于保存数据库、密钥、配置与日志的目录（TAO_DATA_DIR）。建议设置为外接存储路径（例如 /mnt/sda1/taosync）以避免占用路由器内置闪存。"
+
+msgid "Initial Admin Password"
+msgstr "初始管理员密码"
+
+msgid "Optional initial password for the first database initialization. Leave blank to generate a random password (check system log via logread -e taosync or the log file inside Data Directory)."
+msgstr "仅在首次初始化数据库时生效。留空将自动生成随机密码（可通过 logread -e taosync 或数据目录中的日志文件查看）。"
+
+msgid "Session Expiry (days)"
+msgstr "登录有效期（天）"
+
+msgid "Login session validity in days (default: 2)."
+msgstr "Web 界面登录状态的保持天数（默认：2）。"
+
+msgid "File Log Level"
+msgstr "文件日志级别"
+
+msgid "Console Log Level"
+msgstr "控制台日志级别"
+
+msgid "Log Retention (days)"
+msgstr "日志保留天数"
+
+msgid "Number of days to keep log files. 0 keeps all logs."
+msgstr "系统日志文件的保留天数，0 表示不自动清理。"
+
+msgid "Task Record Retention (days)"
+msgstr "任务记录保留天数"
+
+msgid "Number of days to keep sync task records. 0 keeps all records."
+msgstr "历史同步任务记录的保留天数，0 表示不自动清理。"
+
+msgid "Task Timeout (hours)"
+msgstr "任务执行超时（小时）"
+
+msgid "Maximum execution time per sync task in hours. 0 means unlimited."
+msgstr "单个同步任务的最大执行时长（小时），0 表示不限制。"
+
+msgid "Timezone"
+msgstr "时区"
+
+msgid "IANA timezone name used for scheduled jobs and logs (default: Asia/Shanghai)."
+msgstr "定时任务与日志使用的 IANA 时区名称（默认：Asia/Shanghai）。"

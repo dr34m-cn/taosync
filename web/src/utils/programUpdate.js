@@ -298,3 +298,31 @@ export function formatByteSize(bytes) {
   }
   return unit === 0 ? `${Math.round(scaled)} B` : `${scaled.toFixed(scaled >= 100 ? 0 : 1)} ${units[unit]}`;
 }
+
+export function buildOpenWrtUpdateGuide({ target = '', currentVersion = '', latestVersion = '' } = {}) {
+  const normalizedTarget = String(target || '').trim();
+  const safeTarget = normalizedTarget.startsWith('openwrt-') ? normalizedTarget : 'openwrt-amd64';
+  const latest = String(latestVersion || '').trim();
+  const current = String(currentVersion || '').trim();
+  const version = latest || current || 'latest';
+  const archiveName = `taoSync-${version}-${safeTarget}.tar.gz`;
+  const githubReleasesUrl = latest
+    ? `https://github.com/dr34m-cn/taosync/releases/tag/${encodeURIComponent(latest)}`
+    : 'https://github.com/dr34m-cn/taosync/releases/latest';
+  const cnbReleasesUrl = latest
+    ? `https://cnb.cool/dr34m/taosync/-/releases/tag/${encodeURIComponent(latest)}`
+    : 'https://cnb.cool/dr34m/taosync/-/releases';
+  const opkgCommand = [
+    `tar -xzf ${archiveName}`,
+    'opkg install ./taosync_*.ipk ./luci-app-taosync_*.ipk ./luci-i18n-taosync-zh-cn_*.ipk',
+    '/etc/init.d/taosync restart',
+  ].join('\n');
+  return {
+    target: safeTarget,
+    version,
+    archiveName,
+    githubReleasesUrl,
+    cnbReleasesUrl,
+    opkgCommand,
+  };
+}

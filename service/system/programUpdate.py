@@ -64,17 +64,29 @@ def platform_target():
         return androidUpdater.ANDROID_TARGET
     if os.environ.get('STATICX_PROG_PATH'):
         return 'linux-StaticX-' + ('arm32' if arch.startswith('arm-v') else arch)
+    if (os.getenv('TAO_RUNTIME') or '').strip().lower() == 'openwrt':
+        return 'openwrt-' + arch
     target = platform.system().lower() + '-' + arch
     if os.environ.get('TAO_DESKTOP_MODE') == '1' and target.startswith('windows-'):
         return target + '-desktop'
     return target
 
 
+def is_openwrt():
+    if (os.getenv('TAO_RUNTIME') or '').strip().lower() == 'openwrt':
+        return True
+    return platform_target().startswith('openwrt-')
+
+
 def supported():
+    if is_openwrt():
+        return False
     return bool(getattr(sys, 'frozen', False) and os.getenv('TAO_UPDATE_CHANNEL') and os.getenv('TAO_UPDATE_DIR'))
 
 
 def android_supported():
+    if is_openwrt():
+        return False
     return is_android()
 
 
@@ -90,9 +102,13 @@ def _is_container():
 
 
 def info():
+    openwrt_enabled = is_openwrt()
     executable_enabled = supported()
     android_enabled = android_supported()
-    mode = 'executable' if executable_enabled else ('android' if android_enabled else 'unsupported')
+    mode = (
+        'openwrt' if openwrt_enabled
+        else ('executable' if executable_enabled else ('android' if android_enabled else 'unsupported'))
+    )
     return {
         'architecture': platform.machine(),
         'target': platform_target(),

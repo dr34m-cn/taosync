@@ -5,6 +5,7 @@ import sys
 
 from common.LNG import G
 from common.config import getConfig
+from common.dataPaths import data_path
 
 
 # 日志规定
@@ -20,7 +21,7 @@ def setLogger(cusLevel=None):
         level = level_list[cusLevel]
     consoleLevel = level_list[consoleLevelInt]
     logger.setLevel(level=level)
-    log_file = 'data/log/sys_%s.log' % (datetime.datetime.strftime(datetime.datetime.now(), '%Y-%m-%d'))
+    log_file = str(data_path('log', 'sys_%s.log' % (datetime.datetime.strftime(datetime.datetime.now(), '%Y-%m-%d'))))
     stream_handlers = [h for h in logger.handlers if getattr(h, '_taosync_stream_handler', False)]
     file_handlers = [h for h in logger.handlers if getattr(h, '_taosync_file_handler', False)]
     if not stream_handlers and not getattr(sys.stderr, '_taosync_log_sink', False):

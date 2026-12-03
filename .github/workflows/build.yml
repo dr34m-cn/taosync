@@ -25,6 +25,7 @@ jobs:
       VERSION_TAGS: ${{ steps.getVersion.outputs.VERSION_TAGS }}
       DOCKER_PLATFORMS: ${{ steps.getVersion.outputs.DOCKER_PLATFORMS }}
       STATICX_TARGETS: ${{ steps.getVersion.outputs.STATICX_TARGETS }}
+      OPENWRT_TARGETS: ${{ steps.getVersion.outputs.OPENWRT_TARGETS }}
       BUILD_WINDOWS: ${{ steps.getVersion.outputs.BUILD_WINDOWS }}
       WINDOWS_TARGETS: ${{ steps.getVersion.outputs.WINDOWS_TARGETS }}
       BUILD_DARWIN: ${{ steps.getVersion.outputs.BUILD_DARWIN }}
@@ -43,21 +44,25 @@ jobs:
           cuVersion=$(printf '%s' "${versionList[0]}" | xargs)
           if [[ "$cuVersion" == *dev-test* ]]; then
             dockerPlatforms='["linux/amd64"]'
+            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64"},{"arch":"arm64","docker_platform":"linux/arm64"}]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"}]'
             buildDarwin='false'
           elif [[ "$cuVersion" == *dev* ]]; then
             dockerPlatforms='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/arm/v6","linux/s390x","linux/ppc64le"]'
+            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64"},{"arch":"arm64","docker_platform":"linux/arm64"},{"arch":"arm-v7","docker_platform":"linux/arm/v7"},{"arch":"386","docker_platform":"linux/386"},{"arch":"arm-v6","docker_platform":"linux/arm/v6"}]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"},{"os":"windows-11-arm","platform":"arm64"}]'
             buildDarwin='true'
           else
             dockerPlatforms='["linux/amd64","linux/arm64","linux/arm/v7","linux/386","linux/arm/v6","linux/s390x","linux/ppc64le"]'
+            openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64"},{"arch":"arm64","docker_platform":"linux/arm64"},{"arch":"arm-v7","docker_platform":"linux/arm/v7"},{"arch":"386","docker_platform":"linux/386"},{"arch":"arm-v6","docker_platform":"linux/arm/v6"}]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"},{"os":"windows-11-arm","platform":"arm64"}]'
             buildDarwin='true'
           fi
           echo "DOCKER_PLATFORMS=$dockerPlatforms" >> "$GITHUB_OUTPUT"
+          echo "OPENWRT_TARGETS=$openwrtTargets" >> "$GITHUB_OUTPUT"
           echo "BUILD_WINDOWS=$buildWindows" >> "$GITHUB_OUTPUT"
           echo "WINDOWS_TARGETS=$windowsTargets" >> "$GITHUB_OUTPUT"
           echo "BUILD_DARWIN=$buildDarwin" >> "$GITHUB_OUTPUT"
@@ -955,10 +960,104 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  build-openwrt:
+    name: 构建OpenWrt
+    runs-on: ubuntu-latest
+    needs: [get-version, build-frontend]
+    env:
+      VERSION: ${{ needs.get-version.outputs.VERSION }}
+      OPENWRT_ARCH: ${{ matrix.arch }}
+      DOCKER_PLATFORM: ${{ matrix.docker_platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.get-version.outputs.OPENWRT_TARGETS) }}
+
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 下载前端
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: 设置QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: all
+
+      - name: 登录到DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKER_USER }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 在Alpine容器中构建OpenWrt目录版运行时
+        run: |
+          set -euo pipefail
+
+          IMG="${DOCKER_USER}/${DOCKER_NAME}:not-for-use-pip-req"
+          for attempt in 1 2 3 4 5; do
+            if docker pull --platform "${DOCKER_PLATFORM}" "$IMG"; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "Failed to pull $IMG for ${DOCKER_PLATFORM} after 5 attempts." >&2
+              exit 1
+            fi
+            delay=$((attempt * 15))
+            echo "Image pull attempt $attempt failed; retrying in ${delay}s..." >&2
+            sleep "$delay"
+          done
+
+          docker run --rm --pull=never \
+            --platform "${DOCKER_PLATFORM}" \
+            -v "$(pwd):/app" \
+            -w /app \
+            -e APP_NAME="${APP_NAME}" \
+            -e OPENWRT_ARCH="${OPENWRT_ARCH}" \
+            "${IMG}" \
+            sh scripts/build-openwrt-runtime.sh
+
+      - name: 在空根文件系统(scratch)中验证OpenWrt运行时独立性
+        run: |
+          set -euo pipefail
+          smoke_dir=$(mktemp -d)
+          image="taosync-openwrt-smoke:${OPENWRT_ARCH}"
+          trap 'rm -rf "$smoke_dir"; docker rmi -f "$image" >/dev/null 2>&1 || true' EXIT
+          cp -a "dist/openwrt-${OPENWRT_ARCH}/${APP_NAME}" "${smoke_dir}/taosync"
+          cat > "${smoke_dir}/Dockerfile" <<'EOF'
+          FROM scratch
+          COPY taosync /usr/lib/taosync
+          ENTRYPOINT ["/usr/lib/taosync/taoSync"]
+          EOF
+          docker build --platform "${DOCKER_PLATFORM}" -t "$image" "$smoke_dir"
+          docker run --rm --platform "${DOCKER_PLATFORM}" "$image" --check-runtime
+
+      - name: 打包OpenWrt IPK发布包
+        run: |
+          set -euo pipefail
+          mkdir -p dist/openwrt-packages
+          python3 scripts/build-openwrt-pkg.py \
+            --dist-dir "dist/openwrt-${OPENWRT_ARCH}/${APP_NAME}" \
+            --version "${VERSION}" \
+            --arch "${OPENWRT_ARCH}" \
+            --output "dist/openwrt-packages/${APP_NAME}-${VERSION}-openwrt-${OPENWRT_ARCH}.tar.gz"
+
+      - name: 上传OpenWrt产物到artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-openwrt-${{ matrix.arch }}
+          path: dist/openwrt-packages/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
   create-release:
     name: 发布release
     runs-on: ubuntu-latest
-    needs: [get-version, build-windows, build-darwin, build-docker, build-staticx, build-android]
+    needs: [get-version, build-windows, build-darwin, build-docker, build-staticx, build-android, build-openwrt]
     env:
       VERSION: ${{needs.get-version.outputs.VERSION}}
     if: ${{ !contains(needs.get-version.outputs.VERSION, 'dev') }}
@@ -1018,13 +1117,14 @@ jobs:
   publish-r2:
     name: 推送构建产物到 R2
     runs-on: ubuntu-latest
-    needs: [get-version, build-windows, build-darwin, build-docker, build-staticx, build-android]
+    needs: [get-version, build-windows, build-darwin, build-docker, build-staticx, build-android, build-openwrt]
     if: >-
       always() && !cancelled() &&
       needs.get-version.result == 'success' &&
       needs.build-docker.result == 'success' &&
       needs.build-staticx.result == 'success' &&
       needs.build-android.result == 'success' &&
+      needs.build-openwrt.result == 'success' &&
       (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
       (needs.build-darwin.result == 'success' || needs.build-darwin.result == 'skipped')
     concurrency:
@@ -1078,13 +1178,14 @@ jobs:
   publish-cnb:
     name: 推送构建产物到 CNB
     runs-on: ubuntu-latest
-    needs: [get-version, build-windows, build-darwin, build-docker, build-staticx, build-android]
+    needs: [get-version, build-windows, build-darwin, build-docker, build-staticx, build-android, build-openwrt]
     if: >-
       always() && !cancelled() &&
       needs.get-version.result == 'success' &&
       needs.build-docker.result == 'success' &&
       needs.build-staticx.result == 'success' &&
       needs.build-android.result == 'success' &&
+      needs.build-openwrt.result == 'success' &&
       (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
       (needs.build-darwin.result == 'success' || needs.build-darwin.result == 'skipped')
     concurrency:

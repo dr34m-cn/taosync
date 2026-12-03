@@ -172,6 +172,24 @@ test("demo engine returns rich localized read-only datasets", () => {
   assert.equal(devUpdateCheck.data.currentVersion, "v0.5.5-dev-build1");
   assert.equal(devUpdateCheck.data.latestVersion, "v0.5.5");
   assert.equal(devUpdateCheck.data.hasUpdate, true);
+
+  const openwrtDemoEngine = createDemoEngine({
+    now: () => 1796123456000,
+    version: "v0.5.4",
+    enableTimers: false,
+    updateMode: "openwrt",
+  });
+  const openwrtInfo = openwrtDemoEngine.handleRequest({ method: "get", url: "/svr/settings/update" });
+  assert.equal(openwrtInfo.code, 200);
+  assert.equal(openwrtInfo.data.mode, "openwrt");
+  assert.equal(openwrtInfo.data.target, "openwrt-arm64");
+  assert.equal(openwrtInfo.data.supported, false);
+  assert.equal(openwrtInfo.data.onlineSupported, false);
+  assert.equal(openwrtInfo.data.manualSupported, false);
+  const openwrtCheck = openwrtDemoEngine.handleRequest({ method: "get", url: "/svr/settings/update/check" });
+  assert.equal(openwrtCheck.code, 200);
+  assert.equal(openwrtCheck.data.hasUpdate, true);
+  assert.equal(openwrtCheck.data.latestVersion, "v0.5.5");
 });
 
 test("demo engine blocks all edit and configuration write requests cleanly", () => {
