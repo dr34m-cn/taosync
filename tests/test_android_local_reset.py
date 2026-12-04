@@ -628,6 +628,8 @@ class AndroidDataPersistenceTest(unittest.TestCase):
         match = re.search(r'^ARG\s+P4A_VERSION=(\S+)', dockerfile, re.MULTILINE)
         self.assertIsNotNone(match)
         self.assertEqual(match.group(1), p4a_branch)
+        self.assertIn('FROM --platform=linux/amd64 python:3.11-slim-bookworm AS base', dockerfile)
+        self.assertIn('openjdk-17-jdk-headless', dockerfile)
         self.assertIn('org.opencontainers.image.source="https://github.com/dr34m-cn/taosync"', dockerfile)
         self.assertIn('USER builder', dockerfile)
         self.assertIn('WORKDIR /home/builder/app', dockerfile)
@@ -636,6 +638,10 @@ class AndroidDataPersistenceTest(unittest.TestCase):
         self.assertIn('/home/builder/.android/debug.keystore*', dockerfile)
         self.assertIn('.buildozer/state.db', dockerfile)
         self.assertIn('dists/*/src/main/java/com/github/taosync', dockerfile)
+        self.assertIn('FROM base AS final', dockerfile)
+        self.assertIn('COPY --from=warmup --chown=builder:builder /home/builder/.buildozer /home/builder/.buildozer', dockerfile)
+        self.assertIn('COPY --from=warmup --chown=builder:builder /home/builder/.gradle /home/builder/.gradle', dockerfile)
+        self.assertIn('COPY --from=warmup --chown=builder:builder /home/builder/app/.buildozer /home/builder/app/.buildozer', dockerfile)
 
         dockerignore = dockerignore_path.read_text(encoding='utf-8')
         for required in ('!buildozer.spec', '!logo.png', '!logo_foreground.png', '!logo_background.png', '!android_src/**'):
@@ -663,7 +669,11 @@ class AndroidDataPersistenceTest(unittest.TestCase):
         self.assertEqual(len(push_steps), 1)
         self.assertEqual(push_steps[0]['with']['file'], 'dockerfiles/android.Dockerfile')
         self.assertEqual(push_steps[0]['with']['platforms'], 'linux/amd64')
-        self.assertTrue(push_steps[0]['with']['push'])
+        outputs = push_steps[0]['with']['outputs']
+        self.assertIn('push=true', outputs)
+        self.assertIn('oci-mediatypes=true', outputs)
+        self.assertIn('compression=zstd', outputs)
+        self.assertIn('force-compression=true', outputs)
 
         build_wf = yaml.safe_load(build_wf_path.read_text(encoding='utf-8'))
         android_job = build_wf['jobs']['build-android']
@@ -674,6 +684,8 @@ class AndroidDataPersistenceTest(unittest.TestCase):
             'build-android should rely on prebuilt GHCR image instead of actions/cache',
         )
         android_runs = '\n'.join(s.get('run', '') for s in android_job['steps'])
+        self.assertIn('avail_gb', android_runs)
+        self.assertIn('-lt 14', android_runs)
         self.assertIn('taosync-android-builder:latest', android_runs)
         self.assertIn('bash /src/scripts/build-android-apk.sh', android_runs)
         self.assertIn('-v "$(pwd):/src:ro"', android_runs)

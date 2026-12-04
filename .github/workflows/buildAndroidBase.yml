@@ -28,9 +28,13 @@ jobs:
 
       - name: 释放Runner磁盘空间
         run: |
-          df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
-          df -h
+          df -h /
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /usr/local/lib/android &
+          sudo rm -rf /opt/ghc &
+          sudo rm -rf /usr/local/share/boost &
+          wait
+          df -h /
 
       - name: 设置Docker BuildX
         uses: docker/setup-buildx-action@v3
@@ -53,8 +57,7 @@ jobs:
           context: .
           file: dockerfiles/android.Dockerfile
           platforms: linux/amd64
-          push: true
           provenance: false
-          tags: ${{ env.IMAGE }}:latest
+          outputs: type=image,name=${{ env.IMAGE }}:latest,push=true,oci-mediatypes=true,compression=zstd,compression-level=6,force-compression=true
           cache-from: type=registry,ref=${{ env.IMAGE }}:latest
           cache-to: type=inline

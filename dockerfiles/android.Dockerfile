@@ -1,4 +1,4 @@
-FROM --platform=linux/amd64 python:3.11-bookworm
+FROM --platform=linux/amd64 python:3.11-slim-bookworm AS base
 
 ARG P4A_VERSION=2024.01.21
 ARG BUILDOZER_VERSION=1.5.0
@@ -15,14 +15,16 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONWARNINGS="ignore:Unable to find acceptable character detection:UserWarning"
 
 RUN set -eux; \
+    mkdir -p /usr/share/man/man1; \
     apt-get update -y; \
     apt-get install -y --no-install-recommends \
       autoconf automake libtool libtool-bin libltdl-dev pkg-config \
       zlib1g-dev libncurses5-dev libncursesw5-dev \
-      libffi-dev libssl-dev libsqlite3-dev libbz2-dev libreadline-dev \
+      libffi-dev libssl-dev libsqlite3-dev libbz2-dev libreadline-dev liblzma-dev \
       libportaudio2 libportaudiocpp0 \
       ccache git wget curl unzip zip patch rsync ca-certificates \
-      openjdk-17-jdk build-essential; \
+      perl bzip2 xz-utils file \
+      openjdk-17-jdk-headless build-essential; \
     rm -rf /var/lib/apt/lists/*; \
     ln -sf "$(which python3)" /usr/bin/python; \
     python -m pip install --no-cache-dir --upgrade pip; \
@@ -45,6 +47,8 @@ WORKDIR /home/builder/app
 ENV HOME=/home/builder \
     ANDROID_USER_HOME=/home/builder/.android \
     GRADLE_USER_HOME=/home/builder/.gradle
+
+FROM base AS warmup
 
 COPY --chown=builder:builder buildozer.spec logo.png logo_foreground.png logo_background.png ./
 COPY --chown=builder:builder android_src ./android_src
@@ -76,7 +80,11 @@ RUN set -eux; \
       .buildozer/android/platform/build-*/dists/*/src/main/java/com/github/taosync \
       /home/builder/.gradle/daemon \
       /home/builder/.android/debug.keystore* \
-      /home/builder/.cache/pip \
-      main.py front locales common controller mapper service apiServer doc version.txt \
-      android_src logo.png logo_foreground.png logo_background.png buildozer.spec; \
+      /home/builder/.cache/pip; \
     find /home/builder/.buildozer/android/platform -maxdepth 1 -name '*.zip' -delete
+
+FROM base AS final
+
+COPY --from=warmup --chown=builder:builder /home/builder/.buildozer /home/builder/.buildozer
+COPY --from=warmup --chown=builder:builder /home/builder/.gradle /home/builder/.gradle
+COPY --from=warmup --chown=builder:builder /home/builder/app/.buildozer /home/builder/app/.buildozer

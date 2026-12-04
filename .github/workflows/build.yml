@@ -818,8 +818,20 @@ jobs:
           test -f front/index.html
           test -f locales/zh_CN.yaml
 
-      - name: 释放Runner磁盘空间
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - name: 按需释放Runner磁盘空间
+        run: |
+          avail_gb=$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9')
+          echo "Runner root available space: ${avail_gb}G"
+          if [ "${avail_gb:-0}" -lt 14 ]; then
+            sudo rm -rf /usr/share/dotnet
+            avail_gb=$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9')
+            if [ "${avail_gb:-0}" -lt 14 ]; then
+              sudo rm -rf /opt/ghc &
+              sudo rm -rf /usr/local/lib/android &
+              wait
+            fi
+            df -h /
+          fi
 
       - name: 计算Android基础镜像名
         run: |
