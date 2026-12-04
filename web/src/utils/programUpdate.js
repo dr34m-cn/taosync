@@ -342,24 +342,17 @@ export const OPENWRT_FEED_MIRRORS = [
   },
 ];
 
-export function resolveDefaultOpenWrtChannel(currentVersion = '') {
-  const parsed = parseVersion(currentVersion);
-  return parsed && !parsed.isStable ? 'dev' : 'stable';
-}
-
 export function buildOpenWrtUpdateGuide({
   target = '',
   currentVersion = '',
   latestVersion = '',
-  channel = '',
+  channel = 'stable',
   mirror = 'esa',
 } = {}) {
   const normalizedTarget = String(target || '').trim();
   const safeTarget = normalizedTarget.startsWith('openwrt-') ? normalizedTarget : 'openwrt-amd64';
   const arch = safeTarget.slice('openwrt-'.length) || 'amd64';
-  const safeChannel = channel === 'dev'
-    ? 'dev'
-    : (channel === 'stable' ? 'stable' : resolveDefaultOpenWrtChannel(currentVersion));
+  const safeChannel = channel === 'dev' ? 'dev' : 'stable';
   const mirrorEntry = OPENWRT_FEED_MIRRORS.find(item => item.id === mirror) || OPENWRT_FEED_MIRRORS[0];
   const latest = String(latestVersion || '').trim();
   const current = String(currentVersion || '').trim();

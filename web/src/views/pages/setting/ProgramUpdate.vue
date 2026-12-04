@@ -17,7 +17,6 @@ import {
   isCurrentVersionSelected,
   reconcileSelectedSource,
   resolveCurrentVersionStatus,
-  resolveDefaultOpenWrtChannel,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
   resolveSelectedVersionEntry,
@@ -65,7 +64,6 @@ let refreshTimer;
 
 const openwrtMirror = ref(String(locale.value || '').toLowerCase().startsWith('zh') ? 'esa' : 'r2');
 const openwrtChannel = ref('stable');
-const openwrtChannelTouched = ref(false);
 const openwrtFeedMethod = ref('ssh');
 const openwrtOfflineExpanded = ref([]);
 
@@ -131,11 +129,6 @@ const openwrtCheckAlert = computed(() => {
   return null;
 });
 
-watch(() => info.value?.version, (version) => {
-  if (!openwrtChannelTouched.value && version) {
-    openwrtChannel.value = resolveDefaultOpenWrtChannel(version);
-  }
-}, { immediate: true });
 const versionOptions = computed(() => buildVersionOptions(releases.value, info.value?.version, { includeDev: includeDev.value }));
 const selectedVersionEntry = computed(() => resolveSelectedVersionEntry(releases.value, selectedVersion.value, info.value?.version, { includeDev: includeDev.value }));
 const isDevSelected = computed(() => selectedVersionEntry.value?.channel === 'dev');
@@ -669,7 +662,6 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
               v-model="openwrtChannel"
               size="small"
               :aria-label="t('programUpdate.openwrtChannelLabel')"
-              @change="openwrtChannelTouched = true"
             >
               <el-radio-button value="stable">{{ t('programUpdate.stableTag') }}</el-radio-button>
               <el-radio-button value="dev">{{ t('programUpdate.previewChannel') }}</el-radio-button>

@@ -21,7 +21,6 @@ import {
   parseVersion,
   reconcileSelectedSource,
   resolveCurrentVersionStatus,
-  resolveDefaultOpenWrtChannel,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
   resolveUpdateCheckFeedback,
@@ -330,9 +329,6 @@ test('ignored update version helpers persist, match exact version, and re-show o
 
 test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release links, and upgrade commands', () => {
   assert.deepEqual(OPENWRT_FEED_MIRRORS.map(item => item.id), ['esa', 'r2']);
-  assert.equal(resolveDefaultOpenWrtChannel('v0.5.4'), 'stable');
-  assert.equal(resolveDefaultOpenWrtChannel('v0.5.5-dev-test-build3'), 'dev');
-  assert.equal(resolveDefaultOpenWrtChannel(''), 'stable');
 
   const withUpdate = buildOpenWrtUpdateGuide({
     target: 'openwrt-arm64',
@@ -364,10 +360,20 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   assert.match(withUpdate.opkgCommand, /opkg install \.\/taosync_\*\.ipk \.\/luci-app-taosync_\*\.ipk \.\/luci-i18n-taosync-zh-cn_\*\.ipk/);
   assert.match(withUpdate.opkgCommand, /\/etc\/init\.d\/taosync restart/);
 
+  // Defaults to stable even when currently running a DEV build.
+  const devCurrentDefault = buildOpenWrtUpdateGuide({
+    target: 'openwrt-amd64',
+    currentVersion: 'v0.5.5-dev-test-build3',
+    latestVersion: 'v0.5.4',
+  });
+  assert.equal(devCurrentDefault.channel, 'stable');
+  assert.equal(devCurrentDefault.feedUrl, 'https://tao-release.dr34m.cn/taosync-release/openwrt/stable/amd64');
+
   const devR2 = buildOpenWrtUpdateGuide({
     target: 'openwrt-amd64',
     currentVersion: 'v0.5.5-dev-test-build3',
     latestVersion: 'v0.5.4',
+    channel: 'dev',
     mirror: 'r2',
   });
   assert.equal(devR2.channel, 'dev');
