@@ -62,6 +62,7 @@ let refreshTimer;
 const openwrtMirror = ref(String(locale.value || '').toLowerCase().startsWith('zh') ? 'esa' : 'r2');
 const openwrtChannel = ref('stable');
 const openwrtChannelTouched = ref(false);
+const openwrtFeedMethod = ref('ssh');
 const openwrtOfflineExpanded = ref([]);
 
 const onlineSupported = computed(() => Boolean(info.value?.onlineSupported ?? info.value?.supported));
@@ -640,20 +641,46 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 
         <ol class="openwrt-steps">
           <li>
-            <p class="openwrt-step-text">{{ t('programUpdate.openwrtFeedStepAdd') }}</p>
+            <p class="openwrt-step-text">{{ t('programUpdate.openwrtFeedStepAddTitle') }}</p>
+            <el-tabs v-model="openwrtFeedMethod" type="border-card" class="openwrt-method-tabs">
+              <el-tab-pane name="ssh" :label="t('programUpdate.openwrtMethodSsh')">
+                <p class="openwrt-step-text">{{ t('programUpdate.openwrtFeedStepAddSsh') }}</p>
+                <div class="openwrt-command-box">
+                  <pre class="openwrt-command"><code>{{ openwrtGuide.feedSetupCommand }}</code></pre>
+                  <div class="openwrt-command-actions">
+                    <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtText(openwrtGuide.feedSetupCommand)">
+                      {{ t('programUpdate.openwrtCopyCommand') }}
+                    </el-button>
+                  </div>
+                </div>
+              </el-tab-pane>
+              <el-tab-pane name="luci" :label="t('programUpdate.openwrtMethodLuci')">
+                <p class="openwrt-step-text">{{ t('programUpdate.openwrtFeedStepAddLuci') }}</p>
+                <div class="openwrt-command-box">
+                  <pre class="openwrt-command"><code>{{ openwrtGuide.feedLine }}</code></pre>
+                  <div class="openwrt-command-actions">
+                    <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtText(openwrtGuide.feedLine)">
+                      {{ t('programUpdate.openwrtCopyFeedLine') }}
+                    </el-button>
+                  </div>
+                </div>
+              </el-tab-pane>
+            </el-tabs>
+          </li>
+          <li>
+            <i18n-t keypath="programUpdate.openwrtFeedStepKey" tag="p" class="openwrt-step-text">
+              <template #pubkey>
+                <a :href="openwrtGuide.publicKeyUrl" target="_blank" rel="noopener noreferrer" class="openwrt-inline-link">taosync.pub</a>
+              </template>
+            </i18n-t>
             <div class="openwrt-command-box">
-              <pre class="openwrt-command"><code>{{ openwrtGuide.feedSetupCommand }}</code></pre>
+              <pre class="openwrt-command"><code>{{ openwrtGuide.feedKeyCommand }}</code></pre>
               <div class="openwrt-command-actions">
-                <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtText(openwrtGuide.feedSetupCommand)">
+                <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtText(openwrtGuide.feedKeyCommand)">
                   {{ t('programUpdate.openwrtCopyCommand') }}
                 </el-button>
               </div>
             </div>
-            <i18n-t keypath="programUpdate.openwrtFeedSigHint" tag="p" class="openwrt-feed-hint">
-              <template #pubkey>
-                <a :href="openwrtGuide.publicKeyUrl" target="_blank" rel="noopener noreferrer">taosync.pub</a>
-              </template>
-            </i18n-t>
           </li>
           <li>
             <p class="openwrt-step-text">{{ t('programUpdate.openwrtFeedStepUpgrade') }}</p>
@@ -701,14 +728,6 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
             </ol>
           </el-collapse-item>
         </el-collapse>
-
-        <el-alert
-          type="success"
-          :closable="false"
-          show-icon
-          class="panel-alert"
-          :description="t('programUpdate.openwrtPreserveData')"
-        />
       </div>
 
       <div v-if="onlineSupported || manualSupported" class="update-panels" :class="{ 'is-single': !(onlineSupported && manualSupported) }">
@@ -1013,13 +1032,29 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
   font-weight: 600;
   color: var(--text-primary);
 }
-.openwrt-feed-hint {
-  margin: 6px 0 0 !important;
-  font-size: 12px !important;
-  color: var(--text-secondary) !important;
+.openwrt-method-tabs {
+  margin-top: 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  border-color: var(--border-color);
+  background: var(--background-color);
 }
-.openwrt-feed-hint a {
+.openwrt-method-tabs :deep(.el-tabs__header) {
+  margin: 0;
+  background: var(--home-item-background-color);
+  border-bottom-color: var(--border-color);
+}
+.openwrt-method-tabs :deep(.el-tabs__item) {
+  height: 36px;
+  line-height: 36px;
+  font-size: 13px;
+}
+.openwrt-method-tabs :deep(.el-tabs__content) {
+  padding: 12px 14px;
+}
+.openwrt-inline-link {
   color: var(--el-color-primary);
+  font-weight: 500;
   text-underline-offset: 3px;
 }
 .openwrt-offline-collapse {

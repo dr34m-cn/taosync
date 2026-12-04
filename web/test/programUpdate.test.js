@@ -350,6 +350,10 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   assert.match(withUpdate.feedSetupCommand, /\/etc\/opkg\/customfeeds\.conf/);
   assert.match(withUpdate.feedSetupCommand, /src\/gz taosync https:\/\/tao-release\.dr34m\.cn\/taosync-release\/openwrt\/stable\/arm64/);
   assert.equal(
+    withUpdate.feedKeyCommand,
+    'wget -O /tmp/taosync.pub https://tao-release.dr34m.cn/taosync-release/openwrt/taosync.pub\nopkg-key add /tmp/taosync.pub\nrm -f /tmp/taosync.pub',
+  );
+  assert.equal(
     withUpdate.feedUpgradeCommand,
     'opkg update\nopkg upgrade taosync luci-app-taosync luci-i18n-taosync-zh-cn',
   );
@@ -369,6 +373,10 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   assert.equal(devR2.mirror, 'r2');
   assert.equal(devR2.feedUrl, 'https://cdn.20240303.xyz/taosync-release/openwrt/dev/amd64');
   assert.equal(devR2.publicKeyUrl, 'https://cdn.20240303.xyz/taosync-release/openwrt/taosync.pub');
+  assert.equal(
+    devR2.feedKeyCommand,
+    'wget -O /tmp/taosync.pub https://cdn.20240303.xyz/taosync-release/openwrt/taosync.pub\nopkg-key add /tmp/taosync.pub\nrm -f /tmp/taosync.pub',
+  );
 
   const fallback = buildOpenWrtUpdateGuide({
     target: 'invalid-target',

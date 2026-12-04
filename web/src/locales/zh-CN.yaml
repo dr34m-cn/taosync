@@ -862,14 +862,18 @@ programUpdate:
   openwrtMirrorR2: Cloudflare R2（国际）
   openwrtFeedTitle: 通过 opkg 软件源更新
   openwrtRecommendedTag: 推荐
-  openwrtFeedStepAdd: 首次使用请通过 SSH 将 TaoSync 软件源添加到 /etc/opkg/customfeeds.conf（已配置过可直接跳过）：
-  openwrtFeedSigHint: 原版 OpenWrt 若提示 Signature check failed，可导入公钥 {pubkey}（已启用签名时）或在 /etc/opkg.conf 中注释 option check_signature。
-  openwrtFeedStepUpgrade: 通过 SSH 执行更新（也可以直接在 OpenWrt LuCI 的「系统 → 软件包」刷新列表后升级）：
+  openwrtFeedStepAddTitle: 首次添加软件源（已配置过可直接跳过，任选以下一种方式）：
+  openwrtMethodSsh: SSH 命令行
+  openwrtMethodLuci: OpenWrt 页面操作
+  openwrtFeedStepAddSsh: 通过 SSH 执行以下命令，将 TaoSync 软件源写入 /etc/opkg/customfeeds.conf：
+  openwrtFeedStepAddLuci: 进入 OpenWrt LuCI 的「系统 → 软件包 → 配置 opkg…」，在 /etc/opkg/customfeeds.conf 中添加下面这一行并保存（如之前添加过其他通道的 taosync 源请先替换）：
+  openwrtCopyFeedLine: 复制源配置
+  openwrtFeedStepKey: 首次导入软件源公钥（{pubkey}，已导入可跳过；如暂不校验签名，也可在 /etc/opkg.conf 中注释 option check_signature）：
+  openwrtFeedStepUpgrade: 通过 SSH 执行更新（也可以直接在 OpenWrt LuCI 的「系统 → 软件包」点击「更新列表…」后升级）：
   openwrtOfflineTitle: 离线安装包手动更新（无软件源环境）
   openwrtStepDownload: 下载与当前平台匹配的 OpenWrt 安装包 {archive}：
   openwrtStepCommand: 通过 SSH 上传并解压安装包后执行升级命令（OpenWrt 24.10 及以前使用 opkg）：
   openwrtStepLuci: 也可以解压后在 OpenWrt LuCI 的「系统 → 软件包」页面按 taosync → luci-app-taosync → luci-i18n-taosync-zh-cn 顺序依次上传安装三个 .ipk 文件。
-  openwrtPreserveData: 升级会自动保留 /etc/config/taosync 配置文件与已配置的数据目录（TAO_DATA_DIR），不会丢失作业与数据库。
   openwrtCopyCommand: 复制命令
   openwrtCopied: 更新命令已复制
   openwrtCopyFailed: 复制失败，请手动选择并复制命令

@@ -346,6 +346,11 @@ export function buildOpenWrtUpdateGuide({
     "sed -i '/^src\\/gz taosync /d' /etc/opkg/customfeeds.conf",
     `echo '${feedLine}' >> /etc/opkg/customfeeds.conf`,
   ].join('\n');
+  const feedKeyCommand = [
+    `wget -O /tmp/taosync.pub ${publicKeyUrl}`,
+    'opkg-key add /tmp/taosync.pub',
+    'rm -f /tmp/taosync.pub',
+  ].join('\n');
   const feedUpgradeCommand = [
     'opkg update',
     'opkg upgrade taosync luci-app-taosync luci-i18n-taosync-zh-cn',
@@ -366,6 +371,7 @@ export function buildOpenWrtUpdateGuide({
     publicKeyUrl,
     feedLine,
     feedSetupCommand,
+    feedKeyCommand,
     feedUpgradeCommand,
     githubReleasesUrl,
     cnbReleasesUrl,
