@@ -15,11 +15,17 @@ msgstr "未运行"
 msgid "Open Web Interface"
 msgstr "打开 Web 界面"
 
+msgid "Reset Admin Password"
+msgstr "重置管理员密码"
+
 msgid "Multi-cloud and local file synchronization service with built-in WebUI."
 msgstr "支持多云盘与本地存储的文件同步服务，内置完整 Web 管理界面。"
 
 msgid "Settings"
 msgstr "基本配置"
+
+msgid "Logs"
+msgstr "日志"
 
 msgid "Basic Settings"
 msgstr "基础设置"
@@ -83,3 +89,99 @@ msgstr "时区"
 
 msgid "IANA timezone name used for scheduled jobs and logs (default: Asia/Shanghai)."
 msgstr "定时任务与日志使用的 IANA 时区名称（默认：Asia/Shanghai）。"
+
+msgid "Reset the primary administrator password. Leave blank to generate a random password. Existing login sessions will be invalidated and a running service will restart automatically."
+msgstr "重置主管理员账号密码。留空将自动生成随机密码；重置后旧登录会话会立即失效，若服务正在运行将自动重启以生效。"
+
+msgid "Leave blank to generate a random password"
+msgstr "留空则自动生成随机密码"
+
+msgid "Show"
+msgstr "显示"
+
+msgid "Hide"
+msgstr "隐藏"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Confirm Reset"
+msgstr "确认重置"
+
+msgid "Resetting..."
+msgstr "正在重置…"
+
+msgid "Administrator password has been reset."
+msgstr "管理员密码已重置。"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "New Password"
+msgstr "新密码"
+
+msgid "Copy Password"
+msgstr "复制密码"
+
+msgid "Copied"
+msgstr "已复制"
+
+msgid "Copy failed, please copy manually."
+msgstr "复制失败，请手动复制。"
+
+msgid "Save this password now. It will not be shown again after closing this dialog."
+msgstr "请立即妥善保存新密码，关闭此窗口后将无法再次查看。"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "TaoSync database has not been initialized yet. Enable and start TaoSync first."
+msgstr "尚未找到 TaoSync 数据库，请先启用并启动 TaoSync 完成首次初始化。"
+
+msgid "Invalid password format. Use 1 to 128 printable characters without control characters."
+msgstr "密码格式无效，长度须为 1–128 个可见字符且不能包含控制字符。"
+
+msgid "TaoSync executable not found."
+msgstr "未找到 TaoSync 可执行程序。"
+
+msgid "Failed to reset administrator password."
+msgstr "重置管理员密码失败。"
+
+msgid "View TaoSync application logs in the configured data directory or system service logs."
+msgstr "查看已配置数据目录中的 TaoSync 应用日志或系统服务日志。"
+
+msgid "Log Source"
+msgstr "日志来源"
+
+msgid "Application Log (Data Directory)"
+msgstr "应用日志（数据目录）"
+
+msgid "System Log (logread)"
+msgstr "系统日志（logread）"
+
+msgid "Log File"
+msgstr "日志文件"
+
+msgid "No log files found"
+msgstr "暂无日志文件"
+
+msgid "Lines"
+msgstr "行数"
+
+msgid "Auto Refresh"
+msgstr "自动刷新"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Copy Logs"
+msgstr "复制日志"
+
+msgid "Current Log Path"
+msgstr "当前日志路径"
+
+msgid "No log entries available."
+msgstr "暂无日志内容。"
+
+msgid "Failed to load logs."
+msgstr "加载日志失败。"

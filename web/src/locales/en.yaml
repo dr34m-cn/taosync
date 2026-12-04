@@ -856,9 +856,19 @@ programUpdate:
   openwrtNotice: Running on OpenWrt. In-app online and manual updates are disabled; please upgrade via OpenWrt packages.
   openwrtTitle: How to update on OpenWrt
   checkNow: Check for updates
+  openwrtChannelLabel: Release channel
+  openwrtMirrorLabel: Feed mirror
+  openwrtMirrorEsa: Alibaba Cloud ESA (China)
+  openwrtMirrorR2: Cloudflare R2 (Global)
+  openwrtFeedTitle: Update via opkg package feed
+  openwrtRecommendedTag: Recommended
+  openwrtFeedStepAdd: "First time only: add the TaoSync opkg feed to /etc/opkg/customfeeds.conf over SSH (skip if already configured):"
+  openwrtFeedSigHint: "If stock OpenWrt reports Signature check failed, import the public key {pubkey} (when feed signing is enabled) or comment out option check_signature in /etc/opkg.conf."
+  openwrtFeedStepUpgrade: "Run the upgrade over SSH (or refresh lists and upgrade in OpenWrt LuCI under System -> Software):"
+  openwrtOfflineTitle: Manual update with offline package bundle
   openwrtStepDownload: "Download the OpenWrt package bundle matching this device ({archive}):"
   openwrtStepCommand: "Upload and extract the bundle over SSH, then upgrade with opkg (OpenWrt 24.10 and earlier):"
-  openwrtStepLuci: "Alternatively, extract the archive and upload all three .ipk files in OpenWrt LuCI under System -> Software, then restart the TaoSync service."
+  openwrtStepLuci: "Alternatively, extract the archive and upload the three .ipk files in order (taosync -> luci-app-taosync -> luci-i18n-taosync-zh-cn) in OpenWrt LuCI under System -> Software."
   openwrtPreserveData: "Upgrading preserves /etc/config/taosync and your configured data directory (TAO_DATA_DIR); jobs and database data will not be lost."
   openwrtCopyCommand: Copy commands
   openwrtCopied: Update commands copied

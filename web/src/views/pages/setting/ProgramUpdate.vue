@@ -17,6 +17,7 @@ import {
   isCurrentVersionSelected,
   reconcileSelectedSource,
   resolveCurrentVersionStatus,
+  resolveDefaultOpenWrtChannel,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
   resolveSelectedVersionEntry,
@@ -58,6 +59,11 @@ const receiptKey = 'taosync-program-update';
 const signal = controller.signal;
 let refreshTimer;
 
+const openwrtMirror = ref(String(locale.value || '').toLowerCase().startsWith('zh') ? 'esa' : 'r2');
+const openwrtChannel = ref('stable');
+const openwrtChannelTouched = ref(false);
+const openwrtOfflineExpanded = ref([]);
+
 const onlineSupported = computed(() => Boolean(info.value?.onlineSupported ?? info.value?.supported));
 const manualSupported = computed(() => Boolean(info.value?.manualSupported ?? info.value?.supported));
 const isAndroidMode = computed(() => info.value?.mode === 'android');
@@ -66,7 +72,15 @@ const openwrtGuide = computed(() => buildOpenWrtUpdateGuide({
   target: info.value?.target,
   currentVersion: info.value?.version,
   latestVersion: props.updateCheck?.latestVersion,
+  channel: openwrtChannel.value,
+  mirror: openwrtMirror.value,
 }));
+
+watch(() => info.value?.version, (version) => {
+  if (!openwrtChannelTouched.value && version) {
+    openwrtChannel.value = resolveDefaultOpenWrtChannel(version);
+  }
+}, { immediate: true });
 const versionOptions = computed(() => buildVersionOptions(releases.value, info.value?.version, { includeDev: includeDev.value }));
 const selectedVersionEntry = computed(() => resolveSelectedVersionEntry(releases.value, selectedVersion.value, info.value?.version, { includeDev: includeDev.value }));
 const isDevSelected = computed(() => selectedVersionEntry.value?.channel === 'dev');
@@ -504,8 +518,7 @@ async function install() {
   }
 }
 
-async function copyOpenWrtCommand() {
-  const text = openwrtGuide.value.opkgCommand;
+async function copyOpenWrtText(text) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -585,35 +598,109 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
           </el-button>
         </div>
 
+        <div class="openwrt-feed-controls">
+          <div class="openwrt-control-item">
+            <span class="openwrt-control-label">{{ t('programUpdate.openwrtChannelLabel') }}</span>
+            <el-radio-group
+              v-model="openwrtChannel"
+              size="small"
+              :aria-label="t('programUpdate.openwrtChannelLabel')"
+              @change="openwrtChannelTouched = true"
+            >
+              <el-radio-button value="stable">{{ t('programUpdate.stableTag') }}</el-radio-button>
+              <el-radio-button value="dev">{{ t('programUpdate.previewChannel') }}</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="openwrt-control-item">
+            <span class="openwrt-control-label">{{ t('programUpdate.openwrtMirrorLabel') }}</span>
+            <el-radio-group
+              v-model="openwrtMirror"
+              size="small"
+              :aria-label="t('programUpdate.openwrtMirrorLabel')"
+            >
+              <el-radio-button value="esa">{{ t('programUpdate.openwrtMirrorEsa') }}</el-radio-button>
+              <el-radio-button value="r2">{{ t('programUpdate.openwrtMirrorR2') }}</el-radio-button>
+            </el-radio-group>
+          </div>
+        </div>
+
+        <el-alert
+          v-if="openwrtGuide.channel === 'dev'"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="panel-alert"
+          :description="t('programUpdate.devWarning')"
+        />
+
+        <div class="openwrt-section-title">
+          <span>{{ t('programUpdate.openwrtFeedTitle') }}</span>
+          <el-tag size="small" type="success" effect="plain">{{ t('programUpdate.openwrtRecommendedTag') }}</el-tag>
+        </div>
+
         <ol class="openwrt-steps">
           <li>
-            <i18n-t keypath="programUpdate.openwrtStepDownload" tag="p" class="openwrt-step-text">
-              <template #archive><code class="openwrt-inline-code">{{ openwrtGuide.archiveName }}</code></template>
-            </i18n-t>
-            <div class="openwrt-links">
-              <a :href="openwrtGuide.githubReleasesUrl" target="_blank" rel="noopener noreferrer">
-                {{ t('programUpdate.openwrtGithubReleases') }}
-              </a>
-              <a :href="openwrtGuide.cnbReleasesUrl" target="_blank" rel="noopener noreferrer">
-                {{ t('programUpdate.openwrtCnbReleases') }}
-              </a>
+            <p class="openwrt-step-text">{{ t('programUpdate.openwrtFeedStepAdd') }}</p>
+            <div class="openwrt-command-box">
+              <pre class="openwrt-command"><code>{{ openwrtGuide.feedSetupCommand }}</code></pre>
+              <div class="openwrt-command-actions">
+                <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtText(openwrtGuide.feedSetupCommand)">
+                  {{ t('programUpdate.openwrtCopyCommand') }}
+                </el-button>
+              </div>
             </div>
+            <i18n-t keypath="programUpdate.openwrtFeedSigHint" tag="p" class="openwrt-feed-hint">
+              <template #pubkey>
+                <a :href="openwrtGuide.publicKeyUrl" target="_blank" rel="noopener noreferrer">taosync.pub</a>
+              </template>
+            </i18n-t>
           </li>
           <li>
-            <p class="openwrt-step-text">{{ t('programUpdate.openwrtStepCommand') }}</p>
+            <p class="openwrt-step-text">{{ t('programUpdate.openwrtFeedStepUpgrade') }}</p>
             <div class="openwrt-command-box">
-              <pre class="openwrt-command"><code>{{ openwrtGuide.opkgCommand }}</code></pre>
+              <pre class="openwrt-command"><code>{{ openwrtGuide.feedUpgradeCommand }}</code></pre>
               <div class="openwrt-command-actions">
-                <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtCommand">
+                <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtText(openwrtGuide.feedUpgradeCommand)">
                   {{ t('programUpdate.openwrtCopyCommand') }}
                 </el-button>
               </div>
             </div>
           </li>
-          <li>
-            <p class="openwrt-step-text">{{ t('programUpdate.openwrtStepLuci') }}</p>
-          </li>
         </ol>
+
+        <el-collapse v-model="openwrtOfflineExpanded" class="openwrt-offline-collapse">
+          <el-collapse-item name="offline" :title="t('programUpdate.openwrtOfflineTitle')">
+            <ol class="openwrt-steps">
+              <li>
+                <i18n-t keypath="programUpdate.openwrtStepDownload" tag="p" class="openwrt-step-text">
+                  <template #archive><code class="openwrt-inline-code">{{ openwrtGuide.archiveName }}</code></template>
+                </i18n-t>
+                <div class="openwrt-links">
+                  <a :href="openwrtGuide.githubReleasesUrl" target="_blank" rel="noopener noreferrer">
+                    {{ t('programUpdate.openwrtGithubReleases') }}
+                  </a>
+                  <a :href="openwrtGuide.cnbReleasesUrl" target="_blank" rel="noopener noreferrer">
+                    {{ t('programUpdate.openwrtCnbReleases') }}
+                  </a>
+                </div>
+              </li>
+              <li>
+                <p class="openwrt-step-text">{{ t('programUpdate.openwrtStepCommand') }}</p>
+                <div class="openwrt-command-box">
+                  <pre class="openwrt-command"><code>{{ openwrtGuide.opkgCommand }}</code></pre>
+                  <div class="openwrt-command-actions">
+                    <el-button size="small" plain :icon="CopyDocument" @click="copyOpenWrtText(openwrtGuide.opkgCommand)">
+                      {{ t('programUpdate.openwrtCopyCommand') }}
+                    </el-button>
+                  </div>
+                </div>
+              </li>
+              <li>
+                <p class="openwrt-step-text">{{ t('programUpdate.openwrtStepLuci') }}</p>
+              </li>
+            </ol>
+          </el-collapse-item>
+        </el-collapse>
 
         <el-alert
           type="success"
@@ -900,6 +987,59 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
 .recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .recovery-actions .el-button { margin: 0; }
 .openwrt-guide-panel { gap: 14px; }
+.openwrt-feed-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+}
+.openwrt-control-item {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.openwrt-control-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.openwrt-section-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.openwrt-feed-hint {
+  margin: 6px 0 0 !important;
+  font-size: 12px !important;
+  color: var(--text-secondary) !important;
+}
+.openwrt-feed-hint a {
+  color: var(--el-color-primary);
+  text-underline-offset: 3px;
+}
+.openwrt-offline-collapse {
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+  --el-collapse-header-bg-color: var(--home-item-background-color);
+  --el-collapse-content-bg-color: var(--background-color);
+  --el-collapse-border-color: var(--border-color);
+}
+.openwrt-offline-collapse :deep(.el-collapse-item__header) {
+  padding: 0 14px;
+  height: 42px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.openwrt-offline-collapse :deep(.el-collapse-item__content) {
+  padding: 14px;
+}
 .openwrt-steps {
   margin: 0;
   padding-left: 20px;

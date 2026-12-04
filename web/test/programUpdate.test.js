@@ -5,6 +5,7 @@ import {
   AUTO_SOURCE_OPTION,
   IGNORED_UPDATE_VERSION_STORAGE_KEY,
   LATEST_STABLE_OPTION,
+  OPENWRT_FEED_MIRRORS,
   buildOpenWrtUpdateGuide,
   buildSourceOptions,
   buildUpdateCheckFromReleases,
@@ -20,6 +21,7 @@ import {
   parseVersion,
   reconcileSelectedSource,
   resolveCurrentVersionStatus,
+  resolveDefaultOpenWrtChannel,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
   saveIgnoredUpdateVersion,
@@ -325,27 +327,58 @@ test('ignored update version helpers persist, match exact version, and re-show o
   assert.equal(saveIgnoredUpdateVersion('v0.5.5', null), false);
 });
 
-test('buildOpenWrtUpdateGuide generates target-matched archive name, release links, and opkg commands', () => {
+test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release links, and upgrade commands', () => {
+  assert.deepEqual(OPENWRT_FEED_MIRRORS.map(item => item.id), ['esa', 'r2']);
+  assert.equal(resolveDefaultOpenWrtChannel('v0.5.4'), 'stable');
+  assert.equal(resolveDefaultOpenWrtChannel('v0.5.5-dev-test-build3'), 'dev');
+  assert.equal(resolveDefaultOpenWrtChannel(''), 'stable');
+
   const withUpdate = buildOpenWrtUpdateGuide({
     target: 'openwrt-arm64',
     currentVersion: 'v0.5.4',
     latestVersion: 'v0.5.5',
   });
   assert.equal(withUpdate.target, 'openwrt-arm64');
+  assert.equal(withUpdate.arch, 'arm64');
+  assert.equal(withUpdate.channel, 'stable');
+  assert.equal(withUpdate.mirror, 'esa');
   assert.equal(withUpdate.version, 'v0.5.5');
   assert.equal(withUpdate.archiveName, 'taoSync-v0.5.5-openwrt-arm64.tar.gz');
+  assert.equal(withUpdate.feedUrl, 'https://tao-release.dr34m.cn/taosync-release/openwrt/stable/arm64');
+  assert.equal(withUpdate.publicKeyUrl, 'https://tao-release.dr34m.cn/taosync-release/openwrt/taosync.pub');
+  assert.equal(withUpdate.feedLine, 'src/gz taosync https://tao-release.dr34m.cn/taosync-release/openwrt/stable/arm64');
+  assert.match(withUpdate.feedSetupCommand, /\/etc\/opkg\/customfeeds\.conf/);
+  assert.match(withUpdate.feedSetupCommand, /src\/gz taosync https:\/\/tao-release\.dr34m\.cn\/taosync-release\/openwrt\/stable\/arm64/);
+  assert.equal(
+    withUpdate.feedUpgradeCommand,
+    'opkg update\nopkg upgrade taosync luci-app-taosync luci-i18n-taosync-zh-cn',
+  );
   assert.equal(withUpdate.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/tag/v0.5.5');
   assert.equal(withUpdate.cnbReleasesUrl, 'https://cnb.cool/dr34m/taosync/-/releases/tag/v0.5.5');
   assert.match(withUpdate.opkgCommand, /tar -xzf taoSync-v0\.5\.5-openwrt-arm64\.tar\.gz/);
   assert.match(withUpdate.opkgCommand, /opkg install \.\/taosync_\*\.ipk \.\/luci-app-taosync_\*\.ipk \.\/luci-i18n-taosync-zh-cn_\*\.ipk/);
   assert.match(withUpdate.opkgCommand, /\/etc\/init\.d\/taosync restart/);
 
+  const devR2 = buildOpenWrtUpdateGuide({
+    target: 'openwrt-amd64',
+    currentVersion: 'v0.5.5-dev-test-build3',
+    latestVersion: 'v0.5.4',
+    mirror: 'r2',
+  });
+  assert.equal(devR2.channel, 'dev');
+  assert.equal(devR2.mirror, 'r2');
+  assert.equal(devR2.feedUrl, 'https://cdn.20240303.xyz/taosync-release/openwrt/dev/amd64');
+  assert.equal(devR2.publicKeyUrl, 'https://cdn.20240303.xyz/taosync-release/openwrt/taosync.pub');
+
   const fallback = buildOpenWrtUpdateGuide({
     target: 'invalid-target',
     currentVersion: 'v0.5.4',
     latestVersion: '',
+    mirror: 'unknown',
   });
   assert.equal(fallback.target, 'openwrt-amd64');
+  assert.equal(fallback.arch, 'amd64');
+  assert.equal(fallback.mirror, 'esa');
   assert.equal(fallback.archiveName, 'taoSync-v0.5.4-openwrt-amd64.tar.gz');
   assert.equal(fallback.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/latest');
 });

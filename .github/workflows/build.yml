@@ -1163,6 +1163,20 @@ jobs:
           --receipt "$RUNNER_TEMP/receipt-r2.json"
           --mirror-receipt "esa=$RUNNER_TEMP/receipt-esa.json"
 
+      - name: 生成并同步 OpenWrt opkg 软件源到 Cloudflare R2
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          OPENWRT_USIGN_KEY: ${{ secrets.OPENWRT_USIGN_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${OPENWRT_USIGN_KEY:-}" ]; then
+            python3 -m pip install --no-cache-dir "cryptography==49.0.0"
+          fi
+          python3 scripts/publish-openwrt-feed.py dist "$VERSION"
+
       - name: 上传 R2 发布回执
         uses: actions/upload-artifact@v4
         with:

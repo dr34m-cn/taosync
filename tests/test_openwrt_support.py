@@ -1,4 +1,7 @@
+import base64
+import gzip
 import hashlib
+import importlib.util
 import io
 import json
 import logging
@@ -17,15 +20,27 @@ from tornado.web import Application
 
 import main as app_main
 from apiServer.trust_manifest import artifact_filename, encode_manifest
-from common import LNG, commonService, config, dataPaths
+from common import LNG, commonService, config, dataPaths, sqlInit
 from controller.updateController import OnlineUpdate, ProgramUpload, UpdateCheck, UpdateInfo
+from mapper import userMapper
 from service.storage import localAccess
 from service.storage.drivers.local import LocalDriver
-from service.system import httpsListener, logJobService, onStart, programUpdate as update, updateLauncher
+from service.system import httpsListener, logJobService, onStart, programUpdate as update, updateLauncher, userService
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PKG_SCRIPT = runpy.run_path(str(REPO_ROOT / 'scripts' / 'build-openwrt-pkg.py'))
 CHECKSUM_SCRIPT = runpy.run_path(str(REPO_ROOT / 'scripts' / 'release-checksums.py'))
+R2_SCRIPT = runpy.run_path(str(REPO_ROOT / 'scripts' / 'publish-r2.py'))
+
+
+def _load_feed_module():
+    spec = importlib.util.spec_from_file_location('publish_openwrt_feed', REPO_ROOT / 'scripts' / 'publish-openwrt-feed.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+FEED_MOD = _load_feed_module()
 
 
 class DataPathsTest(unittest.TestCase):
@@ -212,22 +227,115 @@ class MainRuntimeFlagsTest(unittest.TestCase):
             self.assertEqual(app_main._handle_cli_flags(['--version']), 0)
         self.assertEqual(out.getvalue().strip(), 'taoSync v0.5.4 (openwrt-arm64)')
 
+    def test_reset_password_cli_flag(self):
+        prev_config = config.sysConfig
+        prev_lang = LNG.sysLanguage
+        prev_users = dict(userMapper.users)
+
+        def _restore():
+            config.sysConfig = prev_config
+            LNG.sysLanguage = prev_lang
+            userMapper.users.clear()
+            userMapper.users.update(prev_users)
+            userService.clearPwdErrors()
+
+        self.addCleanup(_restore)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_dir = Path(tmp) / 'taosync-data'
+            custom_dir.mkdir(parents=True)
+            with patch.dict(os.environ, {'TAO_DATA_DIR': str(custom_dir)}, clear=False):
+                config.sysConfig = None
+                LNG.sysLanguage = None
+                userMapper.users.clear()
+
+                # Uninitialized directory returns db_not_found without creating an empty database
+                out = io.StringIO()
+                with patch.object(sys, 'stdout', out):
+                    rc = app_main._handle_cli_flags(['--reset-password'])
+                self.assertEqual(rc, 1)
+                payload = json.loads(out.getvalue())
+                self.assertFalse(payload['ok'])
+                self.assertEqual(payload['code'], 'db_not_found')
+                self.assertFalse((custom_dir / 'taoSync.db').exists())
+                self.assertFalse((custom_dir / 'secret.key').exists())
+
+                # Initialize database with a known password
+                with patch.dict(os.environ, {'TAO_PASSWORD': 'InitialPass1'}, clear=False):
+                    config.sysConfig = None
+                    sqlInit.init_sql()
+                self.assertTrue((custom_dir / 'taoSync.db').is_file())
+
+                # Reset to random password
+                out = io.StringIO()
+                with patch.object(sys, 'stdout', out):
+                    rc = app_main._handle_cli_flags(['--reset-password'])
+                self.assertEqual(rc, 0)
+                payload = json.loads(out.getvalue())
+                self.assertTrue(payload['ok'])
+                self.assertEqual(payload['userName'], 'admin')
+                self.assertTrue(payload['generated'])
+                self.assertEqual(len(payload['password']), 8)
+                userMapper.users.clear()
+                self.assertEqual(userService.checkPwd(None, payload['password'], 'admin')['userName'], 'admin')
+
+                # Reset to custom password via stdin (trims trailing newline and outer spaces)
+                out = io.StringIO()
+                with patch.object(sys, 'stdout', out), patch.object(sys, 'stdin', io.StringIO('  OpenWrt#2026  \n')):
+                    rc = app_main._handle_cli_flags(['--reset-password', '--password-stdin'])
+                self.assertEqual(rc, 0)
+                payload = json.loads(out.getvalue())
+                self.assertTrue(payload['ok'])
+                self.assertFalse(payload['generated'])
+                self.assertEqual(payload['password'], 'OpenWrt#2026')
+                userMapper.users.clear()
+                self.assertEqual(userService.checkPwd(None, 'OpenWrt#2026', 'admin')['userName'], 'admin')
+
+                # Blank stdin falls back to random generated password
+                out = io.StringIO()
+                with patch.object(sys, 'stdout', out), patch.object(sys, 'stdin', io.StringIO('   \n')):
+                    rc = app_main._handle_cli_flags(['--reset-password', '--password-stdin'])
+                self.assertEqual(rc, 0)
+                payload = json.loads(out.getvalue())
+                self.assertTrue(payload['ok'])
+                self.assertTrue(payload['generated'])
+                generated_pwd = payload['password']
+
+                # Control character in password is rejected without overwriting existing password
+                out = io.StringIO()
+                with patch.object(sys, 'stdout', out), patch.object(sys, 'stdin', io.StringIO('bad\tpass\n')):
+                    rc = app_main._handle_cli_flags(['--reset-password', '--password-stdin'])
+                self.assertEqual(rc, 1)
+                payload = json.loads(out.getvalue())
+                self.assertFalse(payload['ok'])
+                self.assertEqual(payload['code'], 'invalid_password')
+                userMapper.users.clear()
+                self.assertEqual(userService.checkPwd(None, generated_pwd, 'admin')['userName'], 'admin')
+
 
 class OpenWrtPackagingTest(unittest.TestCase):
     def test_po2lmo_roundtrip_and_covers_all_luci_strings(self):
-        po_path = REPO_ROOT / 'openwrt' / 'luci-app-taosync' / 'po' / 'zh_Hans' / 'taosync.po'
-        js_path = REPO_ROOT / 'openwrt' / 'luci-app-taosync' / 'htdocs' / 'luci-static' / 'resources' / 'view' / 'taosync' / 'config.js'
-        po_text = po_path.read_text(encoding='utf-8')
-        js_text = js_path.read_text(encoding='utf-8')
+        luci_root = REPO_ROOT / 'openwrt' / 'luci-app-taosync'
+        pot_text = (luci_root / 'po' / 'templates' / 'taosync.pot').read_text(encoding='utf-8')
+        po_text = (luci_root / 'po' / 'zh_Hans' / 'taosync.po').read_text(encoding='utf-8')
+        view_dir = luci_root / 'htdocs' / 'luci-static' / 'resources' / 'view' / 'taosync'
+        menu_data = json.loads((luci_root / 'root' / 'usr' / 'share' / 'luci' / 'menu.d' / 'luci-app-taosync.json').read_text(encoding='utf-8'))
 
+        pot_keys = set(re.findall(r'^msgid "(.+)"$', pot_text, flags=re.MULTILINE))
         parsed = dict(PKG_SCRIPT['parse_po'](po_text))
         lmo_bytes = PKG_SCRIPT['compile_po_to_lmo'](po_text)
         decoded = PKG_SCRIPT['decode_lmo'](lmo_bytes)
         sfh_hash = PKG_SCRIPT['sfh_hash']
 
-        js_keys = set(re.findall(r"_\('([^']+)'\)", js_text))
-        self.assertTrue(js_keys)
-        for key in js_keys:
+        ui_keys = {entry['title'] for entry in menu_data.values() if isinstance(entry, dict) and entry.get('title')}
+        js_files = sorted(view_dir.glob('*.js'))
+        self.assertGreaterEqual(len(js_files), 2)
+        for js_file in js_files:
+            ui_keys.update(re.findall(r"_\('([^']+)'\)", js_file.read_text(encoding='utf-8')))
+
+        self.assertTrue(ui_keys)
+        for key in ui_keys:
+            self.assertIn(key, pot_keys, f'Missing template entry in taosync.pot for LuCI string: {key!r}')
             self.assertIn(key, parsed, f'Missing zh_Hans translation for LuCI string: {key!r}')
             if parsed[key] != key:
                 key_id = sfh_hash(key.encode('utf-8'))
@@ -284,6 +392,11 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 preinst = ctrl.extractfile('./preinst').read().decode('utf-8')
                 self.assertIn('aarch64|arm64', preinst)
                 self.assertNotIn('\r', preinst)
+                postinst = ctrl.extractfile('./postinst').read().decode('utf-8')
+                self.assertNotIn('\r', postinst)
+                self.assertIn('/etc/init.d/taosync enable', postinst)
+                self.assertIn('/etc/init.d/taosync restart', postinst)
+                self.assertIn('/etc/init.d/taosync start', postinst)
                 control_txt = ctrl.extractfile('./control').read().decode('utf-8')
                 self.assertIn('Package: taosync\n', control_txt)
                 self.assertIn('Version: 0.5.4-1\n', control_txt)
@@ -301,6 +414,8 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 self.assertEqual(members['./usr/lib/taosync/taoSync'].mode, 0o755)
                 init_body = data.extractfile('./etc/init.d/taosync').read()
                 self.assertNotIn(b'\r', init_body)
+                self.assertIn(b'procd_set_param file /etc/config/taosync', init_body)
+                self.assertIn(b'procd_add_reload_trigger "taosync"', init_body)
                 self.assertIn(b'TAO_DATA_DIR="$data_dir"', init_body)
                 self.assertIn(b'TAO_RUNTIME="openwrt"', init_body)
                 self.assertIn(b'TAO_NO_SUPERVISOR="1"', init_body)
@@ -313,10 +428,40 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 self.assertIn('Depends: taosync\n', ctrl.extractfile('./control').read().decode('utf-8'))
                 self.assertIn('rpcd reload', ctrl.extractfile('./postinst').read().decode('utf-8'))
             with tarfile.open(fileobj=io.BytesIO(data_raw), mode='r:gz') as data:
+                luci_members = {m.name: m for m in data.getmembers()}
                 menu = json.loads(data.extractfile('./usr/share/luci/menu.d/luci-app-taosync.json').read().decode('utf-8'))
                 acl = json.loads(data.extractfile('./usr/share/rpcd/acl.d/luci-app-taosync.json').read().decode('utf-8'))
+                view_js = data.extractfile('./www/luci-static/resources/view/taosync/config.js').read().decode('utf-8')
+                log_js = data.extractfile('./www/luci-static/resources/view/taosync/log.js').read().decode('utf-8')
+                rpcd_script = data.extractfile('./usr/libexec/rpcd/luci.taosync').read().decode('utf-8')
                 self.assertIn('admin/services/taosync', menu)
+                self.assertIn('admin/services/taosync/config', menu)
+                self.assertIn('admin/services/taosync/log', menu)
+                self.assertEqual(menu['admin/services/taosync']['action']['type'], 'firstchild')
+                self.assertEqual(menu['admin/services/taosync/log']['action']['path'], 'taosync/log')
                 self.assertIn('luci-app-taosync', acl)
+                self.assertEqual(
+                    acl['luci-app-taosync']['read']['ubus']['luci.taosync'],
+                    ['getLogs'],
+                )
+                self.assertEqual(
+                    acl['luci-app-taosync']['write']['ubus']['luci.taosync'],
+                    ['resetPassword'],
+                )
+                self.assertEqual(
+                    acl['luci-app-taosync']['write']['file']['/etc/init.d/taosync'],
+                    ['exec'],
+                )
+                self.assertEqual(luci_members['./usr/libexec/rpcd/luci.taosync'].mode, 0o755)
+                self.assertNotIn('\r', rpcd_script)
+                self.assertIn('getLogs', rpcd_script)
+                self.assertIn('resetPassword', rpcd_script)
+                self.assertIn('--reset-password --password-stdin', rpcd_script)
+                self.assertIn('handleSaveApply', view_js)
+                self.assertIn("document.addEventListener('uci-applied'", view_js)
+                self.assertIn("fs.exec('/etc/init.d/taosync', [action])", view_js)
+                self.assertIn("method: 'resetPassword'", view_js)
+                self.assertIn("method: 'getLogs'", log_js)
 
             # Inspect i18n IPK LMO catalog
             with tarfile.open(fileobj=io.BytesIO(i18n_bytes), mode='r:gz') as ipk:
@@ -328,6 +473,14 @@ class OpenWrtPackagingTest(unittest.TestCase):
                     decoded[PKG_SCRIPT['sfh_hash'](b'Open Web Interface')],
                     '打开 Web 界面'.encode('utf-8'),
                 )
+                self.assertEqual(
+                    decoded[PKG_SCRIPT['sfh_hash'](b'Reset Admin Password')],
+                    '重置管理员密码'.encode('utf-8'),
+                )
+                self.assertEqual(
+                    decoded[PKG_SCRIPT['sfh_hash'](b'Logs')],
+                    '日志'.encode('utf-8'),
+                )
 
             # Release checksums and trust manifest compatibility
             expected_sha = hashlib.sha256(bundle.read_bytes()).hexdigest()
@@ -336,6 +489,147 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 [(expected_sha, 'openwrt-arm64')],
             )
             self.assertEqual(artifact_filename('v0.5.4', 'openwrt-arm64'), 'taoSync-v0.5.4-openwrt-arm64.tar.gz')
+
+    def test_opkg_feed_generation_usign_signing_and_r2_publish(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_dist = root / 'dist-onedir' / 'taoSync'
+            (fake_dist / '_internal' / 'front').mkdir(parents=True)
+            (fake_dist / 'taoSync').write_bytes(b'\x7fELFfake-openwrt-binary')
+            (fake_dist / '_internal' / 'ld-musl-x86_64.so.1').write_bytes(b'\x7fELFmusl')
+            (fake_dist / '_internal' / 'build-target.txt').write_text('openwrt-amd64', encoding='utf-8')
+            (fake_dist / '_internal' / 'front' / 'index.html').write_text('<html></html>', encoding='utf-8')
+
+            dist_dir = root / 'dist'
+            PKG_SCRIPT['build_openwrt_bundle'](fake_dist, 'v0.5.5', 'amd64', dist_dir / 'taoSync-v0.5.5-openwrt-amd64.tar.gz')
+            PKG_SCRIPT['build_openwrt_bundle'](fake_dist, 'v0.5.5', 'arm64', dist_dir / 'taoSync-v0.5.5-openwrt-arm64.tar.gz')
+
+            # Generate OpenWrt usign Ed25519 keypair and verify raw-hex key support too
+            pair = FEED_MOD.generate_usign_keypair()
+            self.assertEqual(len(pair['keyid']), 16)
+            hex_key = FEED_MOD.load_usign_signing_key('ab' * 32)
+            self.assertEqual(len(hex_key[2]), 8)
+
+            # Build feed directory locally and validate Packages / Packages.gz / Packages.sig
+            feed_dir = root / 'feed-amd64'
+            meta = FEED_MOD.build_arch_feed_dir(
+                dist_dir / 'taoSync-v0.5.5-openwrt-amd64.tar.gz',
+                feed_dir,
+                usign_secret=pair['secret_key'],
+            )
+            self.assertTrue(meta['signed'])
+            self.assertEqual(meta['keyid'], pair['keyid'])
+            self.assertEqual(
+                meta['ipk_files'],
+                [
+                    'luci-app-taosync_0.5.5-1_all.ipk',
+                    'luci-i18n-taosync-zh-cn_0.5.5-1_all.ipk',
+                    'taosync_0.5.5-1_all.ipk',
+                ],
+            )
+            packages_bytes = (feed_dir / 'Packages').read_bytes()
+            self.assertEqual(gzip.decompress((feed_dir / 'Packages.gz').read_bytes()), packages_bytes)
+            stanzas = [block for block in packages_bytes.decode('utf-8').strip().split('\n\n') if block.strip()]
+            self.assertEqual(len(stanzas), 3)
+            for stanza in stanzas:
+                fields = {}
+                for line in stanza.splitlines():
+                    if ':' in line:
+                        k, v = line.split(':', 1)
+                        fields[k.strip()] = v.strip()
+                ipk_file = feed_dir / fields['Filename']
+                raw_ipk = ipk_file.read_bytes()
+                self.assertEqual(int(fields['Size']), len(raw_ipk))
+                self.assertEqual(fields['SHA256sum'], hashlib.sha256(raw_ipk).hexdigest())
+                self.assertLess(stanza.index('SHA256sum:'), stanza.index('Description:'))
+
+            # Verify usign binary pubkey (42 bytes) and signature (74 bytes) against uncompressed Packages
+            pub_b64 = [l.strip() for l in pair['public_key'].splitlines() if l.strip() and not l.startswith('untrusted')][0]
+            sig_b64 = [l.strip() for l in (feed_dir / 'Packages.sig').read_text(encoding='utf-8').splitlines() if l.strip() and not l.startswith('untrusted')][0]
+            pub_raw = base64.b64decode(pub_b64)
+            sig_raw = base64.b64decode(sig_b64)
+            self.assertEqual(len(pub_raw), 42)
+            self.assertEqual(len(sig_raw), 74)
+            self.assertEqual(pub_raw[:2], b'Ed')
+            self.assertEqual(sig_raw[:2], b'Ed')
+            self.assertEqual(pub_raw[2:10], sig_raw[2:10])
+            self.assertEqual(pub_raw[2:10].hex(), pair['keyid'])
+            Ed25519PublicKey.from_public_bytes(pub_raw[10:]).verify(sig_raw[10:], packages_bytes)
+
+            # Test R2 publication order, cache TTLs, public key upload, and obsolete .ipk pruning
+            aws_calls = []
+
+            def fake_run_aws(args, env, capture=False):
+                aws_calls.append(list(args))
+                return ''
+
+            def fake_list_objects(bucket, endpoint, prefix, env):
+                return [
+                    {'Key': f'{prefix}taosync_0.5.4-1_all.ipk'},
+                    {'Key': f'{prefix}taosync_0.5.5-1_all.ipk'},
+                    {'Key': f'{prefix}Packages'},
+                    {'Key': f'{prefix}Packages.gz'},
+                    {'Key': f'{prefix}Packages.sig'},
+                ]
+
+            with patch.object(FEED_MOD._PUBLISH_R2, '_run_aws', side_effect=fake_run_aws), \
+                    patch.object(FEED_MOD._PUBLISH_R2, 'list_objects', side_effect=fake_list_objects):
+                prefixes = FEED_MOD.publish_openwrt_feed_to_r2(
+                    dist_dir,
+                    'v0.5.5',
+                    endpoint='https://r2.example.com',
+                    bucket='my-bucket',
+                    access_key_id='ak',
+                    secret_access_key='sk',
+                    usign_secret=pair['secret_key'],
+                )
+
+            self.assertEqual(
+                prefixes,
+                [
+                    'taosync-release/openwrt/stable/amd64/',
+                    'taosync-release/openwrt/stable/arm64/',
+                ],
+            )
+            # First command for amd64 must sync .ipk files before copying Packages metadata
+            self.assertEqual(aws_calls[0][:2], ['s3', 'sync'])
+            self.assertIn('*.ipk', aws_calls[0])
+            self.assertIn('public, max-age=86400', aws_calls[0])
+            cp_targets = [cmd[3] for cmd in aws_calls if cmd[:2] == ['s3', 'cp']]
+            self.assertIn('s3://my-bucket/taosync-release/openwrt/stable/amd64/Packages.gz', cp_targets)
+            self.assertIn('s3://my-bucket/taosync-release/openwrt/stable/amd64/Packages.sig', cp_targets)
+            self.assertIn('s3://my-bucket/taosync-release/openwrt/taosync.pub', cp_targets)
+            self.assertIn(f's3://my-bucket/taosync-release/openwrt/keys/{pair["keyid"]}', cp_targets)
+            rm_targets = [cmd[2] for cmd in aws_calls if cmd[:2] == ['s3', 'rm']]
+            self.assertEqual(
+                rm_targets,
+                [
+                    's3://my-bucket/taosync-release/openwrt/stable/amd64/taosync_0.5.4-1_all.ipk',
+                    's3://my-bucket/taosync-release/openwrt/stable/arm64/taosync_0.5.4-1_all.ipk',
+                ],
+            )
+
+            # Dev versions route cleanly into openwrt/dev/<arch>/
+            self.assertEqual(
+                FEED_MOD.feed_arch_prefix('v0.5.5-dev-test-build4', 'arm64'),
+                'taosync-release/openwrt/dev/arm64/',
+            )
+
+    def test_r2_release_retention_never_prunes_openwrt_feed(self):
+        objects = [
+            {'Key': 'taosync-release/v0.5.0/a.tar.gz', 'LastModified': '2026-11-01T00:00:00Z'},
+            {'Key': 'taosync-release/v0.5.1/a.tar.gz', 'LastModified': '2026-11-02T00:00:00Z'},
+            {'Key': 'taosync-release/v0.5.2/a.tar.gz', 'LastModified': '2026-11-03T00:00:00Z'},
+            {'Key': 'taosync-release/v0.5.3/a.tar.gz', 'LastModified': '2026-11-04T00:00:00Z'},
+            {'Key': 'taosync-release/openwrt/taosync.pub', 'LastModified': '2026-11-04T00:00:00Z'},
+            {'Key': 'taosync-release/openwrt/stable/amd64/Packages.gz', 'LastModified': '2026-11-04T00:00:00Z'},
+            {'Key': 'taosync-release/openwrt/dev/arm64/Packages.gz', 'LastModified': '2026-11-04T00:00:00Z'},
+        ]
+        pruned, present = R2_SCRIPT['select_retention_state'](objects, current_version='v0.5.3')
+        self.assertEqual(pruned, ['taosync-release/v0.5.0/'])
+        self.assertNotIn('openwrt', present)
 
     def test_build_workflow_wires_openwrt_targets_and_publishers(self):
         import yaml
@@ -346,6 +640,12 @@ class OpenWrtPackagingTest(unittest.TestCase):
         self.assertIn('OPENWRT_TARGETS', jobs['get-version']['outputs'])
         for publisher in ('create-release', 'publish-r2', 'publish-cnb'):
             self.assertIn('build-openwrt', jobs[publisher]['needs'])
+        r2_runs = '\n'.join(step.get('run', '') for step in jobs['publish-r2']['steps'])
+        self.assertIn('scripts/publish-openwrt-feed.py', r2_runs)
+        r2_envs = {}
+        for step in jobs['publish-r2']['steps']:
+            r2_envs.update(step.get('env') or {})
+        self.assertIn('OPENWRT_USIGN_KEY', r2_envs)
         version_script = jobs['get-version']['steps'][1]['run']
         self.assertEqual(jobs['build-openwrt']['runs-on'], '${{ matrix.os }}')
         self.assertIn('"arch":"amd64","docker_platform":"linux/amd64","os":"ubuntu-latest","use_qemu":false', version_script)

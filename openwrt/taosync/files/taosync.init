@@ -29,6 +29,7 @@ start_service() {
 
 	procd_open_instance taosync
 	procd_set_param command "$PROG"
+	procd_set_param file /etc/config/taosync
 	procd_set_param env \
 		TAO_RUNTIME="openwrt" \
 		TAO_NO_SUPERVISOR="1" \

@@ -404,6 +404,8 @@ def _taosync_postinst_script() -> str:
         '\t/etc/init.d/taosync enable 2>/dev/null || true\n'
         '\tif [ "$(uci -q get taosync.main.enabled 2>/dev/null)" = "1" ]; then\n'
         '\t\t/etc/init.d/taosync restart 2>/dev/null || true\n'
+        '\telse\n'
+        '\t\t/etc/init.d/taosync start 2>/dev/null || true\n'
         '\tfi\n'
         'fi\n'
         'exit 0\n'
@@ -431,6 +433,7 @@ def _luci_cache_script(*, reload_rpcd: bool = False) -> str:
         'rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/',
     ]
     if reload_rpcd:
+        lines.append('[ -f /usr/libexec/rpcd/luci.taosync ] && chmod 755 /usr/libexec/rpcd/luci.taosync 2>/dev/null || true')
         lines.append('/etc/init.d/rpcd reload 2>/dev/null || true')
     lines.append('exit 0')
     return '\n'.join(lines) + '\n'
@@ -510,6 +513,20 @@ def build_openwrt_bundle(
                 (luci_dir / 'htdocs' / 'luci-static' / 'resources' / 'view' / 'taosync' / 'config.js').read_bytes()
             ),
             'mode': 0o644,
+        },
+        {
+            'path': 'www/luci-static/resources/view/taosync/log.js',
+            'data': _normalize_lf(
+                (luci_dir / 'htdocs' / 'luci-static' / 'resources' / 'view' / 'taosync' / 'log.js').read_bytes()
+            ),
+            'mode': 0o644,
+        },
+        {
+            'path': 'usr/libexec/rpcd/luci.taosync',
+            'data': _normalize_lf(
+                (luci_dir / 'root' / 'usr' / 'libexec' / 'rpcd' / 'luci.taosync').read_bytes()
+            ),
+            'mode': 0o755,
         },
         {
             'path': 'usr/share/luci/menu.d/luci-app-taosync.json',

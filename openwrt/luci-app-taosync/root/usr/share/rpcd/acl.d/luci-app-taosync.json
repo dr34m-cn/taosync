@@ -3,11 +3,18 @@
 		"description": "Grant UCI and service access for luci-app-taosync",
 		"read": {
 			"ubus": {
-				"service": [ "list" ]
+				"service": [ "list" ],
+				"luci.taosync": [ "getLogs" ]
 			},
 			"uci": [ "taosync" ]
 		},
 		"write": {
+			"file": {
+				"/etc/init.d/taosync": [ "exec" ]
+			},
+			"ubus": {
+				"luci.taosync": [ "resetPassword" ]
+			},
 			"uci": [ "taosync" ]
 		}
 	}

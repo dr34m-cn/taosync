@@ -1,0 +1,206 @@
+#!/bin/sh
+
+. /usr/share/libubox/jshn.sh
+
+get_data_dir() {
+	local d
+	d="$(uci -q get taosync.main.data_dir 2>/dev/null || true)"
+	[ -n "$d" ] || d="/etc/taosync"
+	printf '%s' "$d"
+}
+
+is_safe_log_name() {
+	case "$1" in
+		''|*/*|*..*) return 1 ;;
+		sys_[0-9]*.log)
+			case "$1" in
+				*[!0-9A-Za-z._-]*) return 1 ;;
+				*) return 0 ;;
+			esac
+			;;
+		*) return 1 ;;
+	esac
+}
+
+clamp_lines() {
+	local n="$1"
+	case "$n" in
+		''|*[!0-9]*) n=200 ;;
+	esac
+	[ "$n" -lt 10 ] && n=10
+	[ "$n" -gt 500 ] && n=500
+	printf '%s' "$n"
+}
+
+tail_bounded() {
+	local lines="$1"
+	tail -n "$lines" 2>/dev/null | awk -v maxb=48000 '
+		{
+			if (length($0) > maxb) {
+				$0 = substr($0, 1, maxb)
+			}
+			a[NR] = $0
+			len[NR] = length($0) + 1
+		}
+		END {
+			total = 0
+			start = NR + 1
+			for (i = NR; i >= 1; i--) {
+				if (total + len[i] > maxb && i < NR) break
+				total += len[i]
+				start = i
+			}
+			for (i = start; i <= NR; i++) print a[i]
+		}
+	'
+}
+
+list_log_files() {
+	local log_dir="$1"
+	[ -d "$log_dir" ] || return 0
+	for path in "$log_dir"/sys_*.log; do
+		[ -f "$path" ] && [ ! -L "$path" ] || continue
+		local base="${path##*/}"
+		if is_safe_log_name "$base"; then
+			printf '%s\n' "$base"
+		fi
+	done | sort -r
+}
+
+is_service_running() {
+	if ubus call service list '{"name":"taosync"}' 2>/dev/null | grep -q '"running": true'; then
+		return 0
+	fi
+	if command -v pidof >/dev/null 2>&1 && pidof taoSync >/dev/null 2>&1; then
+		return 0
+	fi
+	return 1
+}
+
+handle_get_logs() {
+	local input source req_file req_lines lines data_dir log_dir files_list first_file selected_file target_path content f
+	input="$(cat)"
+	source="file"
+	req_file=""
+	req_lines="200"
+	if [ -n "$input" ]; then
+		json_load "$input" >/dev/null 2>&1 || true
+		json_get_var source source
+		json_get_var req_file file
+		json_get_var req_lines lines
+	fi
+	[ "$source" = "syslog" ] || source="file"
+	lines="$(clamp_lines "$req_lines")"
+	data_dir="$(get_data_dir)"
+	log_dir="${data_dir%/}/log"
+	files_list="$(list_log_files "$log_dir")"
+	first_file="$(printf '%s\n' "$files_list" | head -n 1)"
+
+	selected_file=""
+	target_path=""
+	content=""
+
+	if [ "$source" = "syslog" ]; then
+		target_path="logread"
+		if command -v logread >/dev/null 2>&1; then
+			content="$(logread 2>/dev/null | grep -i taosync | tail_bounded "$lines")"
+		fi
+	else
+		if is_safe_log_name "$req_file" && [ -f "$log_dir/$req_file" ] && [ ! -L "$log_dir/$req_file" ]; then
+			selected_file="$req_file"
+		elif [ -n "$first_file" ] && [ -f "$log_dir/$first_file" ] && [ ! -L "$log_dir/$first_file" ]; then
+			selected_file="$first_file"
+		fi
+		if [ -n "$selected_file" ]; then
+			target_path="$log_dir/$selected_file"
+			content="$(tail_bounded "$lines" < "$target_path")"
+		else
+			target_path="$log_dir"
+		fi
+	fi
+
+	json_init
+	json_add_boolean ok 1
+	json_add_string source "$source"
+	json_add_string dataDir "$data_dir"
+	json_add_string logDir "$log_dir"
+	json_add_string file "$selected_file"
+	json_add_string path "$target_path"
+	json_add_int lines "$lines"
+	json_add_array files
+	for f in $files_list; do
+		json_add_string "" "$f"
+	done
+	json_close_array
+	json_add_string content "$content"
+	json_dump
+}
+
+handle_reset_password() {
+	local input new_password data_dir result rc
+	input="$(cat)"
+	new_password=""
+	if [ -n "$input" ]; then
+		json_load "$input" >/dev/null 2>&1 || true
+		json_get_var new_password password
+	fi
+	data_dir="$(get_data_dir)"
+
+	if [ ! -x /usr/bin/taosync ]; then
+		json_init
+		json_add_boolean ok 0
+		json_add_string code "binary_missing"
+		json_add_string error "TaoSync binary not found at /usr/bin/taosync."
+		json_dump
+		return 0
+	fi
+
+	result="$(printf '%s' "$new_password" | \
+		TAO_DATA_DIR="$data_dir" \
+		TAO_RUNTIME="openwrt" \
+		TAO_NO_SUPERVISOR="1" \
+		/usr/bin/taosync --reset-password --password-stdin 2>/dev/null)"
+	rc=$?
+
+	if [ "$rc" -eq 0 ]; then
+		if [ "$(uci -q get taosync.main.enabled 2>/dev/null)" = "1" ] && is_service_running; then
+			if [ -x /etc/init.d/taosync ]; then
+				/etc/init.d/taosync restart >/dev/null 2>&1 </dev/null || true
+			fi
+		fi
+		printf '%s\n' "$result"
+		return 0
+	fi
+
+	case "$result" in
+		\{*)
+			printf '%s\n' "$result"
+			;;
+		*)
+			json_init
+			json_add_boolean ok 0
+			json_add_string code "reset_failed"
+			json_add_string error "Failed to reset administrator password."
+			json_dump
+			;;
+	esac
+}
+
+case "$1" in
+	list)
+		printf '%s\n' '{"getLogs":{"source":"str","file":"str","lines":200},"resetPassword":{"password":"str"}}'
+		;;
+	call)
+		case "$2" in
+			getLogs)
+				handle_get_logs
+				;;
+			resetPassword)
+				handle_reset_password
+				;;
+			*)
+				printf '%s\n' '{"ok":false,"code":"unknown_method","error":"Unknown method"}'
+				;;
+		esac
+		;;
+esac

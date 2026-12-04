@@ -13,10 +13,16 @@ msgstr ""
 msgid "Open Web Interface"
 msgstr ""
 
+msgid "Reset Admin Password"
+msgstr ""
+
 msgid "Multi-cloud and local file synchronization service with built-in WebUI."
 msgstr ""
 
 msgid "Settings"
+msgstr ""
+
+msgid "Logs"
 msgstr ""
 
 msgid "Basic Settings"
@@ -80,4 +86,100 @@ msgid "Timezone"
 msgstr ""
 
 msgid "IANA timezone name used for scheduled jobs and logs (default: Asia/Shanghai)."
+msgstr ""
+
+msgid "Reset the primary administrator password. Leave blank to generate a random password. Existing login sessions will be invalidated and a running service will restart automatically."
+msgstr ""
+
+msgid "Leave blank to generate a random password"
+msgstr ""
+
+msgid "Show"
+msgstr ""
+
+msgid "Hide"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Confirm Reset"
+msgstr ""
+
+msgid "Resetting..."
+msgstr ""
+
+msgid "Administrator password has been reset."
+msgstr ""
+
+msgid "Username"
+msgstr ""
+
+msgid "New Password"
+msgstr ""
+
+msgid "Copy Password"
+msgstr ""
+
+msgid "Copied"
+msgstr ""
+
+msgid "Copy failed, please copy manually."
+msgstr ""
+
+msgid "Save this password now. It will not be shown again after closing this dialog."
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "TaoSync database has not been initialized yet. Enable and start TaoSync first."
+msgstr ""
+
+msgid "Invalid password format. Use 1 to 128 printable characters without control characters."
+msgstr ""
+
+msgid "TaoSync executable not found."
+msgstr ""
+
+msgid "Failed to reset administrator password."
+msgstr ""
+
+msgid "View TaoSync application logs in the configured data directory or system service logs."
+msgstr ""
+
+msgid "Log Source"
+msgstr ""
+
+msgid "Application Log (Data Directory)"
+msgstr ""
+
+msgid "System Log (logread)"
+msgstr ""
+
+msgid "Log File"
+msgstr ""
+
+msgid "No log files found"
+msgstr ""
+
+msgid "Lines"
+msgstr ""
+
+msgid "Auto Refresh"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "Copy Logs"
+msgstr ""
+
+msgid "Current Log Path"
+msgstr ""
+
+msgid "No log entries available."
+msgstr ""
+
+msgid "Failed to load logs."
 msgstr ""

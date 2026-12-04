@@ -1,6 +1,8 @@
 import asyncio
+import json
 import logging
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -11,6 +13,75 @@ def _env_flag(name):
     return (os.getenv(name) or '').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
+def _reset_password_cli(args):
+    from common import dataPaths, locales
+    from service.system import userService
+
+    def _emit(payload, code):
+        print(json.dumps(payload, ensure_ascii=True))
+        return code
+
+    db_path = dataPaths.data_path('taoSync.db')
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return _emit({
+            'ok': False,
+            'code': 'db_not_found',
+            'error': 'TaoSync database not found.',
+        }, 1)
+
+    custom_password = None
+    if '--password-stdin' in args:
+        raw_input = sys.stdin.read()
+        trimmed_eol = raw_input.rstrip('\r\n')
+        if trimmed_eol.strip():
+            custom_password = trimmed_eol
+
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=30)
+        try:
+            cur = conn.cursor()
+            has_users = cur.execute(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='user_list'"
+            ).fetchone()[0]
+            if not has_users or cur.execute("SELECT count(*) FROM user_list").fetchone()[0] == 0:
+                return _emit({
+                    'ok': False,
+                    'code': 'db_not_found',
+                    'error': 'TaoSync database is not initialized yet.',
+                }, 1)
+        finally:
+            conn.close()
+    except Exception as exc:
+        return _emit({
+            'ok': False,
+            'code': 'reset_failed',
+            'error': str(exc),
+        }, 1)
+
+    try:
+        locales.initLang()
+        result = userService.resetPrimaryPasswd(custom_password)
+    except ValueError as exc:
+        return _emit({
+            'ok': False,
+            'code': 'invalid_password',
+            'error': str(exc),
+        }, 1)
+    except Exception as exc:
+        return _emit({
+            'ok': False,
+            'code': 'reset_failed',
+            'error': str(exc),
+        }, 1)
+
+    return _emit({
+        'ok': True,
+        'userName': result['userName'],
+        'password': result['passwd'],
+        'generated': custom_password is None,
+    }, 0)
+
+
 def _handle_cli_flags(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
     if '--version' in args:
@@ -18,6 +89,8 @@ def _handle_cli_flags(argv=None):
         target = programUpdate.platform_target()
         print(f'taoSync {version} ({target})')
         return 0
+    if '--reset-password' in args:
+        return _reset_password_cli(args)
     if '--check-runtime' in args:
         from zoneinfo import ZoneInfo
         import apscheduler  # noqa: F401

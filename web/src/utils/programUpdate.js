@@ -299,9 +299,36 @@ export function formatByteSize(bytes) {
   return unit === 0 ? `${Math.round(scaled)} B` : `${scaled.toFixed(scaled >= 100 ? 0 : 1)} ${units[unit]}`;
 }
 
-export function buildOpenWrtUpdateGuide({ target = '', currentVersion = '', latestVersion = '' } = {}) {
+export const OPENWRT_FEED_MIRRORS = [
+  {
+    id: 'esa',
+    baseUrl: 'https://tao-release.dr34m.cn/taosync-release/openwrt',
+  },
+  {
+    id: 'r2',
+    baseUrl: 'https://cdn.20240303.xyz/taosync-release/openwrt',
+  },
+];
+
+export function resolveDefaultOpenWrtChannel(currentVersion = '') {
+  const parsed = parseVersion(currentVersion);
+  return parsed && !parsed.isStable ? 'dev' : 'stable';
+}
+
+export function buildOpenWrtUpdateGuide({
+  target = '',
+  currentVersion = '',
+  latestVersion = '',
+  channel = '',
+  mirror = 'esa',
+} = {}) {
   const normalizedTarget = String(target || '').trim();
   const safeTarget = normalizedTarget.startsWith('openwrt-') ? normalizedTarget : 'openwrt-amd64';
+  const arch = safeTarget.slice('openwrt-'.length) || 'amd64';
+  const safeChannel = channel === 'dev'
+    ? 'dev'
+    : (channel === 'stable' ? 'stable' : resolveDefaultOpenWrtChannel(currentVersion));
+  const mirrorEntry = OPENWRT_FEED_MIRRORS.find(item => item.id === mirror) || OPENWRT_FEED_MIRRORS[0];
   const latest = String(latestVersion || '').trim();
   const current = String(currentVersion || '').trim();
   const version = latest || current || 'latest';
@@ -312,6 +339,17 @@ export function buildOpenWrtUpdateGuide({ target = '', currentVersion = '', late
   const cnbReleasesUrl = latest
     ? `https://cnb.cool/dr34m/taosync/-/releases/tag/${encodeURIComponent(latest)}`
     : 'https://cnb.cool/dr34m/taosync/-/releases';
+  const feedUrl = `${mirrorEntry.baseUrl}/${safeChannel}/${arch}`;
+  const publicKeyUrl = `${mirrorEntry.baseUrl}/taosync.pub`;
+  const feedLine = `src/gz taosync ${feedUrl}`;
+  const feedSetupCommand = [
+    "sed -i '/^src\\/gz taosync /d' /etc/opkg/customfeeds.conf",
+    `echo '${feedLine}' >> /etc/opkg/customfeeds.conf`,
+  ].join('\n');
+  const feedUpgradeCommand = [
+    'opkg update',
+    'opkg upgrade taosync luci-app-taosync luci-i18n-taosync-zh-cn',
+  ].join('\n');
   const opkgCommand = [
     `tar -xzf ${archiveName}`,
     'opkg install ./taosync_*.ipk ./luci-app-taosync_*.ipk ./luci-i18n-taosync-zh-cn_*.ipk',
@@ -319,8 +357,16 @@ export function buildOpenWrtUpdateGuide({ target = '', currentVersion = '', late
   ].join('\n');
   return {
     target: safeTarget,
+    arch,
+    channel: safeChannel,
+    mirror: mirrorEntry.id,
     version,
     archiveName,
+    feedUrl,
+    publicKeyUrl,
+    feedLine,
+    feedSetupCommand,
+    feedUpgradeCommand,
     githubReleasesUrl,
     cnbReleasesUrl,
     opkgCommand,
