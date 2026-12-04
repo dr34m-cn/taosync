@@ -856,6 +856,11 @@ programUpdate:
   openwrtNotice: Running on OpenWrt. In-app online and manual updates are disabled; please upgrade via OpenWrt packages.
   openwrtTitle: How to update on OpenWrt
   checkNow: Check for updates
+  checkResultUpdateAvailable: "New version available: {latest}"
+  checkAlertUpdateAvailable: "New version available: {latest} (current: {current}). Follow the steps below to upgrade."
+  checkResultUpToDate: "You are already on the latest version ({current})."
+  checkResultAhead: "Current version ({current}) is up to date; latest stable release is {latest}."
+  checkResultFailed: "Failed to check for updates. Please check your network and try again."
   openwrtChannelLabel: Release channel
   openwrtMirrorLabel: Feed mirror
   openwrtMirrorEsa: Alibaba Cloud ESA (China)

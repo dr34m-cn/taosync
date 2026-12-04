@@ -113,11 +113,12 @@ export const useUpdateNoticeStore = defineStore('updateNotice', {
             if (this.hasUpdate && !this.updateInfo) {
               await this.ensureUpdateInfo();
             }
+            return this.checkResult;
           }
-          return this.checkResult;
+          return force ? null : this.checkResult;
         } catch {
-          // Ignore offline, unauthorized, or aborted checks.
-          return this.checkResult;
+          // Ignore offline, unauthorized, or aborted checks during passive startup.
+          return force ? null : this.checkResult;
         } finally {
           this.checking = false;
           inFlightCheckPromise = null;

@@ -4,6 +4,7 @@ import { getSettings, updateSettings } from "@/api/settings";
 import { parseTime } from "@/utils/utils";
 import { useAppStore } from "@/store/useAppStore";
 import { useUpdateNoticeStore } from "@/store/useUpdateNoticeStore";
+import { resolveUpdateCheckFeedback } from "@/utils/programUpdate";
 import { ElMessage } from "element-plus";
 import { Check, Link, Operation, QuestionFilled, Refresh, User } from "@element-plus/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -22,6 +23,7 @@ const ready = ref(false);
 const programUpdateReady = ref(false);
 const highlightProgramUpdate = ref(false);
 const dismissedUpdateVersion = ref('');
+const manualCheckFeedback = ref(null);
 let highlightTimer = null;
 let focusClearTimer = null;
 const numericFields = ["task_save", "timeout", "source_full_scan_days"];
@@ -68,7 +70,29 @@ const dismissUpdateNotice = () => {
   dismissedUpdateVersion.value = updateNotice.value?.latestVersion || '';
 };
 
-const checkUpdate = () => updateNoticeStore.checkUpdate({ force: true });
+const checkUpdate = async () => {
+  const result = await updateNoticeStore.checkUpdate({ force: true });
+  const feedback = resolveUpdateCheckFeedback(result, updateNoticeStore.updateInfo?.version || result?.currentVersion);
+  manualCheckFeedback.value = feedback;
+  if (feedback.status === 'update_available') {
+    dismissedUpdateVersion.value = '';
+    ElMessage.warning(t('programUpdate.checkResultUpdateAvailable', {
+      latest: feedback.latestVersion,
+    }));
+  } else if (feedback.status === 'up_to_date') {
+    ElMessage.success(t('programUpdate.checkResultUpToDate', {
+      current: feedback.currentVersion || feedback.latestVersion,
+    }));
+  } else if (feedback.status === 'ahead') {
+    ElMessage.success(t('programUpdate.checkResultAhead', {
+      current: feedback.currentVersion,
+      latest: feedback.latestVersion,
+    }));
+  } else {
+    ElMessage.error(t('programUpdate.checkResultFailed'));
+  }
+  return result;
+};
 
 const triggerProgramUpdateHighlight = () => {
   highlightProgramUpdate.value = false;
@@ -223,6 +247,7 @@ onBeforeUnmount(() => {
       :class="{ 'is-highlighted': highlightProgramUpdate }"
       :update-check="updateNoticeStore.checkResult"
       :checking-update="updateNoticeStore.checking"
+      :check-feedback="manualCheckFeedback"
       @update-check="applyUpdateCheck"
       @check-update="checkUpdate"
       @ready="handleProgramUpdateReady"

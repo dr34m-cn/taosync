@@ -24,6 +24,7 @@ import {
   resolveDefaultOpenWrtChannel,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
+  resolveUpdateCheckFeedback,
   saveIgnoredUpdateVersion,
   shouldShowUpdateNotice,
 } from '../src/utils/programUpdate.js';
@@ -389,4 +390,27 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   assert.equal(fallback.mirror, 'esa');
   assert.equal(fallback.archiveName, 'taoSync-v0.5.4-openwrt-amd64.tar.gz');
   assert.equal(fallback.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/latest');
+});
+
+test('resolveUpdateCheckFeedback classifies newer release, up-to-date, ahead dev build, and failed checks', () => {
+  assert.deepEqual(
+    resolveUpdateCheckFeedback({ currentVersion: 'v0.5.4', latestVersion: 'v0.5.5', hasUpdate: true, checked: true }),
+    { status: 'update_available', currentVersion: 'v0.5.4', latestVersion: 'v0.5.5' },
+  );
+  assert.deepEqual(
+    resolveUpdateCheckFeedback({ currentVersion: 'v0.5.5', latestVersion: 'v0.5.5', hasUpdate: false, checked: true }),
+    { status: 'up_to_date', currentVersion: 'v0.5.5', latestVersion: 'v0.5.5' },
+  );
+  assert.deepEqual(
+    resolveUpdateCheckFeedback({ currentVersion: 'v0.5.5-dev-test-build4', latestVersion: 'v0.5.4', hasUpdate: false, checked: true }),
+    { status: 'ahead', currentVersion: 'v0.5.5-dev-test-build4', latestVersion: 'v0.5.4' },
+  );
+  assert.deepEqual(
+    resolveUpdateCheckFeedback({ currentVersion: 'v0.5.4', latestVersion: null, hasUpdate: false, checked: false }),
+    { status: 'error', currentVersion: 'v0.5.4', latestVersion: null },
+  );
+  assert.deepEqual(
+    resolveUpdateCheckFeedback(null, 'v0.5.4'),
+    { status: 'error', currentVersion: 'v0.5.4', latestVersion: null },
+  );
 });

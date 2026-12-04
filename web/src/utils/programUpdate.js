@@ -188,6 +188,38 @@ export function resolveCurrentVersionStatus(currentVersion = '', updateCheck = n
   };
 }
 
+export function resolveUpdateCheckFeedback(updateCheck = null, currentVersion = '') {
+  const current = String(currentVersion || updateCheck?.currentVersion || '').trim();
+  const latest = String(updateCheck?.latestVersion || '').trim();
+  if (!updateCheck || !updateCheck.checked || !latest) {
+    return {
+      status: 'error',
+      currentVersion: current,
+      latestVersion: null,
+    };
+  }
+  if (updateCheck.hasUpdate || (current && isNewerVersion(latest, current))) {
+    return {
+      status: 'update_available',
+      currentVersion: current,
+      latestVersion: latest,
+    };
+  }
+  const cmp = current ? compareVersions(current, latest) : null;
+  if (cmp !== null && cmp > 0) {
+    return {
+      status: 'ahead',
+      currentVersion: current,
+      latestVersion: latest,
+    };
+  }
+  return {
+    status: 'up_to_date',
+    currentVersion: current || latest,
+    latestVersion: latest,
+  };
+}
+
 export function buildUpdateCheckFromReleases(releases, currentVersion = '') {
   if (!releases || typeof releases !== 'object') return null;
   const releaseCurrent = String(releases.currentVersion || '').trim();

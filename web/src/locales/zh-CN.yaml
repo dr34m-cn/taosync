@@ -856,6 +856,11 @@ programUpdate:
   openwrtNotice: 当前运行在 OpenWrt 环境中，已禁用程序内在线更新与手动更新，请通过 OpenWrt 软件包完成升级。
   openwrtTitle: OpenWrt 更新方式
   checkNow: 检查更新
+  checkResultUpdateAvailable: 发现新版本：{latest}
+  checkAlertUpdateAvailable: 发现新版本：{latest}（当前版本：{current}），请按下方步骤升级。
+  checkResultUpToDate: 当前已是最新版本（{current}）
+  checkResultAhead: 当前版本（{current}）已是最新，最新正式版为 {latest}
+  checkResultFailed: 检查更新失败，请检查网络连接后重试
   openwrtChannelLabel: 更新通道
   openwrtMirrorLabel: 软件源镜像
   openwrtMirrorEsa: 阿里云 ESA（国内）

@@ -32,6 +32,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  checkFeedback: {
+    type: Object,
+    default: null,
+  },
 });
 
 const emit = defineEmits(['update-check', 'check-update', 'ready']);
@@ -76,6 +80,56 @@ const openwrtGuide = computed(() => buildOpenWrtUpdateGuide({
   channel: openwrtChannel.value,
   mirror: openwrtMirror.value,
 }));
+const openwrtCheckAlert = computed(() => {
+  const feedback = props.checkFeedback;
+  if (feedback) {
+    if (feedback.status === 'update_available') {
+      return {
+        type: 'warning',
+        text: feedback.currentVersion
+          ? t('programUpdate.checkAlertUpdateAvailable', {
+              latest: feedback.latestVersion,
+              current: feedback.currentVersion,
+            })
+          : t('programUpdate.checkResultUpdateAvailable', { latest: feedback.latestVersion }),
+      };
+    }
+    if (feedback.status === 'up_to_date') {
+      return {
+        type: 'success',
+        text: t('programUpdate.checkResultUpToDate', {
+          current: feedback.currentVersion || feedback.latestVersion,
+        }),
+      };
+    }
+    if (feedback.status === 'ahead') {
+      return {
+        type: 'success',
+        text: t('programUpdate.checkResultAhead', {
+          current: feedback.currentVersion,
+          latest: feedback.latestVersion,
+        }),
+      };
+    }
+    return {
+      type: 'error',
+      text: t('programUpdate.checkResultFailed'),
+    };
+  }
+  if (props.updateCheck?.checked && props.updateCheck?.hasUpdate && props.updateCheck?.latestVersion) {
+    const current = info.value?.version || props.updateCheck.currentVersion || '';
+    return {
+      type: 'warning',
+      text: current
+        ? t('programUpdate.checkAlertUpdateAvailable', {
+            latest: props.updateCheck.latestVersion,
+            current,
+          })
+        : t('programUpdate.checkResultUpdateAvailable', { latest: props.updateCheck.latestVersion }),
+    };
+  }
+  return null;
+});
 
 watch(() => info.value?.version, (version) => {
   if (!openwrtChannelTouched.value && version) {
@@ -598,6 +652,15 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
             {{ t('programUpdate.checkNow') }}
           </el-button>
         </div>
+
+        <el-alert
+          v-if="openwrtCheckAlert"
+          :type="openwrtCheckAlert.type"
+          :closable="false"
+          show-icon
+          class="panel-alert"
+          :description="openwrtCheckAlert.text"
+        />
 
         <div class="openwrt-feed-controls">
           <div class="openwrt-control-item">
