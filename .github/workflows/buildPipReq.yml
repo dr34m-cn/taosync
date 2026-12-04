@@ -22,7 +22,7 @@ concurrency:
 jobs:
   build-docker:
     name: 构建 ${{ matrix.platform }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     env:
       PLATFORM_PAIR: ${{ matrix.platform_pair }}
     strategy:
@@ -31,18 +31,32 @@ jobs:
         include:
           - platform: linux/amd64
             platform_pair: linux-amd64
+            os: ubuntu-latest
+            use_qemu: false
           - platform: linux/arm64
             platform_pair: linux-arm64
+            os: ubuntu-24.04-arm
+            use_qemu: false
           - platform: linux/arm/v7
             platform_pair: linux-arm-v7
+            os: ubuntu-latest
+            use_qemu: true
           - platform: linux/386
             platform_pair: linux-386
+            os: ubuntu-latest
+            use_qemu: true
           - platform: linux/arm/v6
             platform_pair: linux-arm-v6
+            os: ubuntu-latest
+            use_qemu: true
           - platform: linux/s390x
             platform_pair: linux-s390x
+            os: ubuntu-latest
+            use_qemu: true
           - platform: linux/ppc64le
             platform_pair: linux-ppc64le
+            os: ubuntu-latest
+            use_qemu: true
 
     steps:
       - name: 检出仓库代码
@@ -88,6 +102,7 @@ jobs:
           fi
 
       - name: 设置QEMU
+        if: ${{ matrix.use_qemu }}
         uses: docker/setup-qemu-action@v3
         with:
           platforms: all

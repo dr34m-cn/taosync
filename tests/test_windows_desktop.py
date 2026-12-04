@@ -794,8 +794,11 @@ class WindowsDesktopUpdateAndBuildTest(unittest.TestCase):
             {'os': 'windows-latest', 'platform': 'amd64'},
             {'os': 'windows-11-arm', 'platform': 'arm64'},
         ]
-        # dev-test: single-arch Docker/Windows only, no Darwin
-        self.assertEqual(json.loads(branches['dev-test']['dockerPlatforms']), ['linux/amd64'])
+        # dev-test: native amd64 + arm64 Docker/StaticX, amd64 Windows, no Darwin
+        self.assertEqual(
+            json.loads(branches['dev-test']['dockerPlatforms']),
+            ['linux/amd64', 'linux/arm64'],
+        )
         self.assertEqual(branches['dev-test']['buildWindows'], 'true')
         self.assertEqual(
             json.loads(branches['dev-test']['windowsTargets']),
@@ -808,7 +811,10 @@ class WindowsDesktopUpdateAndBuildTest(unittest.TestCase):
             json.loads(branches['dev']['dockerPlatforms']),
             json.loads(branches['release']['dockerPlatforms']),
         )
-        self.assertGreater(len(json.loads(branches['dev']['dockerPlatforms'])), 1)
+        self.assertGreater(
+            len(json.loads(branches['dev']['dockerPlatforms'])),
+            len(json.loads(branches['dev-test']['dockerPlatforms'])),
+        )
         self.assertEqual(branches['dev']['buildWindows'], 'true')
         self.assertEqual(json.loads(branches['dev']['windowsTargets']), full_windows)
         self.assertEqual(branches['dev']['buildDarwin'], 'true')
@@ -825,6 +831,67 @@ class WindowsDesktopUpdateAndBuildTest(unittest.TestCase):
 
         release_job = doc['jobs']['create-release']
         self.assertIn("!contains(needs.get-version.outputs.VERSION, 'dev')", release_job['if'])
+
+    def test_arm64_native_runner_wiring_for_docker_staticx_and_pipreq(self):
+        root = Path(__file__).resolve().parents[1]
+        build_doc = yaml.safe_load((root / '.github' / 'workflows' / 'build.yml').read_text(encoding='utf-8'))
+        build_jobs = build_doc['jobs']
+        get_ver = build_jobs['get-version']
+        self.assertIn('DOCKER_TARGETS', get_ver['outputs'])
+        self.assertIn('STATICX_TARGETS', get_ver['outputs'])
+        get_ver_run = get_ver['steps'][1]['run']
+
+        self.assertIn('"linux/amd64": {os:"ubuntu-latest", use_qemu:false}', get_ver_run)
+        self.assertIn('"linux/arm64": {os:"ubuntu-24.04-arm", use_qemu:false}', get_ver_run)
+        self.assertIn('{os:"ubuntu-latest", use_qemu:true}', get_ver_run)
+        self.assertIn(
+            '{platform:"amd64", target_arch:"amd64",  cache_platform:"linux-amd64",  '
+            'lib_path:"/usr/lib/x86_64-linux-gnu",  os:"ubuntu-latest",    use_qemu:false}',
+            get_ver_run,
+        )
+        self.assertIn(
+            '{platform:"arm64", target_arch:"arm64",  cache_platform:"linux-arm64",  '
+            'lib_path:"/usr/lib/aarch64-linux-gnu", os:"ubuntu-24.04-arm", use_qemu:false}',
+            get_ver_run,
+        )
+        self.assertIn(
+            '{platform:"arm32", target_arch:"arm/v7", cache_platform:"linux-arm-v7", '
+            'lib_path:"/usr/lib/arm-linux-gnueabihf", os:"ubuntu-latest",  use_qemu:true}',
+            get_ver_run,
+        )
+
+        for job_name, output_name in (
+            ('build-docker', 'DOCKER_TARGETS'),
+            ('build-staticx', 'STATICX_TARGETS'),
+        ):
+            job = build_jobs[job_name]
+            self.assertEqual(job['runs-on'], '${{ matrix.os }}')
+            self.assertIn(output_name, job['strategy']['matrix']['include'])
+            qemu_steps = [
+                step for step in job['steps']
+                if str(step.get('uses', '')).startswith('docker/setup-qemu-action')
+            ]
+            self.assertEqual(len(qemu_steps), 1)
+            self.assertEqual(qemu_steps[0].get('if'), '${{ matrix.use_qemu }}')
+
+        pipreq_doc = yaml.safe_load((root / '.github' / 'workflows' / 'buildPipReq.yml').read_text(encoding='utf-8'))
+        pipreq_job = pipreq_doc['jobs']['build-docker']
+        self.assertEqual(pipreq_job['runs-on'], '${{ matrix.os }}')
+        qemu_steps = [
+            step for step in pipreq_job['steps']
+            if str(step.get('uses', '')).startswith('docker/setup-qemu-action')
+        ]
+        self.assertEqual(len(qemu_steps), 1)
+        self.assertEqual(qemu_steps[0].get('if'), '${{ matrix.use_qemu }}')
+
+        entries = {entry['platform']: entry for entry in pipreq_job['strategy']['matrix']['include']}
+        self.assertEqual(entries['linux/amd64']['os'], 'ubuntu-latest')
+        self.assertIs(entries['linux/amd64']['use_qemu'], False)
+        self.assertEqual(entries['linux/arm64']['os'], 'ubuntu-24.04-arm')
+        self.assertIs(entries['linux/arm64']['use_qemu'], False)
+        for emulated in ('linux/arm/v7', 'linux/386', 'linux/arm/v6', 'linux/s390x', 'linux/ppc64le'):
+            self.assertEqual(entries[emulated]['os'], 'ubuntu-latest')
+            self.assertIs(entries[emulated]['use_qemu'], True)
 
     def test_windows_arm64_cryptography_wheel_lock_and_build_checks(self):
         try:

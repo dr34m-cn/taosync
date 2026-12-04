@@ -23,7 +23,7 @@ jobs:
       TAG_LIST: ${{ steps.getVersion.outputs.TAG_LIST }}
       VERSION: ${{ steps.getVersion.outputs.VERSION }}
       VERSION_TAGS: ${{ steps.getVersion.outputs.VERSION_TAGS }}
-      DOCKER_PLATFORMS: ${{ steps.getVersion.outputs.DOCKER_PLATFORMS }}
+      DOCKER_TARGETS: ${{ steps.getVersion.outputs.DOCKER_TARGETS }}
       STATICX_TARGETS: ${{ steps.getVersion.outputs.STATICX_TARGETS }}
       OPENWRT_TARGETS: ${{ steps.getVersion.outputs.OPENWRT_TARGETS }}
       BUILD_WINDOWS: ${{ steps.getVersion.outputs.BUILD_WINDOWS }}
@@ -43,7 +43,7 @@ jobs:
           IFS=',' read -ra versionList <<< "$versions"
           cuVersion=$(printf '%s' "${versionList[0]}" | xargs)
           if [[ "$cuVersion" == *dev-test* ]]; then
-            dockerPlatforms='["linux/amd64"]'
+            dockerPlatforms='["linux/amd64","linux/arm64"]'
             openwrtTargets='[{"arch":"amd64","docker_platform":"linux/amd64","os":"ubuntu-latest","use_qemu":false},{"arch":"arm64","docker_platform":"linux/arm64","os":"ubuntu-24.04-arm","use_qemu":false}]'
             buildWindows='true'
             windowsTargets='[{"os":"windows-latest","platform":"amd64"}]'
@@ -61,15 +61,22 @@ jobs:
             windowsTargets='[{"os":"windows-latest","platform":"amd64"},{"os":"windows-11-arm","platform":"arm64"}]'
             buildDarwin='true'
           fi
-          echo "DOCKER_PLATFORMS=$dockerPlatforms" >> "$GITHUB_OUTPUT"
+          dockerTargets=$(jq -cn --argjson platforms "$dockerPlatforms" '
+            {
+              "linux/amd64": {os:"ubuntu-latest", use_qemu:false},
+              "linux/arm64": {os:"ubuntu-24.04-arm", use_qemu:false}
+            } as $native
+            | $platforms | map({platform: .} + ($native[.] // {os:"ubuntu-latest", use_qemu:true}))
+          ')
+          echo "DOCKER_TARGETS=$dockerTargets" >> "$GITHUB_OUTPUT"
           echo "OPENWRT_TARGETS=$openwrtTargets" >> "$GITHUB_OUTPUT"
           echo "BUILD_WINDOWS=$buildWindows" >> "$GITHUB_OUTPUT"
           echo "WINDOWS_TARGETS=$windowsTargets" >> "$GITHUB_OUTPUT"
           echo "BUILD_DARWIN=$buildDarwin" >> "$GITHUB_OUTPUT"
           staticxTargets=$(jq -cn --argjson platforms "$dockerPlatforms" '[
-            {platform:"amd64", target_arch:"amd64",  cache_platform:"linux-amd64",  lib_path:"/usr/lib/x86_64-linux-gnu"},
-            {platform:"arm64", target_arch:"arm64",  cache_platform:"linux-arm64",  lib_path:"/usr/lib/aarch64-linux-gnu"},
-            {platform:"arm32", target_arch:"arm/v7", cache_platform:"linux-arm-v7", lib_path:"/usr/lib/arm-linux-gnueabihf"}
+            {platform:"amd64", target_arch:"amd64",  cache_platform:"linux-amd64",  lib_path:"/usr/lib/x86_64-linux-gnu",  os:"ubuntu-latest",    use_qemu:false},
+            {platform:"arm64", target_arch:"arm64",  cache_platform:"linux-arm64",  lib_path:"/usr/lib/aarch64-linux-gnu", os:"ubuntu-24.04-arm", use_qemu:false},
+            {platform:"arm32", target_arch:"arm/v7", cache_platform:"linux-arm-v7", lib_path:"/usr/lib/arm-linux-gnueabihf", os:"ubuntu-latest",  use_qemu:true}
           ] | map(select(("linux/" + .target_arch) as $target | $platforms | index($target)))')
           echo "STATICX_TARGETS=$staticxTargets" >> "$GITHUB_OUTPUT"
           for version in "${versionList[@]}"; do
@@ -186,13 +193,13 @@ jobs:
 
   build-docker:
     name: 构建Docker与linux
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     needs: [ get-version, build-frontend ]
     env:
       VERSION: ${{ needs.get-version.outputs.VERSION }}
     strategy:
       matrix:
-        platform: ${{ fromJSON(needs.get-version.outputs.DOCKER_PLATFORMS) }}
+        include: ${{ fromJSON(needs.get-version.outputs.DOCKER_TARGETS) }}
 
     steps:
       - name: 替换平台名称中的斜杠为横杠
@@ -201,6 +208,7 @@ jobs:
           echo "PLATFORM_PAIR=${platform//\//-}" >> $GITHUB_ENV
 
       - name: 设置QEMU
+        if: ${{ matrix.use_qemu }}
         uses: docker/setup-qemu-action@v3
 
       - name: 设置Docker BuildX
@@ -505,7 +513,7 @@ jobs:
 
   build-staticx:
     name: 构建Linux StaticX
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     needs: [get-version, build-frontend]
     env:
       VERSION: ${{ needs.get-version.outputs.VERSION }}
@@ -567,6 +575,7 @@ jobs:
           path: web/dist
 
       - name: 设置QEMU
+        if: ${{ matrix.use_qemu }}
         uses: docker/setup-qemu-action@v3
         with:
           platforms: all
@@ -588,6 +597,8 @@ jobs:
             echo "Image pull attempt $attempt failed; retrying in ${delay}s..." >&2
             sleep "$delay"
           done
+
+          mkdir -p "dist/${{ matrix.platform }}" "build/${{ matrix.platform }}"
 
           docker run --rm --pull=never \
             --platform "linux/${T_ARCH}" \
@@ -657,6 +668,7 @@ jobs:
               staticx "/app/dist/${{ matrix.platform }}/${APP_NAME}" "/app/dist/${{ matrix.platform }}/${APP_NAME}_StaticX"
               mv -f "/app/dist/${{ matrix.platform }}/${APP_NAME}_StaticX" "/app/dist/${{ matrix.platform }}/${APP_NAME}"
               chmod 755 "/app/dist/${{ matrix.platform }}/${APP_NAME}"
+              chmod -R a+rX "/app/dist/${{ matrix.platform }}" /wheels
             '
 
       - name: 压缩StaticX产物
@@ -782,11 +794,12 @@ jobs:
     name: 构建Android
     runs-on: ubuntu-latest
     needs: [get-version, build-frontend]
+    permissions:
+      contents: read
+      packages: read
     env:
       VERSION: ${{ needs.get-version.outputs.VERSION }}
       BUILDOZER_SPEC: buildozer.spec
-      P4A_VERSION: 2024.01.21
-      CACHE_VERSION: v6
 
     steps:
       - name: 检出仓库代码
@@ -805,157 +818,65 @@ jobs:
           test -f front/index.html
           test -f locales/zh_CN.yaml
 
-      - name: 设置python环境
-        uses: actions/setup-python@v5
+      - name: 释放Runner磁盘空间
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+
+      - name: 计算Android基础镜像名
+        run: |
+          owner=$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          echo "ANDROID_BUILDER_IMAGE=ghcr.io/${owner}/taosync-android-builder:latest" >> "$GITHUB_ENV"
+
+      - name: 登录到GHCR
+        uses: docker/login-action@v3
         with:
-          python-version: '3.11'
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 安装系统依赖
+      - name: 拉取Android构建基础镜像
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends \
-            autoconf automake libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev \
-            libffi-dev libssl-dev libsqlite3-dev libbz2-dev libreadline-dev \
-            libportaudio2 libportaudiocpp0 \
-            libltdl-dev libtool-bin \
-            ccache git wget unzip zip \
-            openjdk-17-jdk build-essential
-          sudo ln -sf "$(which python3)" /usr/bin/python
-          echo "ACLOCAL_PATH=/usr/share/aclocal" >> "$GITHUB_ENV"
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if docker pull --platform linux/amd64 "${ANDROID_BUILDER_IMAGE}"; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::无法拉取 Android 基础镜像 ${ANDROID_BUILDER_IMAGE}，请确认 build-android-base 工作流已完成构建" >&2
+              exit 1
+            fi
+            delay=$((attempt * 15))
+            echo "Image pull attempt $attempt failed; retrying in ${delay}s..." >&2
+            sleep "$delay"
+          done
 
-      - name: 配置Java环境变量
-        run: |
-          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> "$GITHUB_ENV"
-          echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> "$GITHUB_PATH"
-
-      - name: 安装Buildozer与python-for-android
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install "buildozer==1.5.0" "python-for-android==${P4A_VERSION}" "Cython==0.29.34" virtualenv
-          python -c "import pythonforandroid; print('p4a version:', pythonforandroid.__version__)"
-
-      - name: 缓存Buildozer目录
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.buildozer
-            ~/.gradle
-          key: buildozer-${{ runner.os }}-${{ env.CACHE_VERSION }}-p4a${{ env.P4A_VERSION }}-py311-${{ hashFiles('buildozer.spec', 'requirements.txt') }}
-          restore-keys: |
-            buildozer-${{ runner.os }}-${{ env.CACHE_VERSION }}-p4a${{ env.P4A_VERSION }}-py311-
-
-      - name: 缓存p4a原生构建目录
-        uses: actions/cache@v4
-        with:
-          path: .buildozer/android/platform/build-arm64-v8a_armeabi-v7a
-          key: p4a-native-${{ runner.os }}-${{ env.CACHE_VERSION }}-p4a${{ env.P4A_VERSION }}-py311-${{ hashFiles('buildozer.spec', 'requirements.txt') }}
-          restore-keys: |
-            p4a-native-${{ runner.os }}-${{ env.CACHE_VERSION }}-p4a${{ env.P4A_VERSION }}-py311-
-
-      - name: 清理旧打包产物
-        run: |
-          rm -rf bin .python-for-android
-
-      - name: 切换Android入口
-        run: |
-          test -f "$BUILDOZER_SPEC"
-          test -f main_android.py
-          cp main_android.py main.py
-
-      - name: 注入Android版本号
-        run: |
-          ver_num="${VERSION#v}"
-          sed -i "s/^version = .*/version = $ver_num/" "$BUILDOZER_SPEC"
-          IFS='.' read -r major minor patch <<< "$ver_num"
-          major="${major%%[!0-9]*}"; major="${major:-0}"
-          minor="${minor%%[!0-9]*}"; minor="${minor:-0}"
-          patch="${patch%%[!0-9]*}"; patch="${patch:-0}"
-          numeric_version=$(( major*10000 + minor*100 + patch ))
-          # android.numeric_version 必须位于 [app] 段，buildozer 才会传 --numeric-version 给 p4a；
-          # 否则 p4a 会按 --version 拆分计算 versionCode，遇到 pre-release 后缀(如 3-pre-build0)
-          # 触发 int() 失败。先删除任意位置的旧行，再紧随 [app] 段的 version 行之后插入。
-          sed -i "/^android.numeric_version[[:space:]]*=/d" "$BUILDOZER_SPEC"
-          sed -i "/^version[[:space:]]*=/a android.numeric_version = $numeric_version" "$BUILDOZER_SPEC"
-          grep -E "^(version|android.numeric_version)" "$BUILDOZER_SPEC"
-
-      - name: 准备Android签名密钥
+      - name: 在预构建容器中编译Android Debug APK
         env:
           ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
-          # ubuntu-24.04 Runner 默认设置了 XDG_CONFIG_HOME=$HOME/.config；
-          # AGP 8.1.1 在未设置 ANDROID_USER_HOME 时会优先使用 $XDG_CONFIG_HOME/.android/debug.keystore，
-          # 从而忽略 $HOME/.android/debug.keystore 并重新生成临时随机密钥。
-          # 显式导出 ANDROID_USER_HOME 强制 AGP 读取固定 keystore。
-          android_user_home="$HOME/.android"
-          mkdir -p "$android_user_home"
-          echo "ANDROID_USER_HOME=$android_user_home" >> "$GITHUB_ENV"
-          keystore_path="$android_user_home/debug.keystore"
-          if [ -n "${ANDROID_DEBUG_KEYSTORE_BASE64:-}" ]; then
-            printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$keystore_path"
-            chmod 600 "$keystore_path"
-            LC_ALL=C keytool -certreq -keystore "$keystore_path" -alias androiddebugkey -storepass android -keypass android >/dev/null
-            expected_sha256=$(LC_ALL=C keytool -list -v -keystore "$keystore_path" -alias androiddebugkey -storepass android \
-              | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1)
-            if [ -z "$expected_sha256" ]; then
-              echo "::error::无法从 ANDROID_DEBUG_KEYSTORE_BASE64 读取 androiddebugkey 证书指纹"
-              exit 1
-            fi
-            echo "EXPECTED_APK_CERT_SHA256=$expected_sha256" >> "$GITHUB_ENV"
-            echo "已载入固定 Android Debug 签名密钥: $keystore_path (SHA256: $expected_sha256)"
-          elif [[ "$VERSION" != *dev* ]]; then
-            echo "::error::缺少 ANDROID_DEBUG_KEYSTORE_BASE64 Secret，正式/预发布版本禁止使用临时随机密钥签名"
-            exit 1
-          else
-            echo "::warning::未配置 ANDROID_DEBUG_KEYSTORE_BASE64，dev 构建将使用临时随机 debug.keystore，无法覆盖升级已安装版本"
-          fi
+          out_dir="${RUNNER_TEMP}/android-out"
+          rm -rf "$out_dir"
+          mkdir -p "$out_dir"
+          chmod 777 "$out_dir"
 
-      - name: 编译Android Debug APK
-        run: PYTHONWARNINGS="ignore:Unable to find acceptable character detection:UserWarning" buildozer -v android debug
+          docker run --rm --pull=never \
+            --platform linux/amd64 \
+            -v "$(pwd):/src:ro" \
+            -v "${out_dir}:/out" \
+            -e APP_NAME="${APP_NAME}" \
+            -e VERSION="${VERSION}" \
+            -e BUILDOZER_SPEC="${BUILDOZER_SPEC}" \
+            -e ANDROID_DEBUG_KEYSTORE_BASE64 \
+            "${ANDROID_BUILDER_IMAGE}" \
+            bash /src/scripts/build-android-apk.sh
 
-      - name: 整理Android产物
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          apk_path=$(find bin -maxdepth 1 -name '*.apk' -print -quit)
-          if [ -z "$apk_path" ]; then
-            echo "::error::未找到编译产物 APK"
-            exit 1
-          fi
-          python - "$apk_path" <<'PY'
-          import sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as zf:
-              found = any(
-                  b'Lcom/github/taosync/ApkInstaller;' in zf.read(name)
-                  for name in zf.namelist()
-                  if name.startswith('classes') and name.endswith('.dex')
-              )
-          if not found:
-              sys.exit('ApkInstaller class missing from APK DEX')
-          PY
-          actual_sha256=$(LC_ALL=C keytool -printcert -jarfile "$apk_path" \
-            | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1)
-          echo "APK 签名证书 SHA256: ${actual_sha256:-unknown}"
-          if [ -n "${EXPECTED_APK_CERT_SHA256:-}" ]; then
-            if [ -z "$actual_sha256" ] || [ "$actual_sha256" != "$EXPECTED_APK_CERT_SHA256" ]; then
-              echo "ANDROID_USER_HOME=${ANDROID_USER_HOME:-} XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-}"
-              find "$HOME" -maxdepth 3 -name 'debug.keystore' 2>/dev/null || true
-              echo "::error::APK 签名证书指纹 (${actual_sha256:-empty}) 与固定密钥 ($EXPECTED_APK_CERT_SHA256) 不一致"
-              exit 1
-            fi
-          fi
-          cp "$apk_path" "dist/${APP_NAME}-${VERSION}-android-debug.apk"
-
-      - name: 清理Android签名密钥
-        if: always()
-        run: rm -f "$HOME/.android/debug.keystore" "${XDG_CONFIG_HOME:-$HOME/.config}/.android/debug.keystore"
+          test -f "${out_dir}/${APP_NAME}-${VERSION}-android-debug.apk"
 
       - name: 上传artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-android
-          path: dist/*.apk
+          path: ${{ runner.temp }}/android-out/*.apk
           if-no-files-found: error
           retention-days: 1
           compression-level: 0

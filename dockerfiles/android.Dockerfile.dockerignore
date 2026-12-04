@@ -1,0 +1,7 @@
+**
+!buildozer.spec
+!logo.png
+!logo_foreground.png
+!logo_background.png
+!android_src/
+!android_src/**

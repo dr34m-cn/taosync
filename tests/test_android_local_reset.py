@@ -606,6 +606,81 @@ class AndroidDataPersistenceTest(unittest.TestCase):
         self.assertIn('/svr/settings/update/online/install', service_main_source)
         self.assertIn('/svr/settings/update/online/package', service_main_source)
 
+    def test_android_builder_ghcr_dockerfile_workflow_and_script(self):
+        import re
+        import yaml
+
+        parser = configparser.RawConfigParser()
+        parser.read(ROOT / 'buildozer.spec', encoding='utf-8')
+        p4a_branch = parser.get('app', 'p4a.branch').strip().lstrip('v')
+
+        dockerfile_path = ROOT / 'dockerfiles' / 'android.Dockerfile'
+        dockerignore_path = ROOT / 'dockerfiles' / 'android.Dockerfile.dockerignore'
+        script_path = ROOT / 'scripts' / 'build-android-apk.sh'
+        base_wf_path = ROOT / '.github' / 'workflows' / 'buildAndroidBase.yml'
+        build_wf_path = ROOT / '.github' / 'workflows' / 'build.yml'
+
+        for path in (dockerfile_path, dockerignore_path, script_path, base_wf_path):
+            self.assertTrue(path.is_file(), f'Missing {path}')
+            self.assertNotIn(b'\r\n', path.read_bytes(), f'Expected LF line endings in {path}')
+
+        dockerfile = dockerfile_path.read_text(encoding='utf-8')
+        match = re.search(r'^ARG\s+P4A_VERSION=(\S+)', dockerfile, re.MULTILINE)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), p4a_branch)
+        self.assertIn('org.opencontainers.image.source="https://github.com/dr34m-cn/taosync"', dockerfile)
+        self.assertIn('USER builder', dockerfile)
+        self.assertIn('WORKDIR /home/builder/app', dockerfile)
+        self.assertIn('buildozer -v android debug', dockerfile)
+        self.assertIn('./gradlew --stop', dockerfile)
+        self.assertIn('/home/builder/.android/debug.keystore*', dockerfile)
+        self.assertIn('.buildozer/state.db', dockerfile)
+        self.assertIn('dists/*/src/main/java/com/github/taosync', dockerfile)
+
+        dockerignore = dockerignore_path.read_text(encoding='utf-8')
+        for required in ('!buildozer.spec', '!logo.png', '!logo_foreground.png', '!logo_background.png', '!android_src/**'):
+            self.assertIn(required, dockerignore)
+
+        script = script_path.read_text(encoding='utf-8')
+        self.assertIn("--exclude='.buildozer/'", script)
+        self.assertIn('trap cleanup EXIT', script)
+        self.assertIn('export ANDROID_USER_HOME="/home/builder/.android"', script)
+        self.assertIn('unset XDG_CONFIG_HOME', script)
+        self.assertIn('Lcom/github/taosync/ApkInstaller;', script)
+        self.assertIn('keytool -printcert -jarfile', script)
+
+        base_wf = yaml.safe_load(base_wf_path.read_text(encoding='utf-8'))
+        base_on = base_wf.get('on', base_wf.get(True))
+        self.assertIn('workflow_dispatch', base_on)
+        self.assertIn('buildozer.spec', base_on['push']['paths'])
+        self.assertIn('dockerfiles/android.Dockerfile', base_on['push']['paths'])
+        base_job = base_wf['jobs']['build-android-base']
+        self.assertEqual(base_job['permissions']['packages'], 'write')
+        login_steps = [s for s in base_job['steps'] if str(s.get('uses', '')).startswith('docker/login-action')]
+        self.assertEqual(len(login_steps), 1)
+        self.assertEqual(login_steps[0]['with']['registry'], 'ghcr.io')
+        push_steps = [s for s in base_job['steps'] if str(s.get('uses', '')).startswith('docker/build-push-action')]
+        self.assertEqual(len(push_steps), 1)
+        self.assertEqual(push_steps[0]['with']['file'], 'dockerfiles/android.Dockerfile')
+        self.assertEqual(push_steps[0]['with']['platforms'], 'linux/amd64')
+        self.assertTrue(push_steps[0]['with']['push'])
+
+        build_wf = yaml.safe_load(build_wf_path.read_text(encoding='utf-8'))
+        android_job = build_wf['jobs']['build-android']
+        self.assertEqual(android_job['runs-on'], 'ubuntu-latest')
+        self.assertEqual(android_job['permissions']['packages'], 'read')
+        self.assertFalse(
+            any(str(s.get('uses', '')).startswith('actions/cache') for s in android_job['steps']),
+            'build-android should rely on prebuilt GHCR image instead of actions/cache',
+        )
+        android_runs = '\n'.join(s.get('run', '') for s in android_job['steps'])
+        self.assertIn('taosync-android-builder:latest', android_runs)
+        self.assertIn('bash /src/scripts/build-android-apk.sh', android_runs)
+        self.assertIn('-v "$(pwd):/src:ro"', android_runs)
+        upload_steps = [s for s in android_job['steps'] if str(s.get('uses', '')).startswith('actions/upload-artifact')]
+        self.assertEqual(len(upload_steps), 1)
+        self.assertEqual(upload_steps[0]['with']['name'], 'dist-android')
+
 
 if __name__ == '__main__':
     unittest.main()
