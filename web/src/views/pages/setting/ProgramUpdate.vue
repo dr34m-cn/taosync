@@ -19,6 +19,7 @@ import {
   resolveCurrentVersionStatus,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
+  resolveOpenWrtCheckAlert,
   resolveSelectedVersionEntry,
 } from '@/utils/programUpdate';
 
@@ -79,54 +80,12 @@ const openwrtGuide = computed(() => buildOpenWrtUpdateGuide({
   mirror: openwrtMirror.value,
 }));
 const openwrtCheckAlert = computed(() => {
-  const feedback = props.checkFeedback;
-  if (feedback) {
-    if (feedback.status === 'update_available') {
-      return {
-        type: 'warning',
-        text: feedback.currentVersion
-          ? t('programUpdate.checkAlertUpdateAvailable', {
-              latest: feedback.latestVersion,
-              current: feedback.currentVersion,
-            })
-          : t('programUpdate.checkResultUpdateAvailable', { latest: feedback.latestVersion }),
-      };
-    }
-    if (feedback.status === 'up_to_date') {
-      return {
-        type: 'success',
-        text: t('programUpdate.checkResultUpToDate', {
-          current: feedback.currentVersion || feedback.latestVersion,
-        }),
-      };
-    }
-    if (feedback.status === 'ahead') {
-      return {
-        type: 'success',
-        text: t('programUpdate.checkResultAhead', {
-          current: feedback.currentVersion,
-          latest: feedback.latestVersion,
-        }),
-      };
-    }
-    return {
-      type: 'error',
-      text: t('programUpdate.checkResultFailed'),
-    };
-  }
-  if (props.updateCheck?.checked && props.updateCheck?.hasUpdate && props.updateCheck?.latestVersion) {
-    const current = info.value?.version || props.updateCheck.currentVersion || '';
-    return {
-      type: 'warning',
-      text: current
-        ? t('programUpdate.checkAlertUpdateAvailable', {
-            latest: props.updateCheck.latestVersion,
-            current,
-          })
-        : t('programUpdate.checkResultUpdateAvailable', { latest: props.updateCheck.latestVersion }),
-    };
-  }
-  return null;
+  const alert = resolveOpenWrtCheckAlert(props.checkFeedback, props.updateCheck, info.value?.version);
+  if (!alert) return null;
+  return {
+    type: alert.type,
+    text: t(alert.key, alert.params),
+  };
 });
 
 const versionOptions = computed(() => buildVersionOptions(releases.value, info.value?.version, { includeDev: includeDev.value }));
@@ -406,7 +365,7 @@ async function load() {
         }
       } catch { /* Online update status is optional during initial load. */ }
     } else {
-      emit('check-update');
+      emit('check-update', { manual: false });
     }
   } catch (error) {
     phase.value = 'error';
@@ -641,7 +600,7 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
       <div v-if="isOpenWrtMode" class="update-panel openwrt-guide-panel">
         <div class="panel-header">
           <h3 class="panel-title"><el-icon aria-hidden="true"><Download /></el-icon>{{ t('programUpdate.openwrtTitle') }}</h3>
-          <el-button link size="small" :icon="Refresh" :loading="checkingUpdate" @click="emit('check-update')">
+          <el-button link size="small" :icon="Refresh" :loading="checkingUpdate" @click="emit('check-update', { manual: true })">
             {{ t('programUpdate.checkNow') }}
           </el-button>
         </div>

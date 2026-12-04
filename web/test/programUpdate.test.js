@@ -23,6 +23,7 @@ import {
   resolveCurrentVersionStatus,
   resolveOnlinePollAction,
   resolveOnlinePollErrorAction,
+  resolveOpenWrtCheckAlert,
   resolveUpdateCheckFeedback,
   saveIgnoredUpdateVersion,
   shouldShowUpdateNotice,
@@ -418,5 +419,69 @@ test('resolveUpdateCheckFeedback classifies newer release, up-to-date, ahead dev
   assert.deepEqual(
     resolveUpdateCheckFeedback(null, 'v0.5.4'),
     { status: 'error', currentVersion: 'v0.5.4', latestVersion: null },
+  );
+});
+
+test('resolveOpenWrtCheckAlert stays silent on passive non-update checks and renders manual check feedback', () => {
+  const aheadPassive = {
+    currentVersion: 'v0.5.5-dev-test-build5',
+    latestVersion: 'v0.5.4',
+    hasUpdate: false,
+    checked: true,
+  };
+  const upToDatePassive = {
+    currentVersion: 'v0.5.4',
+    latestVersion: 'v0.5.4',
+    hasUpdate: false,
+    checked: true,
+  };
+  const failedPassive = {
+    currentVersion: 'v0.5.5-dev-test-build5',
+    latestVersion: null,
+    hasUpdate: false,
+    checked: false,
+  };
+  const updateAvailablePassive = {
+    currentVersion: 'v0.5.4',
+    latestVersion: 'v0.5.5',
+    hasUpdate: true,
+    checked: true,
+  };
+
+  assert.equal(resolveOpenWrtCheckAlert(null, aheadPassive, 'v0.5.5-dev-test-build5'), null);
+  assert.equal(resolveOpenWrtCheckAlert(null, upToDatePassive, 'v0.5.4'), null);
+  assert.equal(resolveOpenWrtCheckAlert(null, failedPassive, 'v0.5.5-dev-test-build5'), null);
+  assert.deepEqual(
+    resolveOpenWrtCheckAlert(null, updateAvailablePassive, 'v0.5.4'),
+    {
+      type: 'warning',
+      key: 'programUpdate.checkAlertUpdateAvailable',
+      params: { latest: 'v0.5.5', current: 'v0.5.4' },
+    },
+  );
+
+  assert.deepEqual(
+    resolveOpenWrtCheckAlert(resolveUpdateCheckFeedback(aheadPassive), aheadPassive, 'v0.5.5-dev-test-build5'),
+    {
+      type: 'success',
+      key: 'programUpdate.checkResultAhead',
+      params: { current: 'v0.5.5-dev-test-build5', latest: 'v0.5.4' },
+    },
+  );
+  assert.deepEqual(
+    resolveOpenWrtCheckAlert(resolveUpdateCheckFeedback(upToDatePassive), upToDatePassive, 'v0.5.4'),
+    {
+      type: 'success',
+      key: 'programUpdate.checkResultUpToDate',
+      params: { current: 'v0.5.4' },
+    },
+  );
+  assert.deepEqual(
+    resolveOpenWrtCheckAlert(resolveUpdateCheckFeedback(null, 'v0.5.5-dev-test-build5'), null, 'v0.5.5-dev-test-build5'),
+    {
+      type: 'error',
+      key: 'programUpdate.checkResultFailed',
+      params: {},
+    },
   );
 });

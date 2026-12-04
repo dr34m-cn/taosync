@@ -26,6 +26,7 @@ const dismissedUpdateVersion = ref('');
 const manualCheckFeedback = ref(null);
 let highlightTimer = null;
 let focusClearTimer = null;
+let unmounted = false;
 const numericFields = ["task_save", "timeout", "source_full_scan_days"];
 const rules = Object.fromEntries(numericFields.map(key => [key, [{ type: "number", required: true, min: 0, message: t(`setting.${key}`), trigger: "blur" }]]));
 
@@ -70,8 +71,12 @@ const dismissUpdateNotice = () => {
   dismissedUpdateVersion.value = updateNotice.value?.latestVersion || '';
 };
 
-const checkUpdate = async () => {
+const checkUpdate = async (options = {}) => {
+  const manual = Boolean(options?.manual);
   const result = await updateNoticeStore.checkUpdate({ force: true });
+  if (!manual || unmounted) {
+    return result;
+  }
   const feedback = resolveUpdateCheckFeedback(result, updateNoticeStore.updateInfo?.version || result?.currentVersion);
   manualCheckFeedback.value = feedback;
   if (feedback.status === 'update_available') {
@@ -156,6 +161,7 @@ onMounted(() => {
   focusProgramUpdateIfPending({ highlight: true });
 });
 onBeforeUnmount(() => {
+  unmounted = true;
   clearTimeout(highlightTimer);
   clearTimeout(focusClearTimer);
 });

@@ -220,6 +220,61 @@ export function resolveUpdateCheckFeedback(updateCheck = null, currentVersion = 
   };
 }
 
+export function resolveOpenWrtCheckAlert(checkFeedback = null, updateCheck = null, currentVersion = '') {
+  if (checkFeedback) {
+    if (checkFeedback.status === 'update_available') {
+      return {
+        type: 'warning',
+        key: checkFeedback.currentVersion
+          ? 'programUpdate.checkAlertUpdateAvailable'
+          : 'programUpdate.checkResultUpdateAvailable',
+        params: {
+          latest: checkFeedback.latestVersion,
+          ...(checkFeedback.currentVersion ? { current: checkFeedback.currentVersion } : {}),
+        },
+      };
+    }
+    if (checkFeedback.status === 'up_to_date') {
+      return {
+        type: 'success',
+        key: 'programUpdate.checkResultUpToDate',
+        params: {
+          current: checkFeedback.currentVersion || checkFeedback.latestVersion,
+        },
+      };
+    }
+    if (checkFeedback.status === 'ahead') {
+      return {
+        type: 'success',
+        key: 'programUpdate.checkResultAhead',
+        params: {
+          current: checkFeedback.currentVersion,
+          latest: checkFeedback.latestVersion,
+        },
+      };
+    }
+    return {
+      type: 'error',
+      key: 'programUpdate.checkResultFailed',
+      params: {},
+    };
+  }
+  if (updateCheck?.checked && updateCheck?.hasUpdate && updateCheck?.latestVersion) {
+    const current = String(currentVersion || updateCheck.currentVersion || '').trim();
+    return {
+      type: 'warning',
+      key: current
+        ? 'programUpdate.checkAlertUpdateAvailable'
+        : 'programUpdate.checkResultUpdateAvailable',
+      params: {
+        latest: updateCheck.latestVersion,
+        ...(current ? { current } : {}),
+      },
+    };
+  }
+  return null;
+}
+
 export function buildUpdateCheckFromReleases(releases, currentVersion = '') {
   if (!releases || typeof releases !== 'object') return null;
   const releaseCurrent = String(releases.currentVersion || '').trim();
