@@ -44,7 +44,9 @@ def validateNotify(notify):
             raise ValueError(G('notify_invalid_remark'))
         notify['remark'] = notify['remark'].strip() or None
     params = json.loads(notify['params'])
-    if notify['method'] == 5:
+    if notify['method'] == 1:
+        sc.buildUrl(params.get('sendKey'))
+    elif notify['method'] == 5:
         custom.validate(params)
     elif notify['method'] == 6:
         custom.barkUrl(params)
@@ -129,7 +131,7 @@ def sendNotify(notify, title, content, needNotSync=False):
             raise Exception(r.text)
     elif notify['method'] == 1:
         # server酱
-        sc.send(params['sendKey'], title, timeout, content)
+        sc.send(params.get('sendKey'), title, timeout, content)
     elif notify['method'] == 2:
         # 钉钉群机器人
         r = requests.post(params['url'], json={

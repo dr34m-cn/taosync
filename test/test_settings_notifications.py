@@ -10,7 +10,7 @@ from unittest import mock
 from urllib.parse import parse_qs, unquote
 
 from common import LNG, config, sqlInit
-from service.notify import custom, notifyService, push
+from service.notify import custom, notifyService, push, sc
 from service.syncJob import jobClient, taskService
 
 
@@ -344,6 +344,137 @@ class PushNotificationTest(unittest.TestCase):
                 post.side_effect = push.requests.Timeout('request timed out')
                 with self.assertRaises(push.requests.Timeout):
                     self.send(method, params)
+
+
+class ServerChanNotificationTest(unittest.TestCase):
+    def setUp(self):
+        self.title = 'TaoSync 同步完成'
+        self.content = '同步详情：成功 3，失败 0'
+        self.response = mock.Mock(status_code=200)
+        self.response.json.return_value = {'code': 0, 'message': '', 'data': {}}
+
+    def send(self, send_key):
+        notifyService.sendNotify(
+            {'method': 1, 'params': json.dumps({'sendKey': send_key})},
+            self.title,
+            self.content,
+        )
+
+    def test_serverchan_max_routing_preserves_case_and_trims_whitespace(self):
+        cases = (
+            (
+                'scx-12345-AbCdEfGhIjKlMnOpQrStUvWx',
+                'https://12345.max.ft07.com/scx-12345-AbCdEfGhIjKlMnOpQrStUvWx.send',
+            ),
+            (
+                '  scx-12345-AbCdEfGhIjKlMnOpQrStUvWx \n',
+                'https://12345.max.ft07.com/scx-12345-AbCdEfGhIjKlMnOpQrStUvWx.send',
+            ),
+            (
+                'scx-12345678901234567890-XyZ',
+                'https://12345678901234567890.max.ft07.com/scx-12345678901234567890-XyZ.send',
+            ),
+        )
+        for key, expected_url in cases:
+            with self.subTest(key=key), mock.patch.object(sc.requests, 'post', return_value=self.response) as post:
+                self.send(key)
+                post.assert_called_once_with(
+                    expected_url,
+                    json={'title': self.title, 'desp': self.content, 'tags': 'TaoSync'},
+                    headers={'Content-Type': 'application/json;charset=utf-8'},
+                    timeout=(10, 30),
+                )
+
+    def test_serverchan_sc3_and_turbo_routing(self):
+        cases = (
+            (
+                'sctp12345tAbCdEf',
+                'https://12345.push.ft07.com/send/sctp12345tAbCdEf.send',
+                {'title': self.title, 'desp': self.content, 'tags': 'TaoSync'},
+            ),
+            (
+                '  sctp12345tAbCdEf  ',
+                'https://12345.push.ft07.com/send/sctp12345tAbCdEf.send',
+                {'title': self.title, 'desp': self.content, 'tags': 'TaoSync'},
+            ),
+            (
+                'SCT12345TAbCdEf',
+                'https://sctapi.ftqq.com/SCT12345TAbCdEf.send',
+                {'title': self.title, 'desp': self.content},
+            ),
+            (
+                '  SCT12345TAbCdEf  ',
+                'https://sctapi.ftqq.com/SCT12345TAbCdEf.send',
+                {'title': self.title, 'desp': self.content},
+            ),
+            (
+                'SCX-12345-AbCdEf',
+                'https://sctapi.ftqq.com/SCX-12345-AbCdEf.send',
+                {'title': self.title, 'desp': self.content},
+            ),
+        )
+        for key, expected_url, expected_payload in cases:
+            with self.subTest(key=key), mock.patch.object(sc.requests, 'post', return_value=self.response) as post:
+                self.send(key)
+                post.assert_called_once_with(
+                    expected_url,
+                    json=expected_payload,
+                    headers={'Content-Type': 'application/json;charset=utf-8'},
+                    timeout=(10, 30),
+                )
+
+    def test_invalid_serverchan_keys_fail_without_fallback_or_key_leak(self):
+        invalid_keys = (
+            'scx-0-abc',
+            'scx-01-abc',
+            'scx-abc-def',
+            'scx-1-',
+            'scx-1',
+            'scx-',
+            'scx-123456789012345678901-abc',
+            '  scx-0-abc  ',
+            'sctpabc',
+            'sctp12345',
+            '',
+            '   ',
+            None,
+            123,
+        )
+        for key in invalid_keys:
+            notify = {'method': 1, 'params': json.dumps({'sendKey': key})}
+            with self.subTest(key=key), \
+                    mock.patch.object(notifyService.notifyMapper, 'addNotify') as add, \
+                    mock.patch.object(notifyService.notifyMapper, 'editNotify') as edit, \
+                    mock.patch.object(sc.requests, 'post') as post:
+                for action in (notifyService.addNewNotify, notifyService.editNotify):
+                    with self.assertRaises(ValueError) as save_ctx:
+                        action(notify)
+                    msg = str(save_ctx.exception)
+                    if isinstance(key, str) and key.strip():
+                        self.assertNotIn(key.strip(), msg)
+                    self.assertNotIn('sctapi.ftqq.com', msg)
+                with self.assertRaises(ValueError) as send_ctx:
+                    self.send(key)
+                msg = str(send_ctx.exception)
+                if isinstance(key, str) and key.strip():
+                    self.assertNotIn(key.strip(), msg)
+                self.assertNotIn('sctapi.ftqq.com', msg)
+                add.assert_not_called()
+                edit.assert_not_called()
+                post.assert_not_called()
+
+    def test_serverchan_response_errors_handle_message_and_error_fields(self):
+        with mock.patch.object(sc.requests, 'post', return_value=self.response):
+            self.response.json.return_value = {'code': 10001, 'message': 'invalid max key'}
+            with self.assertRaisesRegex(Exception, 'invalid max key'):
+                self.send('scx-12345-AbCdEfGhIjKlMnOpQrStUvWx')
+            self.response.json.return_value = {'code': 20001, 'error': 'bad turbo key'}
+            with self.assertRaisesRegex(Exception, 'bad turbo key'):
+                self.send('SCT12345TAbCdEf')
+            self.response.status_code = 502
+            self.response.text = 'Bad Gateway'
+            with self.assertRaisesRegex(Exception, 'Bad Gateway'):
+                self.send('scx-12345-AbCdEfGhIjKlMnOpQrStUvWx')
 
 
 if __name__ == '__main__':
