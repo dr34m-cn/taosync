@@ -683,7 +683,8 @@ notify:
   configGuide: 配置指南
   serverChanT: Server酱ᵀ
   serverChan3: Server酱³
-  serverChanTip: 同时支持 {serverChanT}（免费 5 次/天）与 {serverChan3}（公测不限次）
+  serverChanMax: Server酱 Max
+  serverChanTip: 同时支持 {serverChanT}（免费 5 次/天）、{serverChan3}（公测不限次）与 {serverChanMax}
   dingTalkTip: "{configGuide} 安全设置请采用自定义关键字，关键字内容为 TaoSync。"
   weComTip: "{configGuide} 请在企业微信管理后台获取相关参数"
   larkTip: "{configGuide} 安全设置请采用自定义关键字，关键字内容为 TaoSync。"

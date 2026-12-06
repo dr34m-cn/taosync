@@ -324,6 +324,9 @@ onMounted(() => {
             <template #serverChan3>
               <a href="https://sc3.ft07.com/" target="_blank" rel="noopener noreferrer">{{ $t("notify.serverChan3") }}</a>
             </template>
+            <template #serverChanMax>
+              <a href="https://doc.max.ft07.com/" target="_blank" rel="noopener noreferrer">{{ $t("notify.serverChanMax") }}</a>
+            </template>
           </i18n-t>
           <i18n-t v-else-if="editData.method == 2" keypath="notify.dingTalkTip" tag="div" class="tip-box">
             <template #configGuide>

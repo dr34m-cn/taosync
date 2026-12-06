@@ -683,7 +683,8 @@ notify:
   configGuide: Configuration guide
   serverChanT: ServerChan T
   serverChan3: ServerChan 3
-  serverChanTip: Supports {serverChanT} (5 free messages/day) and {serverChan3} (unlimited during public beta)
+  serverChanMax: ServerChan Max
+  serverChanTip: Supports {serverChanT} (5 free messages/day), {serverChan3} (unlimited during public beta), and {serverChanMax}
   dingTalkTip: "{configGuide}: use the custom keyword security setting with TaoSync as the keyword."
   weComTip: "{configGuide}: get these values from the WeCom admin console."
   larkTip: "{configGuide}: use the custom keyword security setting with TaoSync as the keyword."
