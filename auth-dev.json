@@ -1305,6 +1305,51 @@
       "version": "v0.5.5-dev-build8",
       "arch": "windows-arm64",
       "sha256": "38151343e7820e2fcc9a50ae4f89d1f1f1cf79147c600f1d34ec6e317dc25228"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "android-arm64-v8a+armeabi-v7a",
+      "sha256": "d2ecafe08a9c50018e8b84f3d3286327c49aaac11efbdb18ebf857a0fd2fb1ec"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "linux-StaticX-amd64",
+      "sha256": "baf58d7b6cae0b885970f4226fbb93e9d026ec4c7bae8bb8c06648c15b248324"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "linux-StaticX-arm64",
+      "sha256": "b0df6639ffb24110915e42e4b624b3a5e02c00493ee6217ba0c1ab8da7a8c349"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "linux-amd64",
+      "sha256": "f6dc855a63a23d94fd23ac55bc795653a4615f98a07e24eca45fc8eaeab34a8c"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "linux-arm64",
+      "sha256": "571a5dace71a6e6fd9605559680deab3eae2a9511150aa4d2524c50ec05e3989"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "openwrt-amd64",
+      "sha256": "f1fdeb4f287d6af2cd2fb08c5751d69ddee4ad05f0b1314f5a2b121c8a638fb3"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "openwrt-arm64",
+      "sha256": "51e6838703ece9f3728661817178a887fb73a31c72dbcc94b2a938fb8e619534"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "windows-amd64-desktop",
+      "sha256": "bdfc67800630d8cafb7a7a3fed1066f8f66f49bfb0f32034c4dc7fda47893ec2"
+    },
+    {
+      "version": "v0.5.5-dev-test-build9",
+      "arch": "windows-amd64",
+      "sha256": "83b424545413126f76b3910659a117dddf10ada3db3ccd59a1e10e0a1a95539c"
     }
   ],
   "publishedAt": {
@@ -1558,7 +1603,16 @@
     "v0.5.5-dev-build8/windows-amd64-desktop/e9628c09e9d7597722061ca7fcd2f216aebad5250d5cb7492d2a0c20f8ffecf8": "2026-12-06T10:17:43Z",
     "v0.5.5-dev-build8/windows-amd64/3dce40a64006322a4947770ea92d9fc4f1a35acea31d6cdcfd9a63e05a229b01": "2026-12-06T10:17:43Z",
     "v0.5.5-dev-build8/windows-arm64-desktop/c455a9340fd753bf35ea8ef381b8b0ffdc5b0e6ae54f5b686abb6c1911bbdf78": "2026-12-06T10:17:43Z",
-    "v0.5.5-dev-build8/windows-arm64/38151343e7820e2fcc9a50ae4f89d1f1f1cf79147c600f1d34ec6e317dc25228": "2026-12-06T10:17:43Z"
+    "v0.5.5-dev-build8/windows-arm64/38151343e7820e2fcc9a50ae4f89d1f1f1cf79147c600f1d34ec6e317dc25228": "2026-12-06T10:17:43Z",
+    "v0.5.5-dev-test-build9/android-arm64-v8a+armeabi-v7a/d2ecafe08a9c50018e8b84f3d3286327c49aaac11efbdb18ebf857a0fd2fb1ec": "2026-12-06T11:50:28Z",
+    "v0.5.5-dev-test-build9/linux-StaticX-amd64/baf58d7b6cae0b885970f4226fbb93e9d026ec4c7bae8bb8c06648c15b248324": "2026-12-06T11:50:28Z",
+    "v0.5.5-dev-test-build9/linux-StaticX-arm64/b0df6639ffb24110915e42e4b624b3a5e02c00493ee6217ba0c1ab8da7a8c349": "2026-12-06T11:50:28Z",
+    "v0.5.5-dev-test-build9/linux-amd64/f6dc855a63a23d94fd23ac55bc795653a4615f98a07e24eca45fc8eaeab34a8c": "2026-12-06T11:50:28Z",
+    "v0.5.5-dev-test-build9/linux-arm64/571a5dace71a6e6fd9605559680deab3eae2a9511150aa4d2524c50ec05e3989": "2026-12-06T11:50:28Z",
+    "v0.5.5-dev-test-build9/openwrt-amd64/f1fdeb4f287d6af2cd2fb08c5751d69ddee4ad05f0b1314f5a2b121c8a638fb3": "2026-12-06T11:50:28Z",
+    "v0.5.5-dev-test-build9/openwrt-arm64/51e6838703ece9f3728661817178a887fb73a31c72dbcc94b2a938fb8e619534": "2026-12-06T11:50:28Z",
+    "v0.5.5-dev-test-build9/windows-amd64-desktop/bdfc67800630d8cafb7a7a3fed1066f8f66f49bfb0f32034c4dc7fda47893ec2": "2026-12-06T11:50:28Z",
+    "v0.5.5-dev-test-build9/windows-amd64/83b424545413126f76b3910659a117dddf10ada3db3ccd59a1e10e0a1a95539c": "2026-12-06T11:50:28Z"
   },
   "downloadSources": {
     "stable": [
@@ -1699,7 +1753,8 @@
     "v0.5.5-dev-test-build4": [],
     "v0.5.5-dev-test-build5": [],
     "v0.5.5-dev-test-build6": [],
-    "v0.5.5-dev-test-build7": [
+    "v0.5.5-dev-test-build7": [],
+    "v0.5.5-dev-test-build9": [
       "cnb",
       "esa",
       "r2"
