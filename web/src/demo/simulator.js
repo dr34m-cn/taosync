@@ -360,6 +360,7 @@ export function createDemoEngine({
       task,
       startMs: nowMs,
       lastTickMs: nowMs,
+      startPhaseMs: 300,
       scanPhaseMs: 1200,
       scanFinishMs: 2400,
       firstSyncMs: null,
@@ -439,6 +440,8 @@ export function createDemoEngine({
 
   function buildCurrentSnapshot(run, statusFilter, lang) {
     const nowMs = now();
+    const elapsedMs = Math.max(0, nowMs - run.startMs);
+    const isStarting = elapsedMs < (run.startPhaseMs || 0);
     const isScanningOnly = run.firstSyncMs == null;
 
     if (statusFilter != null && statusFilter !== "") {
@@ -489,6 +492,7 @@ export function createDemoEngine({
     const syncDuration = run.firstSyncMs != null ? Math.max(0.2, (nowMs - run.firstSyncMs) / 1000) : 0;
 
     return {
+      ...(isStarting ? { starting: true } : {}),
       scanFinish: run.scanFinish,
       fileRetry: false,
       doingTask,

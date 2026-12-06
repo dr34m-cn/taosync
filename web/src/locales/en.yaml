@@ -311,6 +311,7 @@ task:
   fail: Failed
   other: Other
 current:
+  starting: Starting
   retrying: Retrying failed items
   notRunning: Job is not running
   overall: Overall
@@ -331,6 +332,7 @@ current:
   finishAt: ETA
   timeTip: Time is only an estimate before scanning completes and may be inaccurate if scanning takes too long
   abort: Abort Task
+  startingTip: Starting task, please wait...
   noFilesYet: Scanning. No files need syncing yet...
   wait: Waiting
   running: Running

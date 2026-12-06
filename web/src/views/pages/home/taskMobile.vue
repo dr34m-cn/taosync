@@ -8,6 +8,7 @@ import { jobDeleteTask, jobGetTask } from "@/api/job";
 import taskStatus from "@/utils/taskStatus";
 import { parseTime } from "@/utils/utils";
 import { loadTaskPageSize } from "@/utils/jobPagination";
+import { isRecentStartState } from "@/utils/taskCurrentPolling";
 import menuRefresh from "./components/menuRefresh.vue";
 import taskCurrent from "./components/taskCurrent.vue";
 import taskHistoryStats from "./components/taskHistoryStats.vue";
@@ -29,6 +30,8 @@ const params = ref({
 const loading = ref(false);
 const btnLoading = ref(false);
 const currentHeight = ref(0);
+const taskCurrentRef = ref();
+const expectRunning = ref(typeof window !== "undefined" && isRecentStartState(window.history.state, params.value.id));
 
 const getTaskList = () => {
   if (params.value.id == null) return;
@@ -36,10 +39,23 @@ const getTaskList = () => {
   jobGetTask(params.value)
     .then((res) => {
       taskData.value = res.data;
+      if (Array.isArray(res.data?.dataList) && res.data.dataList.some((row) => row.status === 1)) {
+        taskCurrentRef.value?.refreshNow({ onlyIfIdle: true });
+      }
     })
     .finally(() => {
       loading.value = false;
     });
+};
+
+const handleManualRefresh = () => {
+  getTaskList();
+  taskCurrentRef.value?.refreshNow();
+};
+
+const handleRetrySubmitted = () => {
+  getTaskList();
+  taskCurrentRef.value?.refreshNow({ rerunIfInFlight: true, expectRunning: true });
 };
 
 const statusText = (row) => {
@@ -101,14 +117,16 @@ const currentChange = (value) => {
         <h1>{{ $t("task.jobDetail") }}</h1>
         <span>{{ $t("task.mobileTaskCount", { count: taskData.count }) }}</span>
       </div>
-      <menuRefresh :loading="loading" :auto-refresh="false" :need-show="1" @get-data="getTaskList" />
+      <menuRefresh :loading="loading" :auto-refresh="false" :need-show="1" @get-data="handleManualRefresh" />
     </div>
 
     <taskCurrent
+      ref="taskCurrentRef"
       class="mobile-current-task"
       :class="{ 'is-collapsed': currentHeight === 0 }"
       :style="{ height: currentHeight === 0 ? '0px' : 'auto' }"
       :job-id="String(params.id || '')"
+      :expect-running="expectRunning"
       @current-change="currentChange"
     />
 
@@ -154,7 +172,7 @@ const currentChange = (value) => {
           </div>
         </div>
 
-        <taskHistoryStats v-if="item.fileStats" :task="item" class="history-summary" @submitted="getTaskList" />
+        <taskHistoryStats v-if="item.fileStats" :task="item" class="history-summary" @submitted="handleRetrySubmitted" />
 
         <div v-if="item.status == 6 && item.errMsg" class="error-reason">
           <span>{{ $t("common.reason") }}</span>

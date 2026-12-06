@@ -311,6 +311,7 @@ task:
   fail: 失败
   other: 其他
 current:
+  starting: 启动中
   retrying: 失败项重试中
   notRunning: 作业未在进行中
   overall: 整体进度
@@ -331,6 +332,7 @@ current:
   finishAt: 预计完成
   timeTip: 扫描未完成前，预计时间仅供参考；如果扫描用时太久，估算时间可能有很大误差
   abort: 中止任务
+  startingTip: 任务启动中，请稍候...
   noFilesYet: 扫描中，暂无需要同步的文件，请耐心等待...
   wait: 等待中
   running: 进行中

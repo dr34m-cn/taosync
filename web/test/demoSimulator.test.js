@@ -258,6 +258,26 @@ test("demo engine simulates live job execution from scanning to completion and r
   const newTaskId = runRes.data.taskId;
   assert.ok(newTaskId >= 6000);
 
+  // Phase 0: immediate starting snapshot right after trigger (t = +0ms)
+  const starting = engine.handleRequest({
+    method: "get",
+    url: "/job",
+    params: { id: 101, current: 1 },
+  });
+  assert.equal(starting.code, 200);
+  assert.equal(starting.data.starting, true);
+  assert.equal(starting.data.scanFinish, false);
+  assert.equal(starting.data.firstSync, null);
+  assert.equal(starting.data.doingTask.length, 0);
+
+  const startingQueue = engine.handleRequest({
+    method: "get",
+    url: "/job",
+    params: { id: 101, current: 1, status: 0 },
+  });
+  assert.equal(startingQueue.code, 200);
+  assert.deepEqual(startingQueue.data, []);
+
   // Phase 1: scanning only (t = +500ms)
   clock += 500;
   const scanning = engine.handleRequest({
@@ -266,6 +286,7 @@ test("demo engine simulates live job execution from scanning to completion and r
     params: { id: 101, current: 1 },
   });
   assert.equal(scanning.code, 200);
+  assert.equal(Boolean(scanning.data.starting), false);
   assert.equal(scanning.data.scanFinish, false);
   assert.equal(scanning.data.firstSync, null);
   assert.equal(scanning.data.doingTask.length, 0);

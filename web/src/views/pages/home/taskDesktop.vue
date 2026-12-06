@@ -8,6 +8,7 @@ import taskHistoryStats from "./components/taskHistoryStats.vue";
 import taskStatus from "@/utils/taskStatus";
 import { parseTime } from "@/utils/utils";
 import { TASK_PAGE_SIZES, loadTaskPageSize, saveTaskPageSize } from "@/utils/jobPagination";
+import { isRecentStartState } from "@/utils/taskCurrentPolling";
 import { Back, Delete, View } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useI18n } from "vue-i18n";
@@ -31,6 +32,8 @@ const params = ref({
 const loading = ref(false);
 const btnLoading = ref(false);
 const currentHeight = ref(0);
+const taskCurrentRef = ref();
+const expectRunning = ref(typeof window !== "undefined" && isRecentStartState(window.history.state, params.value.id));
 
 const getTaskList = () => {
   if (params.value.id == null) return;
@@ -38,10 +41,23 @@ const getTaskList = () => {
   jobGetTask(params.value)
     .then((res) => {
       taskData.value = res.data;
+      if (Array.isArray(res.data?.dataList) && res.data.dataList.some((row) => row.status === 1)) {
+        taskCurrentRef.value?.refreshNow({ onlyIfIdle: true });
+      }
     })
     .finally(() => {
       loading.value = false;
     });
+};
+
+const handleManualRefresh = () => {
+  getTaskList();
+  taskCurrentRef.value?.refreshNow();
+};
+
+const handleRetrySubmitted = () => {
+  getTaskList();
+  taskCurrentRef.value?.refreshNow({ rerunIfInFlight: true, expectRunning: true });
 };
 
 const delTask = (taskId) => {
@@ -100,9 +116,17 @@ const currentChange = (val) => {
     <div class="top-box">
       <el-button type="primary" :icon="Back" size="small" @click="goback">{{ $t("common.back") }}</el-button>
       <div class="top-box-title">{{ $t("task.jobDetail") }}</div>
-      <menuRefresh :loading="loading" :autoRefresh="false" :needShow="1" @getData="getTaskList" />
+      <menuRefresh :loading="loading" :autoRefresh="false" :needShow="1" @getData="handleManualRefresh" />
     </div>
-    <taskCurrent @currentChange="currentChange" class="task-current" :style="`height: ${currentHeight}px;`" :jobId="String(params.id || '')" />
+    <taskCurrent
+      ref="taskCurrentRef"
+      @currentChange="currentChange"
+      class="task-current"
+      :class="{ 'is-collapsed': currentHeight === 0 }"
+      :style="`height: ${currentHeight}px;`"
+      :jobId="String(params.id || '')"
+      :expectRunning="expectRunning"
+    />
     <div class="table-box table-fill">
       <el-table class="task-table" :data="taskData.dataList" height="100%" scrollbar-always-on v-loading="loading" :empty-text="$t('task.noTask')">
         <el-table-column type="index" :label="$t('task.serial')" align="center" width="70" />
@@ -141,7 +165,7 @@ const currentChange = (val) => {
         </el-table-column>
         <el-table-column :label="$t('taskDetail.stats')" min-width="220">
           <template #default="{ row }">
-            <taskHistoryStats v-if="row.fileStats" :key="row.id" :task="row" @submitted="getTaskList" />
+            <taskHistoryStats v-if="row.fileStats" :key="row.id" :task="row" @submitted="handleRetrySubmitted" />
             <span v-else>--</span>
           </template>
         </el-table-column>
@@ -188,7 +212,12 @@ const currentChange = (val) => {
   overflow-y: auto;
 
   .task-current {
-    transition: height 0.5s ease;
+    overflow: hidden;
+    transition: height 0.25s ease;
+
+    &.is-collapsed {
+      visibility: hidden;
+    }
   }
 
   .progress-list,

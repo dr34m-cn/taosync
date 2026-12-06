@@ -17,6 +17,7 @@ import {
   saveSelectedJobGroup,
 } from "@/utils/jobGroupFilter";
 import { loadJobPageSize } from "@/utils/jobPagination";
+import { buildJustStartedState } from "@/utils/taskCurrentPolling";
 import fileSizeFilter from "./components/fileSizeFilter.vue";
 import cronGeneratorDialog from "./components/cronGeneratorDialog.vue";
 import cronNextRuns from "./components/cronNextRuns.vue";
@@ -262,10 +263,11 @@ const showSuccess = (res) => {
   });
 };
 
-const detail = (jobId) => {
+const detail = (jobId, { justStarted = false } = {}) => {
   router.push({
     path: "/home/task",
     query: { jobId },
+    ...(justStarted ? { state: buildJustStartedState(jobId) } : {}),
   });
 };
 
@@ -305,7 +307,7 @@ const runJob = (row) => {
   })
     .then((res) => {
       showSuccess(res);
-      detail(row.id);
+      detail(row.id, { justStarted: true });
     })
     .finally(() => {
       btnLoading.value = false;

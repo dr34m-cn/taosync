@@ -428,4 +428,12 @@ def getJobCurrent(jobId, status=None):
             return taskClient.getCurrent()
         else:
             return taskClient.getCurrentByStatus(int(status))
+    if getattr(client, 'jobDoing', False):
+        taskClient = client.currentJobTask
+        if taskClient is not None:
+            if status is None:
+                return taskClient.getCurrent()
+            else:
+                return taskClient.getCurrentByStatus(int(status))
+        return client.getStartingCurrent(None if status is None else int(status))
     return None

@@ -7,6 +7,11 @@ import taskProgress from "./taskProgress.vue";
 import { formatDuration, parseSize, parseTime } from "@/utils/utils";
 import { averageSyncSpeed } from "@/utils/syncSpeed";
 import { loadTaskCurrentPageSize, saveTaskCurrentPageSize } from "@/utils/jobPagination";
+import {
+  FAST_START_RETRY_DELAYS_MS,
+  getNextCurrentPollDelay,
+  shouldRefreshTaskHistory,
+} from "@/utils/taskCurrentPolling";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useI18n } from "vue-i18n";
 import { useMediaQuery } from "@vueuse/core";
@@ -15,6 +20,10 @@ const props = defineProps({
   jobId: {
     type: String,
     default: null,
+  },
+  expectRunning: {
+    type: Boolean,
+    default: false,
   },
 });
 const emit = defineEmits(["currentChange"]);
@@ -31,7 +40,13 @@ const toTableParams = ref({
   pageNum: 1,
 });
 const current = ref(null);
-let timer = null;
+let pollTimer = null;
+let inFlight = false;
+let queuedRefresh = false;
+let disposed = false;
+let pollGeneration = 0;
+let expectRunningActive = false;
+let startRetryIndex = 0;
 
 const summaryMetrics = computed(() => {
   const counts = current.value?.num || {};
@@ -101,86 +116,164 @@ const hide = () => {
   emit("currentChange", 0);
 };
 
+const clearPollTimer = () => {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+};
+
 const getTaskList = () => {
   if (current.value === null || loadingTask.value || cuTaskSelect.value === 1) {
     return;
   }
+  if (current.value.starting) {
+    cuTaskList.value = [];
+    return;
+  }
   loadingTask.value = true;
   const status = cuTaskSelect.value;
+  const generation = pollGeneration;
   jobGetTaskCurrent({
     id: props.jobId,
     status,
   })
     .then((res) => {
-      if (cuTaskSelect.value === status) {
+      if (!disposed && generation === pollGeneration && cuTaskSelect.value === status) {
         cuTaskList.value = res.data || [];
       }
     })
     .catch(() => {})
     .finally(() => {
+      if (generation !== pollGeneration) return;
       loadingTask.value = false;
-      if (cuTaskSelect.value !== status) getTaskList();
+      if (!disposed && cuTaskSelect.value !== status) getTaskList();
     });
 };
 
 const dealWithCurrent = (nextCurrent) => {
+  const prevCurrent = current.value;
+  const refreshHistory = shouldRefreshTaskHistory(prevCurrent, nextCurrent);
   if (nextCurrent === null) {
-    if (current.value !== null) {
+    current.value = null;
+    if (prevCurrent !== null) {
+      expectRunningActive = false;
+      startRetryIndex = 0;
       hide();
     }
-    current.value = null;
-    setTimeout(() => {
-      loading.value = false;
-    }, 9973);
-  } else {
-    if (current.value === null) {
-      show();
-    }
-    nextCurrent.durationText = formatDuration(nextCurrent.duration, t);
-    const calcs = calcSpeedAndSize(nextCurrent);
-    if (cuTaskSelect.value === 1) {
-      cuTaskList.value = nextCurrent.doingTask;
-    }
-    current.value = {
-      ...nextCurrent,
-      ...calcs,
-    };
-    loading.value = false;
-    getTaskList();
+    return;
   }
+  expectRunningActive = false;
+  startRetryIndex = 0;
+  const formatted = {
+    ...nextCurrent,
+    doingTask: nextCurrent.doingTask || [],
+    durationText: formatDuration(nextCurrent.duration, t),
+  };
+  const calcs = calcSpeedAndSize(formatted);
+  if (cuTaskSelect.value === 1) {
+    cuTaskList.value = formatted.doingTask;
+  }
+  current.value = {
+    ...formatted,
+    ...calcs,
+  };
+  if (refreshHistory) {
+    show();
+  }
+  getTaskList();
+};
+
+const scheduleNext = (failed) => {
+  if (disposed) return;
+  const delay = getNextCurrentPollDelay({
+    current: current.value,
+    failed,
+    expectRunning: expectRunningActive,
+    startRetryIndex,
+  });
+  if (current.value === null && expectRunningActive) {
+    startRetryIndex += 1;
+    if (startRetryIndex >= FAST_START_RETRY_DELAYS_MS.length) {
+      expectRunningActive = false;
+    }
+  }
+  clearPollTimer();
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    getCurrent();
+  }, delay);
 };
 
 const getCurrent = () => {
-  if (loading.value || !props.jobId) {
+  if (disposed || inFlight || !props.jobId) {
     return;
   }
-  loading.value = true;
+  clearPollTimer();
+  inFlight = true;
+  loading.value = current.value === null;
+  const generation = pollGeneration;
   jobGetTaskCurrent({
     id: props.jobId,
   })
     .then((res) => {
-      dealWithCurrent(res.data);
+      if (disposed || generation !== pollGeneration) return;
+      dealWithCurrent(res.data ?? null);
+      if (!queuedRefresh) {
+        scheduleNext(false);
+      }
     })
     .catch(() => {
-      setTimeout(() => {
-        loading.value = false;
-      }, 9973);
+      if (disposed || generation !== pollGeneration) return;
+      if (!queuedRefresh) {
+        scheduleNext(true);
+      }
+    })
+    .finally(() => {
+      if (generation !== pollGeneration) return;
+      inFlight = false;
+      loading.value = false;
+      if (!disposed && queuedRefresh) {
+        queuedRefresh = false;
+        getCurrent();
+      }
     });
 };
 
+const refreshNow = ({ onlyIfIdle = false, rerunIfInFlight = false, expectRunning = false } = {}) => {
+  if (disposed || !props.jobId) {
+    return;
+  }
+  if (onlyIfIdle && current.value !== null) {
+    return;
+  }
+  if (expectRunning) {
+    expectRunningActive = true;
+    startRetryIndex = 0;
+  }
+  if (inFlight) {
+    if (rerunIfInFlight) {
+      queuedRefresh = true;
+    }
+    return;
+  }
+  clearPollTimer();
+  getCurrent();
+};
+
 const startRefresh = () => {
-  timer = setInterval(() => {
-    getCurrent();
-  }, 610);
+  expectRunningActive = Boolean(props.expectRunning);
+  startRetryIndex = 0;
   getCurrent();
 };
 
 const endRefresh = () => {
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
-  }
+  disposed = true;
+  pollGeneration += 1;
+  clearPollTimer();
 };
+
+defineExpose({ refreshNow });
 
 const changeTaskCu = (status) => {
   if (cuTaskSelect.value === status) {
@@ -231,6 +324,41 @@ onBeforeUnmount(() => {
   endRefresh();
 });
 
+watch(
+  () => props.jobId,
+  (nextId, prevId) => {
+    if (nextId === prevId) return;
+    pollGeneration += 1;
+    clearPollTimer();
+    inFlight = false;
+    queuedRefresh = false;
+    loading.value = false;
+    loadingTask.value = false;
+    cuTaskSelect.value = 1;
+    cuTaskList.value = [];
+    toTableParams.value.pageNum = 1;
+    const hadCurrent = current.value !== null;
+    current.value = null;
+    if (hadCurrent) {
+      hide();
+    }
+    expectRunningActive = Boolean(props.expectRunning);
+    startRetryIndex = 0;
+    if (nextId) {
+      getCurrent();
+    }
+  }
+);
+
+watch(
+  () => props.expectRunning,
+  (next) => {
+    if (next && current.value === null) {
+      refreshNow({ expectRunning: true });
+    }
+  }
+);
+
 watch(isMobile, () => {
   if (current.value !== null) {
     show();
@@ -249,7 +377,8 @@ watch(isMobile, () => {
           <div class="top-line">
             <div class="metric">
               {{ $t("current.overall") }}:
-              <span v-if="current.firstSync === null">{{ $t("current.noSyncFound") }}</span>
+              <span v-if="current.starting">--</span>
+              <span v-else-if="current.firstSync === null">{{ $t("current.noSyncFound") }}</span>
               <template v-else>
                 <taskProgress
                   style="width: 130px"
@@ -264,11 +393,15 @@ watch(isMobile, () => {
             <div class="metric">
               {{ $t("current.currentStatus") }}:
               {{
-                current.fileRetry ? $t("current.retrying") : current.scanFinish
-                  ? $t("current.scanDoneSyncing")
-                  : current.firstSync === null
-                    ? $t("current.scanningOnly")
-                    : $t("current.scanningSyncing")
+                current.starting
+                  ? $t("current.starting")
+                  : current.fileRetry
+                    ? $t("current.retrying")
+                    : current.scanFinish
+                      ? $t("current.scanDoneSyncing")
+                      : current.firstSync === null
+                        ? $t("current.scanningOnly")
+                        : $t("current.scanningSyncing")
               }}
             </div>
             <div class="metric">
@@ -320,7 +453,9 @@ watch(isMobile, () => {
         </div>
       </div>
       <div class="current-box-bottom">
-        <div class="content-none-data" v-if="current.firstSync === null">{{ $t("current.noFilesYet") }}</div>
+        <div class="content-none-data" v-if="current.firstSync === null">
+          {{ current.starting ? $t("current.startingTip") : $t("current.noFilesYet") }}
+        </div>
         <taskCurrentEcharts v-else class="current-echart-box" :taskCurrent="current" />
         <div class="current-box-task">
           <div class="current-box-task-left">

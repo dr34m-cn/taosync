@@ -323,7 +323,8 @@ class JobTask:
             self.alistClient = self.alistClient.forSync()
         self.directoryCopyLimits = isinstance(self.alistClient, engineService.TaoSyncClient)
         self.copyLimiter = None if self.directoryCopyLimits else engineService.getCopyLimiter(self.job['alistId'])
-        self.createTime = time.time()
+        started = getattr(self.jobClient, 'runStartTime', None)
+        self.createTime = started if isinstance(started, (int, float)) else time.time()
         # 保护 finish/doing/waiting：扫描线程、提交线程、复制线程与查询接口会同时访问
         self.stateLock = threading.RLock()
         # 已完成（包含成功或者失败）
@@ -379,7 +380,7 @@ class JobTask:
                 'createTime': 创建时间
             }],
             'createTime': int(self.createTime),
-            'duration': int(self.lastWatching - self.createTime),
+            'duration': max(0, int(self.lastWatching - self.createTime)),
             'firstSync': int(self.firstSync) if self.firstSync is not None else None,
             'num': {
                 'wait': 0,
@@ -457,7 +458,7 @@ class JobTask:
             'scanFinish': self.scanFinish,
             'doingTask': currentTasks[1],
             'createTime': int(self.createTime),
-            'duration': int(self.lastWatching - self.createTime),
+            'duration': max(0, int(self.lastWatching - self.createTime)),
             'firstSync': int(self.firstSync) if self.firstSync is not None else None,
             'syncDuration': max(0.0, self.lastWatching - firstSync) if firstSync is not None else 0.0,
             'rapidUploadBytes': sum((item['fileSize'] or 0) for item in currentTasks[2] if item.get('rapidUpload')),
@@ -956,6 +957,8 @@ class JobTask:
             spec = PathSpec.from_lines(GitWildMatchPattern, jobExclude.split(':'))
         dstPathList = [self.normalizeRoot(item) for item in self.job['dstPath'].split(':')]
         try:
+            if self.breakFlag:
+                return
             pathsOverlap = getattr(self.alistClient, 'pathsOverlap', virtualPathsOverlap)
             validateJobPaths(srcPath, dstPathList, pathsOverlap)
             storedSnapshot = jobMapper.getSourceSnapshot(self.job['id'])
@@ -1575,6 +1578,8 @@ class JobClient:
         self.scheduled = None
         self.scheduledJob = None
         self.jobDoing = False
+        self.runStartTime = None
+        self.abortPending = False
         self.runLock = runLock if runLock is not None else threading.Lock()
         # 作业已被删除（运行中的任务据此清理自身记录）
         self.removed = False
@@ -1602,6 +1607,50 @@ class JobClient:
                 jobMapper.deleteJob(self.jobId)
             raise e
 
+    def _markRunStarting(self):
+        self.runStartTime = time.time()
+        self.abortPending = False
+        self.jobDoing = True
+
+    def getStartingCurrent(self, status=None):
+        """
+        任务已触发但 JobTask 尚未初始化完成时的初始进度快照，避免详情页首轮查询返回空值。
+        """
+        if not self.jobDoing:
+            return None
+        started = getattr(self, 'runStartTime', None)
+        if not self.jobDoing:
+            return None
+        if status is not None:
+            return []
+        now = time.time()
+        if not isinstance(started, (int, float)):
+            started = now
+        return {
+            'starting': True,
+            'scanFinish': False,
+            'doingTask': [],
+            'createTime': int(started),
+            'duration': max(0, int(now - started)),
+            'firstSync': None,
+            'syncDuration': 0.0,
+            'rapidUploadBytes': 0,
+            'num': {
+                'wait': 0,
+                'running': 0,
+                'success': 0,
+                'fail': 0,
+                'other': 0
+            },
+            'size': {
+                'wait': 0,
+                'running': 0,
+                'success': 0,
+                'fail': 0,
+                'other': 0
+            }
+        }
+
     def doJob(self, lockAcquired=False):
         """
         执行作业
@@ -1613,26 +1662,50 @@ class JobClient:
         if not self.job['enable']:
             self.finishRun()
             return
-        self.jobDoing = True
+        if not self.jobDoing or getattr(self, 'runStartTime', None) is None:
+            self._markRunStarting()
         taskId = None
         try:
+            if getattr(self, 'abortPending', False):
+                self.finishRun()
+                return False
             taskId = jobMapper.addJobTask({
                 'jobId': self.jobId,
-                'runTime': int(time.time())
+                'runTime': int(self.runStartTime)
             })
             if self.job['enable'] == 0:
                 raise Exception("abort")
+            if getattr(self, 'abortPending', False):
+                try:
+                    if getattr(self, 'removed', False):
+                        jobMapper.deleteJobTaskByTaskId(taskId)
+                    else:
+                        taskService.updateJobTaskStatus(
+                            taskId, 7, taskList={2: [], 7: [], -1: []}, createTime=self.runStartTime
+                        )
+                finally:
+                    self.finishRun()
+                return False
             task = JobTask(taskId, self)
             self.currentJobTask = task
+            if getattr(self, 'abortPending', False):
+                task.breakFlag = True
             task.start()
             return True
         except Exception as e:
-            self.finishRun()
             logger = logging.getLogger()
             errMsg = G('do_job_err').format(str(e))
             logger.error(errMsg)
-            if taskId is not None:
-                taskService.updateJobTaskStatus(taskId, 6, errMsg)
+            try:
+                if taskId is not None:
+                    if getattr(self, 'removed', False):
+                        jobMapper.deleteJobTaskByTaskId(taskId)
+                    else:
+                        taskService.updateJobTaskStatus(taskId, 6, errMsg)
+            except Exception as updateErr:
+                logger.exception(updateErr)
+            finally:
+                self.finishRun()
             logger.exception(e)
 
     def doManual(self):
@@ -1642,14 +1715,20 @@ class JobClient:
         """
         if not acquireRun(self.runLock):
             raise Exception(G('job_running'))
-        self.jobDoing = True
-        doJobThread = threading.Thread(target=self.doJob, kwargs={'lockAcquired': True})
-        doJobThread.start()
+        self._markRunStarting()
+        try:
+            doJobThread = threading.Thread(target=self.doJob, kwargs={'lockAcquired': True})
+            doJobThread.start()
+        except Exception:
+            self.finishRun()
+            raise
 
     def finishRun(self, task=None):
+        self.jobDoing = False
         if task is None or self.currentJobTask is task:
             self.currentJobTask = None
-        self.jobDoing = False
+        self.runStartTime = None
+        self.abortPending = False
         if self.runLock.locked():
             try:
                 self.runLock.release()
@@ -1702,8 +1781,11 @@ class JobClient:
         中止作业
         :return:
         """
-        if self.currentJobTask:
-            self.currentJobTask.breakFlag = True
+        if self.jobDoing:
+            self.abortPending = True
+        task = self.currentJobTask
+        if task:
+            task.breakFlag = True
 
     def stopJob(self, remove=False):
         """
@@ -1712,8 +1794,11 @@ class JobClient:
         :return:
         """
         self.job['enable'] = 0
-        if self.currentJobTask:
-            self.currentJobTask.breakFlag = True
+        if self.jobDoing:
+            self.abortPending = True
+        task = self.currentJobTask
+        if task:
+            task.breakFlag = True
         if remove:
             if self.scheduledJob is not None:
                 try:

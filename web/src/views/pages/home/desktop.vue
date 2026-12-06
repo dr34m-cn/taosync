@@ -23,6 +23,7 @@ import {
   saveSelectedJobGroup,
 } from "@/utils/jobGroupFilter";
 import { JOB_PAGE_SIZES, loadJobPageSize, saveJobPageSize } from "@/utils/jobPagination";
+import { buildJustStartedState } from "@/utils/taskCurrentPolling";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { CaretRight, CircleCheck, CircleClose, DArrowRight, Plus, View } from "@element-plus/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -396,7 +397,7 @@ const putJob = (row, pause = null) => {
         type: "success",
       });
       if (pause !== false) {
-        detail(row.id);
+        detail(row.id, { justStarted: pause === null });
       } else {
         getJobList();
       }
@@ -563,12 +564,13 @@ const submitPath = (path) => {
   }
 };
 
-const detail = (jobId) => {
+const detail = (jobId, { justStarted = false } = {}) => {
   router.push({
     path: "/home/task",
     query: {
       jobId,
     },
+    ...(justStarted ? { state: buildJustStartedState(jobId) } : {}),
   });
 };
 
