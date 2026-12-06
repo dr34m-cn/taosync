@@ -1150,6 +1150,51 @@
       "version": "v0.5.5-dev-test-build6",
       "arch": "windows-amd64",
       "sha256": "362a52c97d212fe15dbe929a29ae1c3489a100f48e86f9c0814d5770e7d3fb37"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "android-arm64-v8a+armeabi-v7a",
+      "sha256": "a1c0ee4f5e3e85d7220c71da2a35a55fee23e6476f2472c0d053dea17b800552"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "linux-StaticX-amd64",
+      "sha256": "451bcef788f2f04c1cebf8722963b27a98fe59353daf3c299cb5ea8f49bc69ce"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "linux-StaticX-arm64",
+      "sha256": "51438e86f85613a642fce6236b31104da46c8a6bd83ea74dcfb91a87c4dbdc56"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "linux-amd64",
+      "sha256": "5e3cccb5798144382fd0d09b4b47b11f834b0be27d5f3cb1a408bb0042d8f02c"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "linux-arm64",
+      "sha256": "a37c5bf96d235d1992780d6c5219741f2e1e663af12930b8898750844c361877"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "openwrt-amd64",
+      "sha256": "cabeca1cbc4bab2b362d51e96ce54978f75ce2c0551bea9d8ea80603d0fba5c8"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "openwrt-arm64",
+      "sha256": "e962f38236462454d4ccd668d08b053ba83d15540f9c983b4b5608bc3b2df5c1"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "windows-amd64-desktop",
+      "sha256": "1abc40e6bed955cdd10a8cf8301a2d633f79be02c944585125a1749e73ae0054"
+    },
+    {
+      "version": "v0.5.5-dev-test-build7",
+      "arch": "windows-amd64",
+      "sha256": "caca9ca735741fb42e38d048162c6a88ad6009f36acd2bd8cebfbfb07bf3b0cf"
     }
   ],
   "publishedAt": {
@@ -1372,7 +1417,16 @@
     "v0.5.5-dev-test-build6/openwrt-amd64/95e02cf93e6c4a7973fd26d7ff0eec170b32c7e0d97b59a4b36ba1ad9236ef1c": "2026-12-04T07:10:47Z",
     "v0.5.5-dev-test-build6/openwrt-arm64/7c55c6160081f992adcb4230c7df26efd760ba562a8d2269320d946b09857cc0": "2026-12-04T07:10:47Z",
     "v0.5.5-dev-test-build6/windows-amd64-desktop/852371fe58be3d4fd31ebb972b90f3936851a11feffc01a60464c1df0d246a73": "2026-12-04T07:10:47Z",
-    "v0.5.5-dev-test-build6/windows-amd64/362a52c97d212fe15dbe929a29ae1c3489a100f48e86f9c0814d5770e7d3fb37": "2026-12-04T07:10:47Z"
+    "v0.5.5-dev-test-build6/windows-amd64/362a52c97d212fe15dbe929a29ae1c3489a100f48e86f9c0814d5770e7d3fb37": "2026-12-04T07:10:47Z",
+    "v0.5.5-dev-test-build7/android-arm64-v8a+armeabi-v7a/a1c0ee4f5e3e85d7220c71da2a35a55fee23e6476f2472c0d053dea17b800552": "2026-12-06T05:39:39Z",
+    "v0.5.5-dev-test-build7/linux-StaticX-amd64/451bcef788f2f04c1cebf8722963b27a98fe59353daf3c299cb5ea8f49bc69ce": "2026-12-06T05:39:39Z",
+    "v0.5.5-dev-test-build7/linux-StaticX-arm64/51438e86f85613a642fce6236b31104da46c8a6bd83ea74dcfb91a87c4dbdc56": "2026-12-06T05:39:39Z",
+    "v0.5.5-dev-test-build7/linux-amd64/5e3cccb5798144382fd0d09b4b47b11f834b0be27d5f3cb1a408bb0042d8f02c": "2026-12-06T05:39:39Z",
+    "v0.5.5-dev-test-build7/linux-arm64/a37c5bf96d235d1992780d6c5219741f2e1e663af12930b8898750844c361877": "2026-12-06T05:39:39Z",
+    "v0.5.5-dev-test-build7/openwrt-amd64/cabeca1cbc4bab2b362d51e96ce54978f75ce2c0551bea9d8ea80603d0fba5c8": "2026-12-06T05:39:39Z",
+    "v0.5.5-dev-test-build7/openwrt-arm64/e962f38236462454d4ccd668d08b053ba83d15540f9c983b4b5608bc3b2df5c1": "2026-12-06T05:39:39Z",
+    "v0.5.5-dev-test-build7/windows-amd64-desktop/1abc40e6bed955cdd10a8cf8301a2d633f79be02c944585125a1749e73ae0054": "2026-12-06T05:39:39Z",
+    "v0.5.5-dev-test-build7/windows-amd64/caca9ca735741fb42e38d048162c6a88ad6009f36acd2bd8cebfbfb07bf3b0cf": "2026-12-06T05:39:39Z"
   },
   "downloadSources": {
     "stable": [
@@ -1506,12 +1560,13 @@
     "v0.5.5-dev-test-build1": [],
     "v0.5.5-dev-test-build3": [],
     "v0.5.5-dev-test-build4": [],
-    "v0.5.5-dev-test-build5": [
+    "v0.5.5-dev-test-build5": [],
+    "v0.5.5-dev-test-build6": [
       "cnb",
       "esa",
       "r2"
     ],
-    "v0.5.5-dev-test-build6": [
+    "v0.5.5-dev-test-build7": [
       "cnb",
       "esa",
       "r2"
