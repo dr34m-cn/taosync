@@ -10,7 +10,7 @@ from datetime import datetime
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from common.LNG import G
-from common.commonService import setLogger
+from common.commonService import get_app_timezone, setLogger
 from common.config import getConfig
 from common.dataPaths import data_path
 from mapper.jobMapper import deleteJobTaskByRunTime
@@ -20,11 +20,15 @@ def logClearJob():
     cfg = getConfig()
     logSave = cfg['server']['log_save']
     taskSave = cfg['server']['task_save']
+    tz = get_app_timezone()
     if logSave > 0:
         saveLogList = []
         dayNow = int(time.time())
         for i in range(logSave):
-            dateName = time.strftime('%Y-%m-%d', time.localtime(dayNow))
+            if tz is not None:
+                dateName = datetime.fromtimestamp(dayNow, tz).strftime('%Y-%m-%d')
+            else:
+                dateName = time.strftime('%Y-%m-%d', time.localtime(dayNow))
             saveLogList.append(f'sys_{dateName}.log')
             dayNow -= 60 * 60 * 24
         log_dir = data_path('log')
@@ -38,7 +42,7 @@ def logClearJob():
                     logger.error(G('log_del_fail').format(file, str(e)))
                     logger.exception(e)
     if taskSave > 0:
-        now = datetime.now()
+        now = datetime.now(tz) if tz is not None else datetime.now()
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
         deleteJobTaskByRunTime(int(midnight.timestamp()) - taskSave * 86400)
 

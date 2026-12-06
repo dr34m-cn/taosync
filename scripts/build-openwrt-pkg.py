@@ -227,25 +227,32 @@ def decode_lmo(raw: bytes) -> dict[int, bytes]:
     return result
 
 
-def format_opkg_version(version: str, release: int = 1) -> str:
-    """Format a TaoSync version tag as an opkg-comparable Debian-style version.
+VERSION_CORE_RE = re.compile(r'^[vV]?(\d+(?:\.\d+)*)(?:-(.+))?$')
+BUILD_NUMBER_RE = re.compile(r'(?:^|[-_.])build(\d+)$', re.IGNORECASE)
+TRAILING_DIGITS_RE = re.compile(r'(\d+)$')
 
-    Pre-release/DEV tags use `~` so opkg recognizes upgrading from e.g.
-    `0.5.4~dev.build10-1` to `0.5.4-1` as an upgrade rather than a downgrade,
-    while still comparing numeric build numbers (`build10` > `build2`).
+
+def format_opkg_version(version: str) -> str:
+    """Format a TaoSync version tag as `vA.B.C` (stable) or `vA.B.C~N` (pre-release/DEV).
+
+    `N` is the numeric build index after `build` (or trailing digits for legacy
+    pre-release tags). Using `~N` ensures opkg sorts all pre-releases strictly by
+    `(core, build)` below the matching stable version (e.g. `v0.5.5~6` < `v0.5.5~7`
+    < `v0.5.5~10` < `v0.5.5`), avoiding `dev-test` sorting above `dev`.
     """
     if not isinstance(version, str) or not LABEL.fullmatch(version):
         raise ValueError(f'Invalid version tag: {version!r}')
-    raw = version[1:] if version.startswith(('v', 'V')) else version
-    if '-' in raw:
-        core, suffix = raw.split('-', 1)
-        safe_suffix = re.sub(r'[^A-Za-z0-9.+~]+', '.', suffix).strip('.')
-        pkg_ver = f'{core}~{safe_suffix}' if safe_suffix else core
-    else:
-        pkg_ver = raw
-    if not re.fullmatch(r'[0-9][A-Za-z0-9.+~]*', pkg_ver):
-        raise ValueError(f'Unsupported opkg version derived from {version!r}: {pkg_ver!r}')
-    return f'{pkg_ver}-{release}'
+    match = VERSION_CORE_RE.fullmatch(version.strip())
+    if not match:
+        raise ValueError(f'Unsupported opkg version derived from {version!r}')
+    core = '.'.join(str(int(part)) for part in match.group(1).split('.'))
+    suffix = match.group(2)
+    if suffix is None:
+        return f'v{core}'
+    build_match = BUILD_NUMBER_RE.search(suffix) or TRAILING_DIGITS_RE.search(suffix)
+    if not build_match:
+        raise ValueError(f'Pre-release version tag missing numeric build number: {version!r}')
+    return f'v{core}~{int(build_match.group(1))}'
 
 
 def _normalize_lf(content: bytes) -> bytes:

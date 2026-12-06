@@ -5,9 +5,34 @@ START=99
 STOP=10
 
 PROG=/usr/bin/taosync
+APPLY_ERROR_MARKER=/tmp/run/taosync.apply_error
+
+clear_config_edits() {
+	local key dirty=0
+	for key in port expires log_level console_level log_save task_save task_timeout password tz; do
+		if uci -q delete "taosync.main.ini_$key"; then
+			dirty=1
+		fi
+	done
+	[ "$dirty" -eq 0 ] || uci commit taosync
+}
+
+consume_recent_apply_error() {
+	local ts now
+	[ -f "$APPLY_ERROR_MARKER" ] || return 1
+	ts="$(cat "$APPLY_ERROR_MARKER" 2>/dev/null)" || ts=""
+	rm -f "$APPLY_ERROR_MARKER"
+	case "$ts" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	now="$(date +%s 2>/dev/null)" || return 1
+	[ "$now" -ge "$ts" ] && [ $((now - ts)) -le 15 ]
+}
 
 # LuCI stages file edits with its other UCI changes. Apply them to the selected
 # directory before procd starts the service, including when the service is disabled.
+# Rejected edits are cleared immediately so invalid values (or plaintext passwords)
+# never remain stranded in UCI or leak across later data_dir changes.
 apply_config_edits() (
 	local data_dir="$1" key value pending=""
 	. /usr/share/libubox/jshn.sh
@@ -19,23 +44,42 @@ apply_config_edits() (
 		pending="$pending $key"
 	done
 	[ -n "$pending" ] || return 0
-	json_dump | TAO_RUNTIME=openwrt TAO_DATA_DIR="$data_dir" "$PROG" --write-openwrt-config >/dev/null || {
+	if ! json_dump | TAO_RUNTIME=openwrt TAO_DATA_DIR="$data_dir" "$PROG" --write-openwrt-config >/dev/null; then
 		logger -t taosync "Failed to apply pending config.ini changes"
+		mkdir -p "$(dirname "$APPLY_ERROR_MARKER")" 2>/dev/null || true
+		date +%s >"$APPLY_ERROR_MARKER" 2>/dev/null || true
+		clear_config_edits
 		return 1
-	}
-	for key in $pending; do
-		uci -q delete "taosync.main.ini_$key"
-	done
-	uci commit taosync
+	fi
+	rm -f "$APPLY_ERROR_MARKER"
+	clear_config_edits
 )
 
 # Run pending config.ini edits before rc_procd opens a service transaction so
-# validation errors keep the running daemon untouched and return non-zero.
+# validation errors keep the running daemon untouched and return non-zero,
+# while disabling the service (enabled=0) still stops any running instance.
 reload_service() {
 	config_load taosync
-	local data_dir
+	local enabled data_dir rc=0 had_pending=0 key value
+	config_get_bool enabled main enabled 0
 	config_get data_dir main data_dir /etc/taosync
-	apply_config_edits "${data_dir:-/etc/taosync}" || return 1
+	for key in port expires log_level console_level log_save task_save task_timeout password tz; do
+		config_get value main "ini_$key"
+		if [ -n "$value" ]; then
+			had_pending=1
+			break
+		fi
+	done
+	if [ "$had_pending" -eq 1 ]; then
+		apply_config_edits "${data_dir:-/etc/taosync}" || rc=1
+	elif consume_recent_apply_error; then
+		rc=1
+	fi
+	if [ "$enabled" -eq 0 ]; then
+		stop "$@"
+		return "$rc"
+	fi
+	[ "$rc" -eq 0 ] || return 1
 	start "$@"
 }
 

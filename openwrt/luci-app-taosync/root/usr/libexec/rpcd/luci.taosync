@@ -163,13 +163,21 @@ handle_reset_password() {
 	rc=$?
 
 	if [ "$rc" -eq 0 ]; then
-		if [ "$(uci -q get taosync.main.enabled 2>/dev/null)" = "1" ] && is_service_running; then
-			if [ -x /etc/init.d/taosync ]; then
-				/etc/init.d/taosync restart >/dev/null 2>&1 </dev/null || true
-			fi
-		fi
-		printf '%s\n' "$result"
-		return 0
+		case "$result" in
+			\{*)
+				case "$(uci -q get taosync.main.enabled 2>/dev/null)" in
+					1|on|true|yes|enabled)
+						if is_service_running && [ -x /etc/init.d/taosync ]; then
+							# Detach restart with stdio closed so rpcd returns the
+							# one-time generated password immediately without timing out.
+							( trap '' HUP; sleep 1; /etc/init.d/taosync restart ) >/dev/null 2>&1 </dev/null &
+						fi
+						;;
+				esac
+				printf '%s\n' "$result"
+				return 0
+				;;
+		esac
 	fi
 
 	case "$result" in

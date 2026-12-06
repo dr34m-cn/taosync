@@ -816,6 +816,7 @@ programUpdate:
   arch: 处理器架构
   currentVersion: 当前版本
   upToDateTag: 已是最新
+  aheadOfStableTag: 高于正式版 {version}
   latestVersionTag: 最新：{version}
   onlineTitle: 在线更新
   manualTitle: 手动更新
@@ -860,7 +861,9 @@ programUpdate:
   checkResultUpdateAvailable: 发现新版本：{latest}
   checkAlertUpdateAvailable: 发现新版本：{latest}（当前版本：{current}），请按下方步骤升级。
   checkResultUpToDate: 当前已是最新版本（{current}）
-  checkResultAhead: 当前版本（{current}）已是最新，最新正式版为 {latest}
+  checkResultAhead: 当前版本（{current}）高于最新正式版（{latest}）
+  checkResultAheadPreview: 当前版本（{current}）高于最新尝鲜版（{latest}）
+  checkResultNoPreview: 暂未找到适用于当前平台的尝鲜版
   checkResultFailed: 检查更新失败，请检查网络连接后重试
   openwrtChannelLabel: 更新通道
   openwrtMirrorLabel: 软件源镜像
@@ -929,7 +932,10 @@ demo:
   loginHint: 在线演示模式：已预填演示账号，直接点击登录即可体验。
 
 cronGen:
-  timezoneNotice: "预览使用浏览器时区 {browser}，作业按服务器时区 {server} 执行。"
+  timezoneNotice: "预览与执行均按服务器时区 {server} 计算（当前浏览器为 {browser}）。"
+  timezoneNoticeFallback: "浏览器无法识别服务器时区 {server}，预览暂按浏览器时区 {browser} 计算。"
+  weekdayPlaceholder: "0-6（0=周一）或 mon-sun"
+  dayAndWeekdayHint: "同时设置「日」和「周」时需同时满足（AND，与传统 crontab 的 OR 不同）。"
   incomplete: "请填写完整的{field}规则。"
   errors:
     invalid: "表达式无效。"
@@ -947,6 +953,7 @@ cronGen:
     namedRange: "{field}范围 {value} 的起点大于终点。"
     position: "无效的星期序位 {value}。"
     expression: "无法识别{field}表达式 {value}。"
+    impossibleDate: "所选月份与日期组合在日历中不存在（例如 2 月 30 日或 4 月 31 日）。"
   title: Cron 定时生成器
   presets: 常用预设
   presetLabels:
@@ -1030,7 +1037,7 @@ cronGen:
     hour: 例如 2,14 或 9-18/2
     day: 例如 1,15、last 或 1st fri
     month: 例如 1-6 或 jan,jun,dec
-    day_of_week: 例如 mon-fri 或 mon,wed,fri
+    day_of_week: 例如 mon-fri 或 0-4（0=周一…6=周日）
     year: 例如 2026 或 2026-2028
     week: 例如 1-52/2
   effectiveRange: 生效时间范围（选填）

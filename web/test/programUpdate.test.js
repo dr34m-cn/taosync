@@ -6,6 +6,7 @@ import {
   IGNORED_UPDATE_VERSION_STORAGE_KEY,
   LATEST_STABLE_OPTION,
   OPENWRT_FEED_MIRRORS,
+  buildDevUpdateCheckFromReleases,
   buildOpenWrtUpdateGuide,
   buildSourceOptions,
   buildUpdateCheckFromReleases,
@@ -164,19 +165,19 @@ test('resolveCurrentVersionStatus reports up-to-date or latest version from chec
   );
   assert.deepEqual(
     resolveCurrentVersionStatus('v0.5.2', { currentVersion: 'v0.5.2', latestVersion: 'v0.5.2', hasUpdate: false, checked: true }, null),
-    { isLatest: true, latestVersion: 'v0.5.2' },
+    { isLatest: true, isAhead: false, latestVersion: 'v0.5.2' },
   );
   assert.deepEqual(
     resolveCurrentVersionStatus('v0.5.1', { currentVersion: 'v0.5.1', latestVersion: 'v0.5.2', hasUpdate: true, checked: true }, null),
-    { isLatest: false, latestVersion: 'v0.5.2' },
+    { isLatest: false, isAhead: false, latestVersion: 'v0.5.2' },
   );
   assert.deepEqual(
-    resolveCurrentVersionStatus('v0.5.3-dev-test-build0', { currentVersion: 'v0.5.3-dev-test-build0', latestVersion: 'v0.5.2', hasUpdate: true, checked: true }, null),
-    { isLatest: false, latestVersion: 'v0.5.2' },
+    resolveCurrentVersionStatus('v0.5.3-dev-test-build0', { currentVersion: 'v0.5.3-dev-test-build0', latestVersion: 'v0.5.2', hasUpdate: false, checked: true }, null),
+    { isLatest: false, isAhead: true, latestVersion: 'v0.5.2' },
   );
   assert.deepEqual(
     resolveCurrentVersionStatus('', { currentVersion: '', latestVersion: 'v0.5.2', hasUpdate: false, checked: true }, null),
-    { isLatest: false, latestVersion: 'v0.5.2' },
+    { isLatest: false, isAhead: false, latestVersion: 'v0.5.2' },
   );
   assert.deepEqual(
     resolveCurrentVersionStatus(
@@ -184,11 +185,11 @@ test('resolveCurrentVersionStatus reports up-to-date or latest version from chec
       { currentVersion: 'v0.5.2', latestVersion: 'v0.5.2', hasUpdate: false, checked: true },
       { ...sampleReleases, latestVersion: 'v0.5.3' },
     ),
-    { isLatest: false, latestVersion: 'v0.5.3' },
+    { isLatest: false, isAhead: false, latestVersion: 'v0.5.3' },
   );
   assert.deepEqual(
     resolveCurrentVersionStatus('', null, { ...sampleReleases, currentVersion: 'v0.5.2', latestVersion: 'v0.5.2' }),
-    { isLatest: true, latestVersion: 'v0.5.2' },
+    { isLatest: true, isAhead: false, latestVersion: 'v0.5.2' },
   );
 });
 
@@ -345,25 +346,29 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   assert.equal(withUpdate.feedUrl, 'https://tao-release.dr34m.cn/taosync-release/openwrt/stable/arm64');
   assert.equal(withUpdate.publicKeyUrl, 'https://tao-release.dr34m.cn/taosync-release/openwrt/taosync.pub');
   assert.equal(withUpdate.feedLine, 'src/gz taosync https://tao-release.dr34m.cn/taosync-release/openwrt/stable/arm64');
+  assert.match(withUpdate.feedSetupCommand, /mkdir -p \/etc\/opkg &&/);
   assert.match(withUpdate.feedSetupCommand, /\/etc\/opkg\/customfeeds\.conf/);
-  assert.match(withUpdate.feedSetupCommand, /src\/gz taosync https:\/\/tao-release\.dr34m\.cn\/taosync-release\/openwrt\/stable\/arm64/);
+  assert.match(withUpdate.feedSetupCommand, /tail -c 1 \/etc\/opkg\/customfeeds\.conf/);
+  assert.match(withUpdate.feedSetupCommand, /'src\/gz taosync https:\/\/tao-release\.dr34m\.cn\/taosync-release\/openwrt\/stable\/arm64'/);
   assert.equal(
     withUpdate.feedKeyCommand,
-    'wget -O /tmp/taosync.pub https://tao-release.dr34m.cn/taosync-release/openwrt/taosync.pub\nopkg-key add /tmp/taosync.pub\nrm -f /tmp/taosync.pub',
+    "(trap 'rm -f /tmp/taosync.pub' EXIT; wget -O /tmp/taosync.pub 'https://tao-release.dr34m.cn/taosync-release/openwrt/taosync.pub' && opkg-key add /tmp/taosync.pub)",
   );
-  assert.equal(
-    withUpdate.feedUpgradeCommand,
-    'opkg update\nopkg upgrade taosync luci-app-taosync luci-i18n-taosync-zh-cn',
-  );
+  assert.match(withUpdate.feedUpgradeCommand, /^opkg update &&/m);
+  assert.match(withUpdate.feedUpgradeCommand, /opkg list-installed/);
+  assert.match(withUpdate.feedUpgradeCommand, /opkg upgrade \$\{pkgs:-taosync\}/);
   assert.equal(withUpdate.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/tag/v0.5.5');
   assert.equal(withUpdate.cnbReleasesUrl, 'https://cnb.cool/dr34m/taosync/-/releases/tag/v0.5.5');
-  assert.match(withUpdate.opkgCommand, /tar -xzf taoSync-v0\.5\.5-openwrt-arm64\.tar\.gz &&/);
+  assert.match(withUpdate.opkgCommand, /mktemp -d \/tmp\/taosync-up\.XXXXXX/);
+  assert.match(withUpdate.opkgCommand, /trap 'rm -rf "\$dir"' EXIT/);
+  assert.match(withUpdate.opkgCommand, /tar -xzf 'taoSync-v0\.5\.5-openwrt-arm64\.tar\.gz' -C "\$dir" &&/);
+  assert.match(withUpdate.opkgCommand, /\$1 == "arch"/);
   assert.doesNotMatch(withUpdate.opkgCommand, /sort -k/);
   assert.match(withUpdate.opkgCommand, /sort -nr/);
-  assert.match(withUpdate.opkgCommand, /opkg install \.\/taosync_\*\.ipk \.\/luci-app-taosync_\*\.ipk \.\/luci-i18n-taosync-zh-cn_\*\.ipk &&/);
+  assert.match(withUpdate.opkgCommand, /opkg install "\$dir"\/taosync_\*\.ipk "\$dir"\/luci-app-taosync_\*\.ipk "\$dir"\/luci-i18n-taosync-zh-cn_\*\.ipk &&/);
   assert.match(withUpdate.opkgCommand, /\/etc\/init\.d\/taosync restart/);
 
-  // Defaults to stable even when currently running a DEV build.
+  // Defaults to stable even when currently running a DEV build, without pointing offline bundle at an older stable tag.
   const devCurrentDefault = buildOpenWrtUpdateGuide({
     target: 'openwrt-amd64',
     currentVersion: 'v0.5.5-dev-test-build3',
@@ -371,6 +376,10 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   });
   assert.equal(devCurrentDefault.channel, 'stable');
   assert.equal(devCurrentDefault.feedUrl, 'https://tao-release.dr34m.cn/taosync-release/openwrt/stable/amd64');
+  assert.equal(devCurrentDefault.version, '<version>');
+  assert.equal(devCurrentDefault.archiveName, 'taoSync-<version>-openwrt-amd64.tar.gz');
+  assert.equal(devCurrentDefault.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/latest');
+  assert.equal(devCurrentDefault.cnbReleasesUrl, 'https://cnb.cool/dr34m/taosync/-/releases');
 
   const devR2 = buildOpenWrtUpdateGuide({
     target: 'openwrt-amd64',
@@ -383,10 +392,25 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   assert.equal(devR2.mirror, 'r2');
   assert.equal(devR2.feedUrl, 'https://cdn.20240303.xyz/taosync-release/openwrt/dev/amd64');
   assert.equal(devR2.publicKeyUrl, 'https://cdn.20240303.xyz/taosync-release/openwrt/taosync.pub');
+  assert.equal(devR2.githubReleasesUrl, null);
+  assert.equal(devR2.cnbReleasesUrl, 'https://cnb.cool/dr34m/taosync/-/releases');
+  assert.equal(devR2.archiveName, 'taoSync-<version>-openwrt-amd64.tar.gz');
   assert.equal(
     devR2.feedKeyCommand,
-    'wget -O /tmp/taosync.pub https://cdn.20240303.xyz/taosync-release/openwrt/taosync.pub\nopkg-key add /tmp/taosync.pub\nrm -f /tmp/taosync.pub',
+    "(trap 'rm -f /tmp/taosync.pub' EXIT; wget -O /tmp/taosync.pub 'https://cdn.20240303.xyz/taosync-release/openwrt/taosync.pub' && opkg-key add /tmp/taosync.pub)",
   );
+
+  const devWithNewer = buildOpenWrtUpdateGuide({
+    target: 'openwrt-arm64',
+    currentVersion: 'v0.5.5-dev-test-build3',
+    latestVersion: 'v0.5.4',
+    latestDevVersion: 'v0.5.5-dev-build8',
+    channel: 'dev',
+  });
+  assert.equal(devWithNewer.version, 'v0.5.5-dev-build8');
+  assert.equal(devWithNewer.archiveName, 'taoSync-v0.5.5-dev-build8-openwrt-arm64.tar.gz');
+  assert.equal(devWithNewer.githubReleasesUrl, null);
+  assert.equal(devWithNewer.cnbReleasesUrl, 'https://cnb.cool/dr34m/taosync/-/releases/tag/v0.5.5-dev-build8');
 
   const fallback = buildOpenWrtUpdateGuide({
     target: 'invalid-target',
@@ -401,27 +425,53 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   assert.equal(fallback.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/latest');
 });
 
-test('resolveUpdateCheckFeedback classifies newer release, up-to-date, ahead dev build, and failed checks', () => {
+test('resolveUpdateCheckFeedback classifies newer release, up-to-date, ahead dev build, dev channel, unauthorized, and failed checks', () => {
   assert.deepEqual(
     resolveUpdateCheckFeedback({ currentVersion: 'v0.5.4', latestVersion: 'v0.5.5', hasUpdate: true, checked: true }),
-    { status: 'update_available', currentVersion: 'v0.5.4', latestVersion: 'v0.5.5' },
+    { status: 'update_available', channel: 'stable', currentVersion: 'v0.5.4', latestVersion: 'v0.5.5' },
   );
   assert.deepEqual(
     resolveUpdateCheckFeedback({ currentVersion: 'v0.5.5', latestVersion: 'v0.5.5', hasUpdate: false, checked: true }),
-    { status: 'up_to_date', currentVersion: 'v0.5.5', latestVersion: 'v0.5.5' },
+    { status: 'up_to_date', channel: 'stable', currentVersion: 'v0.5.5', latestVersion: 'v0.5.5' },
   );
   assert.deepEqual(
     resolveUpdateCheckFeedback({ currentVersion: 'v0.5.5-dev-test-build4', latestVersion: 'v0.5.4', hasUpdate: false, checked: true }),
-    { status: 'ahead', currentVersion: 'v0.5.5-dev-test-build4', latestVersion: 'v0.5.4' },
+    { status: 'ahead', channel: 'stable', currentVersion: 'v0.5.5-dev-test-build4', latestVersion: 'v0.5.4' },
+  );
+  assert.deepEqual(
+    resolveUpdateCheckFeedback({ unauthorized: true, channel: 'stable', message: 'Expired' }, 'v0.5.4'),
+    { status: 'unauthorized', channel: 'stable', currentVersion: 'v0.5.4', latestVersion: null, message: 'Expired' },
+  );
+  assert.deepEqual(
+    resolveUpdateCheckFeedback({ currentVersion: 'v0.5.4', latestVersion: null, hasUpdate: false, checked: true, channel: 'dev' }),
+    { status: 'no_preview', channel: 'dev', currentVersion: 'v0.5.4', latestVersion: null },
   );
   assert.deepEqual(
     resolveUpdateCheckFeedback({ currentVersion: 'v0.5.4', latestVersion: null, hasUpdate: false, checked: false }),
-    { status: 'error', currentVersion: 'v0.5.4', latestVersion: null },
+    { status: 'error', channel: 'stable', currentVersion: 'v0.5.4', latestVersion: null },
   );
   assert.deepEqual(
     resolveUpdateCheckFeedback(null, 'v0.5.4'),
-    { status: 'error', currentVersion: 'v0.5.4', latestVersion: null },
+    { status: 'error', channel: 'stable', currentVersion: 'v0.5.4', latestVersion: null },
   );
+
+  const devCheck = buildDevUpdateCheckFromReleases({
+    currentVersion: 'v0.5.5-dev-test-build3',
+    latestVersion: 'v0.5.4',
+    versions: [
+      { version: 'v0.5.4', channel: 'stable' },
+      { version: 'v0.5.5-dev-test-build5', channel: 'dev' },
+      { version: 'v0.5.5-dev-build9', channel: 'dev' },
+    ],
+  });
+  assert.deepEqual(devCheck, {
+    currentVersion: 'v0.5.5-dev-test-build3',
+    latestVersion: 'v0.5.5-dev-build9',
+    latestDevVersion: 'v0.5.5-dev-build9',
+    hasUpdate: true,
+    checked: true,
+    channel: 'dev',
+  });
 });
 
 test('resolveOpenWrtCheckAlert stays silent on passive non-update checks and renders manual check feedback', () => {
@@ -465,9 +515,34 @@ test('resolveOpenWrtCheckAlert stays silent on passive non-update checks and ren
   assert.deepEqual(
     resolveOpenWrtCheckAlert(resolveUpdateCheckFeedback(aheadPassive), aheadPassive, 'v0.5.5-dev-test-build5'),
     {
-      type: 'success',
+      type: 'info',
       key: 'programUpdate.checkResultAhead',
       params: { current: 'v0.5.5-dev-test-build5', latest: 'v0.5.4' },
+    },
+  );
+  assert.deepEqual(
+    resolveOpenWrtCheckAlert(
+      resolveUpdateCheckFeedback({ currentVersion: 'v0.5.5', latestVersion: 'v0.5.5-dev-build7', hasUpdate: false, checked: true, channel: 'dev' }),
+      null,
+      'v0.5.5',
+    ),
+    {
+      type: 'info',
+      key: 'programUpdate.checkResultAheadPreview',
+      params: { current: 'v0.5.5', latest: 'v0.5.5-dev-build7' },
+    },
+  );
+  assert.deepEqual(
+    resolveOpenWrtCheckAlert(
+      resolveUpdateCheckFeedback({ unauthorized: true, message: 'Session expired' }, 'v0.5.4'),
+      null,
+      'v0.5.4',
+    ),
+    {
+      type: 'warning',
+      key: 'network.loginExpired',
+      params: {},
+      message: 'Session expired',
     },
   );
   assert.deepEqual(

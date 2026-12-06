@@ -38,13 +38,43 @@ rm -rf \
 
 cp main_android.py main.py
 
-ver_num="${VERSION#v}"
+ver_num="${VERSION#[vV]}"
 sed -i "s/^version = .*/version = $ver_num/" "$BUILDOZER_SPEC"
-IFS='.' read -r major minor patch <<< "$ver_num"
-major="${major%%[!0-9]*}"; major="${major:-0}"
-minor="${minor%%[!0-9]*}"; minor="${minor:-0}"
-patch="${patch%%[!0-9]*}"; patch="${patch:-0}"
-numeric_version=$(( major*10000 + minor*100 + patch ))
+# 单调递增编码 ((major*100 + minor)*100 + patch)*1000 + slot：
+# 预发布/DEV 取 build 序号（0..998），正式版固定 999，保证同主版本内
+# dev-test/dev/pre -> 后续 build -> 正式版严格递增，且高于旧版 v0.5.4 (504)。
+numeric_version=$(python - "$VERSION" <<'PY'
+import re
+import sys
+
+version = sys.argv[1].strip()
+match = re.fullmatch(r'[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-(.+))?', version)
+if not match:
+    sys.exit(f'Unsupported version format for Android versionCode: {version!r}')
+major = int(match.group(1))
+minor = int(match.group(2) or 0)
+patch = int(match.group(3) or 0)
+suffix = match.group(4)
+if minor >= 100 or patch >= 100:
+    sys.exit(f'Android versionCode minor/patch overflow in {version!r} (must be < 100)')
+if suffix is None:
+    slot = 999
+else:
+    build_match = (
+        re.search(r'(?:^|[-_.])build(\d+)$', suffix, re.IGNORECASE)
+        or re.search(r'(\d+)$', suffix)
+    )
+    if not build_match:
+        sys.exit(f'Pre-release version {version!r} missing numeric build number for Android versionCode')
+    slot = int(build_match.group(1))
+    if slot >= 999:
+        sys.exit(f'Android versionCode build number overflow in {version!r} (must be < 999)')
+code = ((major * 100 + minor) * 100 + patch) * 1000 + slot
+if not (1 <= code <= 2147483647):
+    sys.exit(f'Android versionCode out of range ({code}) for {version!r}')
+print(code)
+PY
+)
 # android.numeric_version 必须位于 [app] 段，buildozer 才会传 --numeric-version 给 p4a；
 # 否则 p4a 会按 --version 拆分计算 versionCode，遇到 pre-release 后缀(如 3-pre-build0)
 # 触发 int() 失败。先删除任意位置的旧行，再紧随 [app] 段的 version 行之后插入。

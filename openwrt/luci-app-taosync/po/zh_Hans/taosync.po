@@ -197,3 +197,6 @@ msgstr "暂无日志内容。"
 
 msgid "Failed to load logs."
 msgstr "加载日志失败。"
+
+msgid "HTTP port cannot match the enabled HTTPS port (%s)."
+msgstr "HTTP 端口不能与已启用的 HTTPS 端口（%s）相同。"

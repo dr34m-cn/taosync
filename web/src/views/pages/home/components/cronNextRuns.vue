@@ -33,6 +33,7 @@ const schedule = computed(() =>
   evaluateCronSchedule(props.job, {
     count: 10,
     now: now.value,
+    timeZone: props.serverZone,
   }),
 );
 
@@ -82,7 +83,7 @@ const weekdayShort = (weekdayIndex) => {
           {{ t("home.cronNextDisabledTip") }}
         </div>
         <ol class="cron-popover-list">
-          <li v-for="(run, index) in schedule.runs" :key="run.formatted" class="cron-popover-item">
+          <li v-for="(run, index) in schedule.runs" :key="`${index}-${run.formatted}`" class="cron-popover-item">
             <span class="cron-popover-index">{{ index + 1 }}</span>
             <span class="cron-popover-datetime">{{ run.formatted }}</span>
             <span class="cron-popover-weekday">{{ weekdayShort(run.weekday) }}</span>
@@ -93,7 +94,7 @@ const weekdayShort = (weekdayIndex) => {
         </div>
       </div>
     </el-popover>
-    <CronTimezoneNotice v-if="nextRun" :server-zone="serverZone" />
+    <CronTimezoneNotice v-if="schedule.valid" :server-zone="serverZone" />
   </div>
 </template>
 

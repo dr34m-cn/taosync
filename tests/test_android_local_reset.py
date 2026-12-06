@@ -6,6 +6,8 @@ import re
 import shutil
 import sqlite3
 import stat
+import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -624,6 +626,10 @@ class AndroidDataPersistenceTest(unittest.TestCase):
             self.assertTrue(path.is_file(), f'Missing {path}')
             self.assertNotIn(b'\r\n', path.read_bytes(), f'Expected LF line endings in {path}')
 
+        gitattributes = (ROOT / '.gitattributes').read_text(encoding='utf-8')
+        for rule in ('*.sh text eol=lf', '*.Dockerfile text eol=lf', '*.dockerignore text eol=lf', '.github/workflows/*.yml text eol=lf'):
+            self.assertIn(rule, gitattributes)
+
         dockerfile = dockerfile_path.read_text(encoding='utf-8')
         match = re.search(r'^ARG\s+P4A_VERSION=(\S+)', dockerfile, re.MULTILINE)
         self.assertIsNotNone(match)
@@ -655,6 +661,47 @@ class AndroidDataPersistenceTest(unittest.TestCase):
         self.assertIn('Lcom/github/taosync/ApkInstaller;', script)
         self.assertIn('keytool -printcert -jarfile', script)
 
+        # Verify embedded monotonic Android versionCode calculation across dev/pre/stable.
+        code_match = re.search(
+            r"numeric_version=\$\(python - \"\$VERSION\" <<'PY'\n(.*?)\nPY\n\)",
+            script,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(code_match)
+        snippet = code_match.group(1)
+
+        def eval_version_code(ver):
+            proc = subprocess.run(
+                [sys.executable, '-c', snippet, ver],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+
+        ordered_versions = [
+            'v0.5.5-dev-test-build0',
+            'v0.5.5-dev-test-build1',
+            'v0.5.5-dev-test-build7',
+            'v0.5.5-dev-build8',
+            'v0.5.5-pre-build10',
+            'v0.5.5',
+            'v0.5.6-dev-build0',
+            'v1.0.0',
+        ]
+        codes = []
+        for ver in ordered_versions:
+            rc, out, err = eval_version_code(ver)
+            self.assertEqual(rc, 0, f'Failed for {ver}: {err}')
+            code = int(out)
+            self.assertGreater(code, 504)
+            self.assertLessEqual(code, 2147483647)
+            codes.append(code)
+        self.assertEqual(codes, sorted(set(codes)))
+        self.assertEqual(eval_version_code('V0.5.5')[1], eval_version_code('v0.5.5')[1])
+        self.assertNotEqual(eval_version_code('v0.5.100')[0], 0)
+        self.assertNotEqual(eval_version_code('v0.5.5-dev')[0], 0)
+
         base_wf = yaml.safe_load(base_wf_path.read_text(encoding='utf-8'))
         base_on = base_wf.get('on', base_wf.get(True))
         self.assertIn('workflow_dispatch', base_on)
@@ -674,6 +721,12 @@ class AndroidDataPersistenceTest(unittest.TestCase):
         self.assertIn('oci-mediatypes=true', outputs)
         self.assertIn('compression=zstd', outputs)
         self.assertIn('force-compression=true', outputs)
+        cache_to = push_steps[0]['with']['cache-to']
+        cache_from = push_steps[0]['with']['cache-from']
+        self.assertIn('mode=max', cache_to)
+        self.assertIn(':buildcache', cache_to)
+        self.assertIn(':buildcache', cache_from)
+        self.assertNotIn('type=inline', cache_to)
 
         build_wf = yaml.safe_load(build_wf_path.read_text(encoding='utf-8'))
         android_job = build_wf['jobs']['build-android']

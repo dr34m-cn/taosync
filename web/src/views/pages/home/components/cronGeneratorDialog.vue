@@ -21,7 +21,7 @@ import {
 } from "@/utils/apschedulerCron";
 
 const emit = defineEmits(["apply"]);
-defineProps({ serverZone: String });
+const props = defineProps({ serverZone: String });
 const { t } = useI18n();
 
 const TAB_FIELDS = [
@@ -130,6 +130,8 @@ const isTabConstrained = (fieldName) => {
   return expr !== "*";
 };
 
+const showDayAndWeekdayHint = computed(() => isTabConstrained("day") && isTabConstrained("day_of_week"));
+
 const formError = computed(() => {
   const field = incompleteGeneratorField(state.value);
   if (field) return t("cronGen.incomplete", { field: t(`cronGen.tabs.${field}`) });
@@ -137,8 +139,8 @@ const formError = computed(() => {
   const endRaw = state.value.end_date;
   if (!startRaw || !endRaw) return null;
   try {
-    const startParsed = parseApsDateTime(startRaw);
-    const endParsed = parseApsDateTime(endRaw);
+    const startParsed = parseApsDateTime(startRaw, props.serverZone);
+    const endParsed = parseApsDateTime(endRaw, props.serverZone);
     if (startParsed && endParsed && compareParts(startParsed.parts, endParsed.parts) > 0) {
       return t("cronGen.dateRangeInvalid");
     }
@@ -158,6 +160,7 @@ const schedulePreview = computed(() => {
   return evaluateCronSchedule(generatedFields.value, {
     count: 10,
     now: now.value,
+    timeZone: props.serverZone,
   });
 });
 
@@ -505,6 +508,14 @@ defineExpose({ open });
                 <span class="field-chip-val">{{ entry.value }}</span>
               </div>
             </div>
+            <el-alert
+              v-if="showDayAndWeekdayHint"
+              type="info"
+              :closable="false"
+              show-icon
+              :description="t('cronGen.dayAndWeekdayHint')"
+              class="preview-alert"
+            />
           </section>
 
           <section class="preview-card runs-card">
@@ -537,7 +548,7 @@ defineExpose({ open });
             </div>
             <template v-else>
               <ol class="runs-list">
-                <li v-for="(run, index) in schedulePreview.runs" :key="run.formatted" class="runs-item">
+                <li v-for="(run, index) in schedulePreview.runs" :key="`${index}-${run.formatted}`" class="runs-item">
                   <span class="runs-index">{{ index + 1 }}</span>
                   <span class="runs-datetime">{{ run.formatted }}</span>
                   <span class="runs-weekday">{{ weekdayShort(run.weekday) }}</span>

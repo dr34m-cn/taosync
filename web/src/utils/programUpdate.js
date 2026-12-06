@@ -182,18 +182,49 @@ export function resolveCurrentVersionStatus(currentVersion = '', updateCheck = n
   const latest = String(releases?.latestVersion || updateCheck?.latestVersion || '').trim();
   if (!latest) return null;
   const current = String(currentVersion || releases?.currentVersion || updateCheck?.currentVersion || '').trim();
+  const cmp = current ? compareVersions(current, latest) : null;
+  const isLatest = Boolean(current && (current === latest || (cmp !== null && cmp === 0)));
+  const isAhead = Boolean(current && cmp !== null && cmp > 0);
   return {
-    isLatest: Boolean(current && current === latest),
+    isLatest,
+    isAhead,
     latestVersion: latest,
   };
 }
 
 export function resolveUpdateCheckFeedback(updateCheck = null, currentVersion = '') {
   const current = String(currentVersion || updateCheck?.currentVersion || '').trim();
+  const channel = updateCheck?.channel === 'dev' ? 'dev' : 'stable';
+  if (updateCheck?.unauthorized) {
+    return {
+      status: 'unauthorized',
+      channel,
+      currentVersion: current,
+      latestVersion: null,
+      message: String(updateCheck.message || '').trim(),
+    };
+  }
   const latest = String(updateCheck?.latestVersion || '').trim();
-  if (!updateCheck || !updateCheck.checked || !latest) {
+  if (!updateCheck || !updateCheck.checked) {
     return {
       status: 'error',
+      channel,
+      currentVersion: current,
+      latestVersion: null,
+    };
+  }
+  if (!latest) {
+    if (channel === 'dev') {
+      return {
+        status: 'no_preview',
+        channel,
+        currentVersion: current,
+        latestVersion: null,
+      };
+    }
+    return {
+      status: 'error',
+      channel,
       currentVersion: current,
       latestVersion: null,
     };
@@ -201,6 +232,7 @@ export function resolveUpdateCheckFeedback(updateCheck = null, currentVersion = 
   if (updateCheck.hasUpdate || (current && isNewerVersion(latest, current))) {
     return {
       status: 'update_available',
+      channel,
       currentVersion: current,
       latestVersion: latest,
     };
@@ -209,12 +241,14 @@ export function resolveUpdateCheckFeedback(updateCheck = null, currentVersion = 
   if (cmp !== null && cmp > 0) {
     return {
       status: 'ahead',
+      channel,
       currentVersion: current,
       latestVersion: latest,
     };
   }
   return {
     status: 'up_to_date',
+    channel,
     currentVersion: current || latest,
     latestVersion: latest,
   };
@@ -222,6 +256,21 @@ export function resolveUpdateCheckFeedback(updateCheck = null, currentVersion = 
 
 export function resolveOpenWrtCheckAlert(checkFeedback = null, updateCheck = null, currentVersion = '') {
   if (checkFeedback) {
+    if (checkFeedback.status === 'unauthorized') {
+      return {
+        type: 'warning',
+        key: 'network.loginExpired',
+        params: {},
+        message: checkFeedback.message || '',
+      };
+    }
+    if (checkFeedback.status === 'no_preview') {
+      return {
+        type: 'info',
+        key: 'programUpdate.checkResultNoPreview',
+        params: {},
+      };
+    }
     if (checkFeedback.status === 'update_available') {
       return {
         type: 'warning',
@@ -245,8 +294,10 @@ export function resolveOpenWrtCheckAlert(checkFeedback = null, updateCheck = nul
     }
     if (checkFeedback.status === 'ahead') {
       return {
-        type: 'success',
-        key: 'programUpdate.checkResultAhead',
+        type: 'info',
+        key: checkFeedback.channel === 'dev'
+          ? 'programUpdate.checkResultAheadPreview'
+          : 'programUpdate.checkResultAhead',
         params: {
           current: checkFeedback.currentVersion,
           latest: checkFeedback.latestVersion,
@@ -273,6 +324,35 @@ export function resolveOpenWrtCheckAlert(checkFeedback = null, updateCheck = nul
     };
   }
   return null;
+}
+
+export function buildDevUpdateCheckFromReleases(releases, currentVersion = '') {
+  if (!releases || typeof releases !== 'object') return null;
+  const releaseCurrent = String(releases.currentVersion || '').trim();
+  const current = String(currentVersion || releaseCurrent).trim();
+  const versions = Array.isArray(releases.versions) ? releases.versions : [];
+  let latestDev = null;
+  for (const item of versions) {
+    if (item?.channel !== 'dev') continue;
+    const candidate = String(item.version || '').trim();
+    if (!candidate) continue;
+    if (!latestDev) {
+      latestDev = candidate;
+      continue;
+    }
+    const cmp = compareVersions(candidate, latestDev);
+    if (cmp !== null && cmp > 0) {
+      latestDev = candidate;
+    }
+  }
+  return {
+    currentVersion: current,
+    latestVersion: latestDev,
+    latestDevVersion: latestDev,
+    hasUpdate: Boolean(latestDev && current && isNewerVersion(latestDev, current)),
+    checked: true,
+    channel: 'dev',
+  };
 }
 
 export function buildUpdateCheckFromReleases(releases, currentVersion = '') {
@@ -397,56 +477,88 @@ export const OPENWRT_FEED_MIRRORS = [
   },
 ];
 
+function shellSingleQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
 export function buildOpenWrtUpdateGuide({
   target = '',
   currentVersion = '',
   latestVersion = '',
+  latestDevVersion = '',
   channel = 'stable',
   mirror = 'esa',
 } = {}) {
   const normalizedTarget = String(target || '').trim();
-  const safeTarget = normalizedTarget.startsWith('openwrt-') ? normalizedTarget : 'openwrt-amd64';
-  const arch = safeTarget.slice('openwrt-'.length) || 'amd64';
+  const rawArch = normalizedTarget.startsWith('openwrt-') ? normalizedTarget.slice('openwrt-'.length) : '';
+  const arch = /^[a-z0-9-]+$/i.test(rawArch) ? rawArch : 'amd64';
+  const safeTarget = `openwrt-${arch}`;
   const safeChannel = channel === 'dev' ? 'dev' : 'stable';
   const mirrorEntry = OPENWRT_FEED_MIRRORS.find(item => item.id === mirror) || OPENWRT_FEED_MIRRORS[0];
   const latest = String(latestVersion || '').trim();
+  const latestDev = String(latestDevVersion || '').trim();
   const current = String(currentVersion || '').trim();
-  const version = latest || current || 'latest';
+
+  let version;
+  let githubReleasesUrl;
+  let cnbReleasesUrl;
+  if (safeChannel === 'dev') {
+    const devCmp = latestDev && current ? compareVersions(latestDev, current) : null;
+    const useDevTag = Boolean(latestDev && (devCmp === null || devCmp >= 0));
+    version = useDevTag ? latestDev : '<version>';
+    githubReleasesUrl = null;
+    cnbReleasesUrl = useDevTag
+      ? `https://cnb.cool/dr34m/taosync/-/releases/tag/${encodeURIComponent(latestDev)}`
+      : 'https://cnb.cool/dr34m/taosync/-/releases';
+  } else {
+    const stableCmp = current && latest ? compareVersions(current, latest) : null;
+    const aheadOfStable = Boolean(stableCmp !== null && stableCmp > 0);
+    if (aheadOfStable) {
+      version = '<version>';
+      githubReleasesUrl = 'https://github.com/dr34m-cn/taosync/releases/latest';
+      cnbReleasesUrl = 'https://cnb.cool/dr34m/taosync/-/releases';
+    } else {
+      version = latest || current || 'latest';
+      githubReleasesUrl = latest
+        ? `https://github.com/dr34m-cn/taosync/releases/tag/${encodeURIComponent(latest)}`
+        : 'https://github.com/dr34m-cn/taosync/releases/latest';
+      cnbReleasesUrl = latest
+        ? `https://cnb.cool/dr34m/taosync/-/releases/tag/${encodeURIComponent(latest)}`
+        : 'https://cnb.cool/dr34m/taosync/-/releases';
+    }
+  }
+
   const archiveName = `taoSync-${version}-${safeTarget}.tar.gz`;
-  const githubReleasesUrl = latest
-    ? `https://github.com/dr34m-cn/taosync/releases/tag/${encodeURIComponent(latest)}`
-    : 'https://github.com/dr34m-cn/taosync/releases/latest';
-  const cnbReleasesUrl = latest
-    ? `https://cnb.cool/dr34m/taosync/-/releases/tag/${encodeURIComponent(latest)}`
-    : 'https://cnb.cool/dr34m/taosync/-/releases';
   const feedUrl = `${mirrorEntry.baseUrl}/${safeChannel}/${arch}`;
   const publicKeyUrl = `${mirrorEntry.baseUrl}/taosync.pub`;
   const feedLine = `src/gz taosync ${feedUrl}`;
   const feedSetupCommand = [
-    "sed -i '/^src\\/gz taosync /d' /etc/opkg/customfeeds.conf",
-    `echo '${feedLine}' >> /etc/opkg/customfeeds.conf`,
+    'mkdir -p /etc/opkg &&',
+    "([ ! -f /etc/opkg/customfeeds.conf ] || sed -i '/^[[:space:]]*src\\/gz[[:space:]]\\{1,\\}taosync[[:space:]]/d' /etc/opkg/customfeeds.conf) &&",
+    `{ [ ! -s /etc/opkg/customfeeds.conf ] || [ -z "$(tail -c 1 /etc/opkg/customfeeds.conf)" ] || printf '\\n'; printf '%s\\n' ${shellSingleQuote(feedLine)}; } >> /etc/opkg/customfeeds.conf`,
   ].join('\n');
-  const feedKeyCommand = [
-    `wget -O /tmp/taosync.pub ${publicKeyUrl}`,
-    'opkg-key add /tmp/taosync.pub',
-    'rm -f /tmp/taosync.pub',
-  ].join('\n');
+  const feedKeyCommand = `(trap 'rm -f /tmp/taosync.pub' EXIT; wget -O /tmp/taosync.pub ${shellSingleQuote(publicKeyUrl)} && opkg-key add /tmp/taosync.pub)`;
   const feedUpgradeCommand = [
-    'opkg update',
-    'opkg upgrade taosync luci-app-taosync luci-i18n-taosync-zh-cn',
+    'opkg update &&',
+    'pkgs="$(opkg list-installed | awk \'/^(taosync|luci-app-taosync|luci-i18n-taosync-zh-cn) / {print $1}\')" &&',
+    'opkg upgrade ${pkgs:-taosync}',
   ].join('\n');
   const opkgCommand = [
-    `tar -xzf ${archiveName} &&`,
-    `set -- ./taosync-abi-${arch}_1_*.ipk &&`,
-    'if [ -f "$1" ]; then',
-    '  abi=""',
-    '  for cpu in $(opkg print-architecture | awk \'$2 != "all" && $2 != "noarch" {print $3, $2}\' | sort -nr | awk \'{print $2}\'); do',
-    `    [ -f "./taosync-abi-${arch}_1_$cpu.ipk" ] && abi="./taosync-abi-${arch}_1_$cpu.ipk" && break`,
-    '  done',
-    `  [ -n "$abi" ] || { echo "No matching taosync-abi-${arch} package found" >&2; false; } && opkg install "$abi"`,
-    'fi &&',
-    'opkg install ./taosync_*.ipk ./luci-app-taosync_*.ipk ./luci-i18n-taosync-zh-cn_*.ipk &&',
-    '/etc/init.d/taosync restart',
+    'dir="$(mktemp -d /tmp/taosync-up.XXXXXX)" && (',
+    '  trap \'rm -rf "$dir"\' EXIT',
+    `  tar -xzf ${shellSingleQuote(archiveName)} -C "$dir" &&`,
+    `  set -- "$dir"/taosync-abi-${arch}_1_*.ipk &&`,
+    '  if [ -f "$1" ]; then',
+    '    abi=""',
+    '    for cpu in $(opkg print-architecture | awk \'$1 == "arch" && $2 != "all" && $2 != "noarch" {print $3, $2}\' | sort -nr | awk \'{print $2}\'); do',
+    `      [ -f "$dir/taosync-abi-${arch}_1_$cpu.ipk" ] && abi="$dir/taosync-abi-${arch}_1_$cpu.ipk" && break`,
+    '    done',
+    `    [ -n "$abi" ] || { echo "No matching taosync-abi-${arch} package found" >&2; exit 1; }`,
+    '    opkg install "$abi" || exit 1',
+    '  fi &&',
+    '  opkg install "$dir"/taosync_*.ipk "$dir"/luci-app-taosync_*.ipk "$dir"/luci-i18n-taosync-zh-cn_*.ipk &&',
+    '  /etc/init.d/taosync restart',
+    ')',
   ].join('\n');
   return {
     target: safeTarget,

@@ -17,6 +17,8 @@ const BASE_NOW = new Date(2026, 11, 3, 16, 30, 15, 0); // 2026-12-03 16:30:15 (T
 
 test("detects different server zones and incomplete generator rules", () => {
   assert.equal(cronTimezoneDifference("Etc/UTC", "UTC"), null);
+  assert.equal(cronTimezoneDifference("local", "Asia/Shanghai"), null);
+  assert.equal(cronTimezoneDifference("   ", "UTC"), null);
   assert.deepEqual(cronTimezoneDifference("Asia/Shanghai", "UTC"), { server: "Asia/Shanghai", browser: "UTC" });
   const state = hydrateGeneratorState({}, BASE_NOW);
   state.fields.hour = { mode: "range", rangeStart: null, rangeEnd: 5 };
@@ -108,6 +110,39 @@ test("handles month-end, weekday position, leap day, ISO week, and impossible da
 
   const impossible = getNextCronRuns({ month: "2", day: "30", hour: "0", minute: "0" }, { count: 10, now: BASE_NOW });
   assert.deepEqual(impossible, []);
+  const impossibleEval = evaluateCronSchedule({ month: "2", day: "30", hour: "0", minute: "0" }, { now: BASE_NOW });
+  assert.equal(impossibleEval.valid, false);
+  assert.equal(impossibleEval.errorCode, "impossibleDate");
+  const apr31Eval = evaluateCronSchedule({ month: "4,6,9,11", day: "31", hour: "0", minute: "0" }, { now: BASE_NOW });
+  assert.equal(apr31Eval.valid, false);
+  assert.equal(apr31Eval.errorCode, "impossibleDate");
+  const feb5thMon = evaluateCronSchedule({ month: "2", day: "5th mon", hour: "0", minute: "0" }, { now: BASE_NOW });
+  assert.equal(feb5thMon.valid, true);
+});
+
+test("evaluates next runs and offset-bearing boundaries in the requested server timeZone", () => {
+  // 2026-12-05T21:00:00Z is 2026-12-06 05:00:00 in Asia/Shanghai (+08:00).
+  const instant = new Date("2026-12-05T21:00:00Z");
+  const utcRuns = getNextCronRuns({ hour: "2", minute: "0" }, { count: 2, now: instant, timeZone: "UTC" });
+  assert.deepEqual(
+    utcRuns.map((r) => r.formatted),
+    ["2026-12-06 02:00:00", "2026-12-07 02:00:00"],
+  );
+  const shanghaiRuns = getNextCronRuns({ hour: "2", minute: "0" }, { count: 2, now: instant, timeZone: "Asia/Shanghai" });
+  assert.deepEqual(
+    shanghaiRuns.map((r) => r.formatted),
+    ["2026-12-07 02:00:00", "2026-12-08 02:00:00"],
+  );
+  // Offset start_date 2026-12-06 08:00:00+08:00 equals 2026-12-06 00:00:00 UTC.
+  const offsetStart = getNextCronRuns(
+    { hour: "2", minute: "0", start_date: "2026-12-06 08:00:00+08:00" },
+    { count: 1, now: instant, timeZone: "UTC" },
+  );
+  assert.deepEqual(offsetStart.map((r) => r.formatted), ["2026-12-06 02:00:00"]);
+  // Cross-month boundary: 2026-11-30T19:00:00Z is 2026-12-01 03:00:00 CST.
+  const monthEdge = new Date("2026-11-30T19:00:00Z");
+  const utcMonthly = getNextCronRuns({ day: "1", hour: "2", minute: "0" }, { count: 1, now: monthEdge, timeZone: "UTC" });
+  assert.deepEqual(utcMonthly.map((r) => r.formatted), ["2026-12-01 02:00:00"]);
 });
 
 test("respects start_date and end_date boundaries and returns fewer than 10 runs when capped", () => {

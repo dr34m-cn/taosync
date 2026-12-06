@@ -9,15 +9,50 @@ export const CRON_FIELD_NAMES = [
   "second",
 ];
 
+const ZONE_FORMATTER_CACHE = new Map();
+
+function getZonePartsFormatter(timeZone) {
+  const zone = typeof timeZone === "string" ? timeZone.trim() : "";
+  if (!zone || zone.toLowerCase() === "local") return null;
+  if (ZONE_FORMATTER_CACHE.has(zone)) {
+    return ZONE_FORMATTER_CACHE.get(zone);
+  }
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    ZONE_FORMATTER_CACHE.set(zone, formatter);
+    return formatter;
+  } catch {
+    ZONE_FORMATTER_CACHE.set(zone, null);
+    return null;
+  }
+}
+
+export function isSupportedTimeZone(timeZone) {
+  return getZonePartsFormatter(timeZone) !== null;
+}
+
 export function cronTimezoneDifference(server, browser = Intl.DateTimeFormat().resolvedOptions().timeZone) {
-  if (!server || !browser || server === browser) return null;
+  const serverZone = typeof server === "string" ? server.trim() : "";
+  const browserZone = typeof browser === "string" ? browser.trim() : "";
+  if (!serverZone || !browserZone || serverZone.toLowerCase() === "local" || serverZone === browserZone) {
+    return null;
+  }
   const canonical = (zone) => new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
   try {
-    if (canonical(server) === canonical(browser)) return null;
+    if (canonical(serverZone) === canonical(browserZone)) return null;
   } catch {
     // Some system zone names are unknown to the browser. Still show both names.
   }
-  return { server, browser };
+  return { server: serverZone, browser: browserZone };
 }
 
 export function incompleteGeneratorField(state) {
@@ -125,7 +160,33 @@ export function formatDateTimeParts(parts) {
   return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)} ${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}`;
 }
 
-export function dateToParts(date) {
+export function dateToParts(date, timeZone = null) {
+  const formatter = getZonePartsFormatter(timeZone);
+  if (formatter) {
+    const parts = formatter.formatToParts(date);
+    let year = 0;
+    let month = 1;
+    let day = 1;
+    let hour = 0;
+    let minute = 0;
+    let second = 0;
+    for (const part of parts) {
+      if (part.type === "year") year = Number(part.value);
+      else if (part.type === "month") month = Number(part.value);
+      else if (part.type === "day") day = Number(part.value);
+      else if (part.type === "hour") hour = Number(part.value);
+      else if (part.type === "minute") minute = Number(part.value);
+      else if (part.type === "second") second = Number(part.value);
+    }
+    return {
+      year,
+      month,
+      day,
+      hour: hour === 24 ? 0 : hour,
+      minute,
+      second,
+    };
+  }
   return {
     year: date.getFullYear(),
     month: date.getMonth() + 1,
@@ -169,23 +230,23 @@ function addSecondsToParts(parts, deltaSeconds) {
   };
 }
 
-function ceilDateToParts(date) {
+function ceilDateToParts(date, timeZone = null) {
   const ms = date.getMilliseconds();
-  const base = dateToParts(date);
+  const base = dateToParts(date, timeZone);
   if (ms > 0) {
     return addSecondsToParts(base, 1);
   }
   return base;
 }
 
-export function parseApsDateTime(input) {
+export function parseApsDateTime(input, timeZone = null) {
   if (input === null || input === undefined) return null;
   if (input instanceof Date) {
     if (Number.isNaN(input.getTime())) {
       throw new CronError("date");
     }
     return {
-      parts: dateToParts(input),
+      parts: dateToParts(input, timeZone),
       hasSubsecond: input.getMilliseconds() > 0,
     };
   }
@@ -226,7 +287,7 @@ export function parseApsDateTime(input) {
     const utcMs = Date.UTC(year, month - 1, day, hour, minute, second) - offsetMinutes * 60000;
     const localDate = new Date(utcMs);
     return {
-      parts: dateToParts(localDate),
+      parts: dateToParts(localDate, timeZone),
       hasSubsecond: microsecond > 0,
     };
   }
@@ -465,13 +526,13 @@ export function hasAnyCronField(config) {
   return CRON_ALL_KEYS.some((key) => normalizeNonEmptyValue(config[key]) !== null);
 }
 
-export function compileApsCron(config) {
+export function compileApsCron(config, { timeZone = null } = {}) {
   if (!config || typeof config !== "object" || !hasAnyCronField(config)) {
     throw new CronError("empty");
   }
 
-  const startParsed = parseApsDateTime(normalizeNonEmptyValue(config.start_date));
-  const endParsed = parseApsDateTime(normalizeNonEmptyValue(config.end_date));
+  const startParsed = parseApsDateTime(normalizeNonEmptyValue(config.start_date), timeZone);
+  const endParsed = parseApsDateTime(normalizeNonEmptyValue(config.end_date), timeZone);
 
   const values = {};
   for (const fieldName of CRON_FIELD_NAMES) {
@@ -559,12 +620,31 @@ function setFieldValue(fields, dateParts, fieldnum, newValue) {
   return values;
 }
 
-function computeSingleNextFire(compiled, previousParts, nowDate) {
+// Seven leap years covering every possible Gregorian weekday alignment (Feb 29 Sun..Sat).
+const LEAP_YEAR_TEMPLATES = [2004, 2008, 2012, 2016, 2020, 2024, 2028];
+
+function isImpossibleMonthDayCombo(compiled) {
+  const monthField = compiled.fields[1];
+  const dayField = compiled.fields[2];
+  if (!monthField || !dayField) return false;
+  for (let month = 1; month <= 12; month += 1) {
+    const probe = { year: 2024, month, day: 1, hour: 0, minute: 0, second: 0 };
+    if (monthField.getNextValue(probe) !== month) continue;
+    for (const year of LEAP_YEAR_TEMPLATES) {
+      if (dayField.getNextValue({ year, month, day: 1, hour: 0, minute: 0, second: 0 }) !== null) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function computeSingleNextFire(compiled, previousParts, nowDate, timeZone = null) {
   let startParts;
   if (previousParts) {
     startParts = addSecondsToParts(previousParts, 1);
   } else {
-    const nowParts = ceilDateToParts(nowDate);
+    const nowParts = ceilDateToParts(nowDate, timeZone);
     if (compiled.startDate) {
       const startDateCeil = compiled.startDate.hasSubsecond
         ? addSecondsToParts(compiled.startDate.parts, 1)
@@ -623,10 +703,8 @@ function computeSingleNextFire(compiled, previousParts, nowDate) {
   return nextParts;
 }
 
-export function getNextCronRuns(config, { count = 10, now = new Date() } = {}) {
+function collectNextCronRuns(compiled, { count = 10, now = new Date(), timeZone = null } = {}) {
   const maxRuns = Math.max(0, Number(count) || 0);
-  const compiled = compileApsCron(config);
-
   if (
     compiled.startDate &&
     compiled.endDate &&
@@ -642,7 +720,7 @@ export function getNextCronRuns(config, { count = 10, now = new Date() } = {}) {
   let prev = null;
   const referenceNow = now instanceof Date ? now : new Date(now);
   for (let i = 0; i < maxRuns; i += 1) {
-    const next = computeSingleNextFire(compiled, prev, referenceNow);
+    const next = computeSingleNextFire(compiled, prev, referenceNow, timeZone);
     if (!next) break;
     runs.push({
       parts: next,
@@ -655,9 +733,21 @@ export function getNextCronRuns(config, { count = 10, now = new Date() } = {}) {
   return runs;
 }
 
-export function evaluateCronSchedule(config, { count = 10, now = new Date() } = {}) {
+export function getNextCronRuns(config, { count = 10, now = new Date(), timeZone = null } = {}) {
+  const compiled = compileApsCron(config, { timeZone });
+  if (isImpossibleMonthDayCombo(compiled)) {
+    return [];
+  }
+  return collectNextCronRuns(compiled, { count, now, timeZone });
+}
+
+export function evaluateCronSchedule(config, { count = 10, now = new Date(), timeZone = null } = {}) {
   try {
-    const runs = getNextCronRuns(config, { count, now });
+    const compiled = compileApsCron(config, { timeZone });
+    if (isImpossibleMonthDayCombo(compiled)) {
+      throw new CronError("impossibleDate");
+    }
+    const runs = collectNextCronRuns(compiled, { count, now, timeZone });
     return {
       valid: true,
       error: null,

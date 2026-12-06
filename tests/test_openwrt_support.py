@@ -89,6 +89,88 @@ class DataPathsTest(unittest.TestCase):
                 openwrtConfig.write_settings({'expires': '0', 'port': '8041'})
             self.assertEqual(openwrtConfig.read_settings()['port'], '8040')
 
+            # Lowercase IANA timezones canonicalize cleanly; whitespace/invalid rejected.
+            openwrtConfig.write_settings({'tz': 'asia/shanghai'})
+            self.assertEqual(openwrtConfig.read_settings()['tz'], 'Asia/Shanghai')
+            openwrtConfig.write_settings({'tz': 'utc'})
+            self.assertEqual(openwrtConfig.read_settings()['tz'], 'UTC')
+            for bad_tz in ('Asia/Shanghai ', ' UTC', 'Mars/Phobos', 'CST-8', ''):
+                with self.assertRaises(ValueError):
+                    openwrtConfig.write_settings({'tz': bad_tz})
+
+            # Unvalidated/POSIX tz manually written into config.ini is ignored on read.
+            path.write_text('[tao]\nport=8040\ntz=CST-8\n', encoding='utf-8')
+            self.assertNotIn('tz', openwrtConfig.read_settings())
+
+            # HTTP port cannot match an enabled HTTPS port, while disabled HTTPS does not block.
+            pem_path = Path(tmp) / 'https.pem'
+            pem_path.write_bytes(b'# TaoSync: HTTPS port 8045\n-----BEGIN CERTIFICATE-----\nfake\n')
+            self.assertEqual(openwrtConfig.read_settings()['httpsPort'], '8045')
+            with self.assertRaisesRegex(ValueError, 'port_conflict_https'):
+                openwrtConfig.write_settings({'port': '8045'})
+            pem_path.write_bytes(b'# TaoSync: HTTPS port 8045\n# TaoSync: HTTPS disabled\n-----BEGIN CERTIFICATE-----\nfake\n')
+            self.assertNotIn('httpsPort', openwrtConfig.read_settings())
+            openwrtConfig.write_settings({'port': '8045'})
+            self.assertEqual(openwrtConfig.read_settings()['port'], '8045')
+
+    def test_logger_and_cleanup_honor_iana_tz_env(self):
+        import datetime
+        from zoneinfo import ZoneInfo
+        from common import commonService
+        from service.system import logJobService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_dir = Path(tmp) / 'log'
+            log_dir.mkdir(parents=True)
+            try:
+                with patch.dict(os.environ, {'TAO_DATA_DIR': tmp, 'TZ': 'Pacific/Kiritimati'}, clear=False):
+                    config.sysConfig = None
+                    expected_date = datetime.datetime.now(ZoneInfo('Pacific/Kiritimati')).strftime('%Y-%m-%d')
+                    commonService.setLogger()
+                    file_handlers = [
+                        h for h in logging.getLogger().handlers
+                        if getattr(h, '_taosync_file_handler', False)
+                    ]
+                    self.assertEqual(len(file_handlers), 1)
+                    self.assertEqual(Path(file_handlers[0].baseFilename).name, f'sys_{expected_date}.log')
+                    record = logging.LogRecord('test', logging.INFO, __file__, 1, 'tz-check', (), None)
+                    record.created = 1700000000.0
+                    formatted = file_handlers[0].formatter.formatTime(record, '%Y-%m-%d %H:%M:%S')
+                    expected_ts = datetime.datetime.fromtimestamp(
+                        1700000000.0, ZoneInfo('Pacific/Kiritimati')
+                    ).strftime('%Y-%m-%d %H:%M:%S')
+                    self.assertEqual(formatted, expected_ts)
+
+                    # Current timezone's log file must survive logClearJob(log_save=1).
+                    stale = log_dir / 'sys_2000-01-01.log'
+                    stale.write_text('old\n', encoding='utf-8')
+                    config.getConfig()['server']['log_save'] = 1
+                    config.getConfig()['server']['task_save'] = 0
+                    logJobService.logClearJob()
+                    self.assertTrue((log_dir / f'sys_{expected_date}.log').exists())
+                    self.assertFalse(stale.exists())
+            finally:
+                self._close_file_handlers()
+
+    def test_scheduler_timezone_omits_local_and_invalid_values(self):
+        import types
+        from zoneinfo import ZoneInfo
+        from controller import jobController
+
+        with patch.object(jobController.jobClient, '_scheduler', None, create=True):
+            with patch.object(jobController, 'get_localzone', return_value=types.SimpleNamespace(key='local')):
+                self.assertIsNone(jobController._resolve_scheduler_timezone())
+            with patch.object(jobController, 'get_localzone', return_value=types.SimpleNamespace(key=None)):
+                self.assertIsNone(jobController._resolve_scheduler_timezone())
+            with patch.object(jobController, 'get_localzone', return_value=None):
+                self.assertIsNone(jobController._resolve_scheduler_timezone())
+            with patch.object(jobController, 'get_localzone', return_value=ZoneInfo('Asia/Shanghai')):
+                self.assertEqual(jobController._resolve_scheduler_timezone(), 'Asia/Shanghai')
+
+        fake_sched = types.SimpleNamespace(timezone=ZoneInfo('UTC'))
+        with patch.object(jobController.jobClient, '_scheduler', fake_sched, create=True):
+            self.assertEqual(jobController._resolve_scheduler_timezone(), 'UTC')
+
     def test_default_and_custom_data_dir_resolution(self):
         for raw in (None, '', '   ', 'DEFAULT', 'default', ' Default '):
             env = {} if raw is None else {'TAO_DATA_DIR': raw}
@@ -366,13 +448,64 @@ class OpenWrtPackagingTest(unittest.TestCase):
 
     def test_opkg_version_formatting_keeps_dev_below_stable(self):
         fmt = PKG_SCRIPT['format_opkg_version']
-        self.assertEqual(fmt('v0.5.4'), '0.5.4-1')
-        self.assertEqual(fmt('V0.5.4'), '0.5.4-1')
-        self.assertEqual(fmt('v0.5.4-dev-build1'), '0.5.4~dev.build1-1')
-        self.assertEqual(fmt('v0.5.4-dev-build10'), '0.5.4~dev.build10-1')
-        self.assertEqual(fmt('v0.5.5-dev-test-build6'), '0.5.5~dev.test.build6-1')
-        self.assertEqual(fmt('v0.5.4-dev-test-build0'), '0.5.4~dev.test.build0-1')
-        self.assertIn('~', fmt('v0.5.4-pre-build2'))
+        self.assertEqual(fmt('v0.5.4'), 'v0.5.4')
+        self.assertEqual(fmt('V0.5.4'), 'v0.5.4')
+        self.assertEqual(fmt('0.5.4'), 'v0.5.4')
+        self.assertEqual(fmt('v0.5.4-dev-build1'), 'v0.5.4~1')
+        self.assertEqual(fmt('v0.5.4-dev-build10'), 'v0.5.4~10')
+        self.assertEqual(fmt('v0.5.5-dev-test-build6'), 'v0.5.5~6')
+        self.assertEqual(fmt('v0.5.5-dev-build7'), 'v0.5.5~7')
+        self.assertEqual(fmt('v0.5.4-dev-test-build0'), 'v0.5.4~0')
+        self.assertEqual(fmt('v0.5.4-pre-build2'), 'v0.5.4~2')
+        with self.assertRaises(ValueError):
+            fmt('v0.5.4-dev')
+
+        # Verify opkg Debian-style verrevcmp monotonicity across legacy, dev-test, dev, and stable.
+        def _order(ch):
+            if ch == '~':
+                return -1
+            if ch == '':
+                return 0
+            if ch.isalpha():
+                return ord(ch)
+            return ord(ch) + 256
+
+        def _verrevcmp(a, b):
+            i = j = 0
+            while i < len(a) or j < len(b):
+                while (i < len(a) and not a[i].isdigit()) or (j < len(b) and not b[j].isdigit()):
+                    ac = _order(a[i]) if i < len(a) and not a[i].isdigit() else 0
+                    bc = _order(b[j]) if j < len(b) and not b[j].isdigit() else 0
+                    if ac != bc:
+                        return -1 if ac < bc else 1
+                    if i < len(a) and not a[i].isdigit():
+                        i += 1
+                    if j < len(b) and not b[j].isdigit():
+                        j += 1
+                ni = i
+                while ni < len(a) and a[ni].isdigit():
+                    ni += 1
+                nj = j
+                while nj < len(b) and b[nj].isdigit():
+                    nj += 1
+                an = int(a[i:ni] or '0')
+                bn = int(b[j:nj] or '0')
+                if an != bn:
+                    return -1 if an < bn else 1
+                i, j = ni, nj
+            return 0
+
+        chain = [
+            '0.5.5~dev.test.build6-1',
+            fmt('v0.5.5-dev-test-build6'),
+            fmt('v0.5.5-dev-build7'),
+            fmt('v0.5.5-pre-build10'),
+            fmt('v0.5.5'),
+            fmt('v0.5.6-dev-test-build0'),
+            fmt('v0.5.6'),
+        ]
+        for left, right in zip(chain, chain[1:]):
+            self.assertEqual(_verrevcmp(left, right), -1, f'Expected {left} < {right}')
 
     def test_build_openwrt_bundle_and_release_checksums(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -394,15 +527,15 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 self.assertEqual(
                     ipk_names,
                     [
-                        'taosync_0.5.4-1_all.ipk',
-                        'luci-app-taosync_0.5.4-1_all.ipk',
-                        'luci-i18n-taosync-zh-cn_0.5.4-1_all.ipk',
+                        'taosync_v0.5.4_all.ipk',
+                        'luci-app-taosync_v0.5.4_all.ipk',
+                        'luci-i18n-taosync-zh-cn_v0.5.4_all.ipk',
                         *[f'taosync-abi-arm64_1_{cpu}.ipk' for cpu in PKG_SCRIPT['OPKG_ARCHITECTURES']['arm64']],
                     ],
                 )
-                core_bytes = outer.extractfile('taosync_0.5.4-1_all.ipk').read()
-                luci_bytes = outer.extractfile('luci-app-taosync_0.5.4-1_all.ipk').read()
-                i18n_bytes = outer.extractfile('luci-i18n-taosync-zh-cn_0.5.4-1_all.ipk').read()
+                core_bytes = outer.extractfile('taosync_v0.5.4_all.ipk').read()
+                luci_bytes = outer.extractfile('luci-app-taosync_v0.5.4_all.ipk').read()
+                i18n_bytes = outer.extractfile('luci-i18n-taosync-zh-cn_v0.5.4_all.ipk').read()
 
             # Inspect core IPK structure
             with tarfile.open(fileobj=io.BytesIO(core_bytes), mode='r:gz') as ipk:
@@ -426,7 +559,7 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 self.assertIn('/etc/init.d/taosync start', postinst)
                 control_txt = ctrl.extractfile('./control').read().decode('utf-8')
                 self.assertIn('Package: taosync\n', control_txt)
-                self.assertIn('Version: 0.5.4-1\n', control_txt)
+                self.assertIn('Version: v0.5.4\n', control_txt)
                 self.assertIn('Architecture: all\n', control_txt)
                 self.assertIn('Depends: taosync-abi-arm64\n', control_txt)
 
@@ -443,6 +576,9 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 init_body = data.extractfile('./etc/init.d/taosync').read()
                 self.assertNotIn(b'\r', init_body)
                 self.assertIn(b'reload_service()', init_body)
+                self.assertIn(b'clear_config_edits', init_body)
+                self.assertIn(b'APPLY_ERROR_MARKER', init_body)
+                self.assertIn(b'stop "$@"', init_body)
                 self.assertIn(b'procd_set_param file /etc/config/taosync', init_body)
                 self.assertIn(b'procd_add_reload_trigger "taosync"', init_body)
                 self.assertIn(b'TAO_DATA_DIR="$data_dir"', init_body)
@@ -487,10 +623,12 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 self.assertIn('getLogs', rpcd_script)
                 self.assertIn('resetPassword', rpcd_script)
                 self.assertIn('--reset-password --password-stdin', rpcd_script)
+                self.assertIn("trap '' HUP", rpcd_script)
                 self.assertIn('handleSaveApply', view_js)
                 self.assertIn("document.addEventListener('uci-applied'", view_js)
                 self.assertIn("fs.exec('/etc/init.d/taosync', [action])", view_js)
-                self.assertIn("datatype = 'range(1,65535)'", view_js)
+                self.assertIn("datatype = 'and(uinteger,range(1,65535))'", view_js)
+                self.assertIn('httpsPort', view_js)
                 self.assertIn('self._map.reset()', view_js)
                 self.assertNotIn('••••••••', view_js)
                 self.assertIn("method: 'resetPassword'", view_js)
@@ -564,10 +702,10 @@ class OpenWrtPackagingTest(unittest.TestCase):
             self.assertEqual(
                 meta['ipk_files'],
                 [
-                    'luci-app-taosync_0.5.5-1_all.ipk',
-                    'luci-i18n-taosync-zh-cn_0.5.5-1_all.ipk',
+                    'luci-app-taosync_v0.5.5_all.ipk',
+                    'luci-i18n-taosync-zh-cn_v0.5.5_all.ipk',
                     'taosync-abi-amd64_1_x86_64.ipk',
-                    'taosync_0.5.5-1_all.ipk',
+                    'taosync_v0.5.5_all.ipk',
                 ],
             )
             packages_bytes = (feed_dir / 'Packages').read_bytes()
@@ -608,8 +746,9 @@ class OpenWrtPackagingTest(unittest.TestCase):
 
             def fake_list_objects(bucket, endpoint, prefix, env):
                 return [
-                    {'Key': f'{prefix}taosync_0.5.4-1_all.ipk'},
-                    {'Key': f'{prefix}taosync_0.5.5-1_all.ipk'},
+                    {'Key': f'{prefix}taosync_v0.5.3_all.ipk'},
+                    {'Key': f'{prefix}taosync_v0.5.4_all.ipk'},
+                    {'Key': f'{prefix}taosync_v0.5.5_all.ipk'},
                     {'Key': f'{prefix}Packages'},
                     {'Key': f'{prefix}Packages.gz'},
                     {'Key': f'{prefix}Packages.sig'},
@@ -634,23 +773,65 @@ class OpenWrtPackagingTest(unittest.TestCase):
                     'taosync-release/openwrt/stable/arm64/',
                 ],
             )
-            # First command for amd64 must sync .ipk files before copying Packages metadata
-            self.assertEqual(aws_calls[0][:2], ['s3', 'sync'])
-            self.assertIn('*.ipk', aws_calls[0])
-            self.assertIn('public, max-age=86400', aws_calls[0])
+            # Public signing keys must be uploaded before any Packages.sig referencing them.
             cp_targets = [cmd[3] for cmd in aws_calls if cmd[:2] == ['s3', 'cp']]
+            pub_idx = cp_targets.index('s3://my-bucket/taosync-release/openwrt/taosync.pub')
+            key_idx = cp_targets.index(f's3://my-bucket/taosync-release/openwrt/keys/{pair["keyid"]}')
+            sig_idx = cp_targets.index('s3://my-bucket/taosync-release/openwrt/stable/amd64/Packages.sig')
+            self.assertLess(pub_idx, sig_idx)
+            self.assertLess(key_idx, sig_idx)
             self.assertIn('s3://my-bucket/taosync-release/openwrt/stable/amd64/Packages.gz', cp_targets)
-            self.assertIn('s3://my-bucket/taosync-release/openwrt/stable/amd64/Packages.sig', cp_targets)
-            self.assertIn('s3://my-bucket/taosync-release/openwrt/taosync.pub', cp_targets)
-            self.assertIn(f's3://my-bucket/taosync-release/openwrt/keys/{pair["keyid"]}', cp_targets)
+
+            # For each arch, .ipk sync must precede Packages metadata upload.
+            sync_calls = [i for i, cmd in enumerate(aws_calls) if cmd[:2] == ['s3', 'sync']]
+            self.assertEqual(len(sync_calls), 2)
+            self.assertIn('*.ipk', aws_calls[sync_calls[0]])
+            self.assertIn('public, max-age=86400', aws_calls[sync_calls[0]])
+            first_pkg_cp = next(
+                i for i, cmd in enumerate(aws_calls)
+                if cmd[:2] == ['s3', 'cp'] and cmd[3].endswith('/stable/amd64/Packages')
+            )
+            self.assertLess(sync_calls[0], first_pkg_cp)
+
+            # Default keep_versions=2 retains v0.5.5 + v0.5.4 and prunes only v0.5.3.
             rm_targets = [cmd[2] for cmd in aws_calls if cmd[:2] == ['s3', 'rm']]
             self.assertEqual(
                 rm_targets,
                 [
-                    's3://my-bucket/taosync-release/openwrt/stable/amd64/taosync_0.5.4-1_all.ipk',
-                    's3://my-bucket/taosync-release/openwrt/stable/arm64/taosync_0.5.4-1_all.ipk',
+                    's3://my-bucket/taosync-release/openwrt/stable/amd64/taosync_v0.5.3_all.ipk',
+                    's3://my-bucket/taosync-release/openwrt/stable/arm64/taosync_v0.5.3_all.ipk',
                 ],
             )
+
+            # Downgrade guard rejects publishing v0.5.5 over live v0.5.6 unless allow_downgrade=True.
+            def fake_newer_objects(bucket, endpoint, prefix, env):
+                return [{'Key': f'{prefix}taosync_v0.5.6_all.ipk'}]
+
+            aws_calls.clear()
+            with patch.object(FEED_MOD._PUBLISH_R2, '_run_aws', side_effect=fake_run_aws), \
+                    patch.object(FEED_MOD._PUBLISH_R2, 'list_objects', side_effect=fake_newer_objects):
+                with self.assertRaisesRegex(ValueError, 'Refusing to downgrade'):
+                    FEED_MOD.publish_openwrt_feed_to_r2(
+                        dist_dir,
+                        'v0.5.5',
+                        endpoint='https://r2.example.com',
+                        bucket='my-bucket',
+                        access_key_id='ak',
+                        secret_access_key='sk',
+                        usign_secret=pair['secret_key'],
+                    )
+                self.assertEqual(aws_calls, [])
+                FEED_MOD.publish_openwrt_feed_to_r2(
+                    dist_dir,
+                    'v0.5.5',
+                    endpoint='https://r2.example.com',
+                    bucket='my-bucket',
+                    access_key_id='ak',
+                    secret_access_key='sk',
+                    usign_secret=pair['secret_key'],
+                    allow_downgrade=True,
+                )
+                self.assertGreater(len(aws_calls), 0)
 
             # Dev versions route cleanly into openwrt/dev/<arch>/
             self.assertEqual(

@@ -48,8 +48,95 @@ BASE_PREFIX = _PUBLISH_R2.BASE_PREFIX
 FEED_SUBPREFIX = 'openwrt'
 FIXED_MTIME = 1700000000
 OPENWRT_BUNDLE_RE = re.compile(r'^taoSync-(.+)-openwrt-([A-Za-z0-9-]+)\.tar\.gz$')
+VERSIONED_IPK_RE = re.compile(r'^(?:taosync|luci-app-taosync|luci-i18n-taosync-zh-cn)_([^_]+)_all\.ipk$')
+CORE_IPK_RE = re.compile(r'^taosync_([^_]+)_all\.ipk$')
+DEFAULT_KEEP_VERSIONS = 2
 USIGN_ALG = b'Ed'
 USIGN_KDF = b'BK'
+
+
+def parse_opkg_version(ver_str: str):
+    """Parse an opkg version (v0.5.5, v0.5.5~7, or legacy 0.5.5~dev.build7-1)."""
+    text = str(ver_str or '').strip()
+    if not text:
+        return None
+    upstream = text.rsplit('-', 1)[0] if '-' in text else text
+    match = re.fullmatch(r'[vV]?(\d+(?:\.\d+)*)(?:~(.+))?', upstream)
+    if not match:
+        return None
+    core = tuple(int(part) for part in match.group(1).split('.'))
+    pre = match.group(2)
+    if pre is None:
+        return core, True, 0
+    num_match = re.search(r'(\d+)$', pre)
+    return core, False, int(num_match.group(1)) if num_match else -1
+
+
+def compare_opkg_versions(left: str, right: str):
+    """Compare two opkg versions; returns -1, 0, 1 or None if unparseable."""
+    parsed_l = parse_opkg_version(left)
+    parsed_r = parse_opkg_version(right)
+    if parsed_l is None or parsed_r is None:
+        return None
+    core_l, stable_l, build_l = parsed_l
+    core_r, stable_r, build_r = parsed_r
+    width = max(len(core_l), len(core_r))
+    padded_l = core_l + (0,) * (width - len(core_l))
+    padded_r = core_r + (0,) * (width - len(core_r))
+    if padded_l != padded_r:
+        return 1 if padded_l > padded_r else -1
+    if stable_l != stable_r:
+        return 1 if stable_l else -1
+    if stable_l:
+        return 0
+    if build_l != build_r:
+        return 1 if build_l > build_r else -1
+    return 0
+
+
+def _opkg_sort_key(ver_str: str):
+    parsed = parse_opkg_version(ver_str)
+    if parsed is None:
+        return (0, (), 0, -1, str(ver_str))
+    core, is_stable, build_num = parsed
+    padded = core + (0,) * max(0, 6 - len(core))
+    return (1, padded, 1 if is_stable else 0, build_num, str(ver_str))
+
+
+def select_pruned_feed_files(existing_names, current_ipk_files, current_index_files, *, keep_versions=DEFAULT_KEEP_VERSIONS):
+    """Choose obsolete filenames under one arch prefix to prune after uploading.
+
+    Always keeps current IPKs (including taosync-abi-*), current index files, and
+    the newest `keep_versions` distinct package versions' IPKs so clients reading
+    a short-lived CDN-cached `Packages.gz` or stale local opkg list avoid 404s.
+    """
+    keep = set(current_ipk_files) | set(current_index_files)
+    keep_limit = max(1, int(keep_versions))
+
+    current_versions = set()
+    for name in current_ipk_files:
+        m = VERSIONED_IPK_RE.fullmatch(name)
+        if m:
+            current_versions.add(m.group(1))
+
+    version_files = {}
+    for name in existing_names:
+        m = VERSIONED_IPK_RE.fullmatch(name)
+        if m:
+            version_files.setdefault(m.group(1), []).append(name)
+
+    all_versions = set(version_files.keys()) | current_versions
+    ordered_versions = sorted(all_versions, key=_opkg_sort_key, reverse=True)
+    kept_versions = set(current_versions)
+    for ver in ordered_versions:
+        if len(kept_versions) >= keep_limit:
+            break
+        kept_versions.add(ver)
+
+    for ver in kept_versions:
+        keep.update(version_files.get(ver, ()))
+
+    return [name for name in sorted(existing_names) if name not in keep]
 
 
 def feed_channel(version: str) -> str:
@@ -323,6 +410,8 @@ def publish_openwrt_feed_to_r2(
     secret_access_key,
     base_prefix=BASE_PREFIX,
     usign_secret=None,
+    keep_versions=DEFAULT_KEEP_VERSIONS,
+    allow_downgrade=False,
 ):
     """Build per-arch OpenWrt opkg feeds from dist_dir bundles and sync them to Cloudflare R2."""
     channel = feed_channel(version)
@@ -342,6 +431,10 @@ def publish_openwrt_feed_to_r2(
     published_prefixes = []
     public_key_info = None
     try:
+        # Stage all architectures locally and inspect live remote objects first so we can
+        # refuse downgrades before mutating any index and upload the signing public key
+        # before any Packages.sig referencing it goes live.
+        staged = []
         for arch, bundle_path in sorted(bundles.items()):
             arch_dir = stage_root / channel / arch
             meta = build_arch_feed_dir(bundle_path, arch_dir, usign_secret=usign_secret)
@@ -349,6 +442,58 @@ def publish_openwrt_feed_to_r2(
                 public_key_info = (meta['keyid'], meta['public_key'])
 
             prefix = feed_arch_prefix(version, arch, base_prefix=base_prefix)
+            existing = _PUBLISH_R2.list_objects(bucket, endpoint, prefix, env)
+            existing_names = []
+            for item in existing:
+                key = item.get('Key') if isinstance(item, dict) else None
+                if not isinstance(key, str) or not key.startswith(prefix):
+                    continue
+                rel = key[len(prefix):]
+                if rel and '/' not in rel:
+                    existing_names.append(rel)
+
+            target_pkg_ver = next(
+                (m.group(1) for name in meta['ipk_files'] if (m := CORE_IPK_RE.fullmatch(name))),
+                None,
+            )
+            if not allow_downgrade and target_pkg_ver:
+                newer = []
+                for rel in existing_names:
+                    m = CORE_IPK_RE.fullmatch(rel)
+                    if not m:
+                        continue
+                    cmp = compare_opkg_versions(m.group(1), target_pkg_ver)
+                    if cmp is not None and cmp > 0:
+                        newer.append(m.group(1))
+                if newer:
+                    highest = sorted(newer, key=_opkg_sort_key, reverse=True)[0]
+                    raise ValueError(
+                        f'Refusing to downgrade OpenWrt feed {prefix} from {highest} to {target_pkg_ver}'
+                    )
+
+            staged.append((arch, arch_dir, meta, prefix, existing_names))
+
+        # Pass 0: publish public signing key before any Packages.sig referencing it.
+        if public_key_info is not None:
+            keyid, pub_text = public_key_info
+            pub_file = stage_root / 'taosync.pub'
+            pub_file.write_text(pub_text, encoding='utf-8')
+            root_prefix = feed_root_prefix(base_prefix)
+            for target_key in (f'{root_prefix}taosync.pub', f'{root_prefix}keys/{keyid}'):
+                _PUBLISH_R2._run_aws([
+                    's3', 'cp', str(pub_file), f's3://{bucket}/{target_key}',
+                    '--endpoint-url', endpoint,
+                    '--content-type', 'text/plain; charset=utf-8',
+                    '--cache-control', 'public, max-age=3600',
+                    '--no-progress',
+                ], env)
+
+        index_content_types = {
+            'Packages': 'text/plain; charset=utf-8',
+            'Packages.gz': 'application/gzip',
+            'Packages.sig': 'text/plain; charset=utf-8',
+        }
+        for arch, arch_dir, meta, prefix, existing_names in staged:
             destination = f's3://{bucket}/{prefix}'
             print(f'Uploading OpenWrt opkg feed ({arch}) -> {destination}')
 
@@ -363,11 +508,6 @@ def publish_openwrt_feed_to_r2(
             ], env)
 
             # Pass 2: upload Packages / Packages.gz (/ Packages.sig) unconditionally with short CDN TTL.
-            index_content_types = {
-                'Packages': 'text/plain; charset=utf-8',
-                'Packages.gz': 'application/gzip',
-                'Packages.sig': 'text/plain; charset=utf-8',
-            }
             for index_name in meta['index_files']:
                 _PUBLISH_R2._run_aws([
                     's3', 'cp', str(arch_dir / index_name), f'{destination}{index_name}',
@@ -377,37 +517,21 @@ def publish_openwrt_feed_to_r2(
                     '--no-progress',
                 ], env)
 
-            # Pass 3: prune obsolete version .ipk files (and stale Packages.sig when unsigned).
-            keep_names = set(meta['ipk_files']) | set(meta['index_files'])
-            existing = _PUBLISH_R2.list_objects(bucket, endpoint, prefix, env)
-            for item in existing:
-                key = item.get('Key') if isinstance(item, dict) else None
-                if not isinstance(key, str) or not key.startswith(prefix):
-                    continue
-                rel = key[len(prefix):]
-                if '/' in rel or not rel or rel in keep_names:
-                    continue
-                print(f'Pruning obsolete opkg feed file: s3://{bucket}/{key}')
+            # Pass 3: prune older .ipk versions beyond keep_versions (and stale Packages.sig when unsigned).
+            to_prune = select_pruned_feed_files(
+                existing_names,
+                meta['ipk_files'],
+                meta['index_files'],
+                keep_versions=keep_versions,
+            )
+            for rel in to_prune:
+                print(f'Pruning obsolete opkg feed file: s3://{bucket}/{prefix}{rel}')
                 _PUBLISH_R2._run_aws([
-                    's3', 'rm', f's3://{bucket}/{key}',
+                    's3', 'rm', f's3://{bucket}/{prefix}{rel}',
                     '--endpoint-url', endpoint,
                 ], env)
 
             published_prefixes.append(prefix)
-
-        if public_key_info is not None:
-            keyid, pub_text = public_key_info
-            pub_file = stage_root / 'taosync.pub'
-            pub_file.write_text(pub_text, encoding='utf-8')
-            root_prefix = feed_root_prefix(base_prefix)
-            for target_key in (f'{root_prefix}taosync.pub', f'{root_prefix}keys/{keyid}'):
-                _PUBLISH_R2._run_aws([
-                    's3', 'cp', str(pub_file), f's3://{bucket}/{target_key}',
-                    '--endpoint-url', endpoint,
-                    '--content-type', 'text/plain; charset=utf-8',
-                    '--cache-control', 'public, max-age=3600',
-                    '--no-progress',
-                ], env)
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
 
@@ -420,6 +544,8 @@ def main(argv=None):
     parser.add_argument('version', nargs='?', help='TaoSync release version tag (e.g. v0.5.5)')
     parser.add_argument('--generate-usign-key', action='store_true', help='Generate a new OpenWrt usign Ed25519 keypair and exit')
     parser.add_argument('--local-output', help='Build the opkg feed locally into this directory instead of uploading to R2')
+    parser.add_argument('--keep-versions', type=int, default=DEFAULT_KEEP_VERSIONS, help='Number of recent .ipk versions to keep per arch (default: 2)')
+    parser.add_argument('--allow-downgrade', action='store_true', help='Allow publishing an older version over a newer live feed')
     args = parser.parse_args(argv)
 
     if args.generate_usign_key:
@@ -460,6 +586,8 @@ def main(argv=None):
         access_key_id=os.environ.get('R2_ACCESS_KEY_ID', ''),
         secret_access_key=os.environ.get('R2_SECRET_ACCESS_KEY', ''),
         usign_secret=usign_secret,
+        keep_versions=args.keep_versions,
+        allow_downgrade=args.allow_downgrade,
     )
     return 0
 

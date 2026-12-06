@@ -73,13 +73,18 @@ const dismissUpdateNotice = () => {
 
 const checkUpdate = async (options = {}) => {
   const manual = Boolean(options?.manual);
-  const result = await updateNoticeStore.checkUpdate({ force: true });
+  const channel = options?.channel === 'dev' ? 'dev' : 'stable';
+  const result = await updateNoticeStore.checkUpdate({ force: manual, channel });
   if (!manual || unmounted) {
     return result;
   }
   const feedback = resolveUpdateCheckFeedback(result, updateNoticeStore.updateInfo?.version || result?.currentVersion);
   manualCheckFeedback.value = feedback;
-  if (feedback.status === 'update_available') {
+  if (feedback.status === 'unauthorized') {
+    ElMessage.warning(feedback.message || t('network.loginExpired'));
+  } else if (feedback.status === 'no_preview') {
+    ElMessage.info(t('programUpdate.checkResultNoPreview'));
+  } else if (feedback.status === 'update_available') {
     dismissedUpdateVersion.value = '';
     ElMessage.warning(t('programUpdate.checkResultUpdateAvailable', {
       latest: feedback.latestVersion,
@@ -89,14 +94,21 @@ const checkUpdate = async (options = {}) => {
       current: feedback.currentVersion || feedback.latestVersion,
     }));
   } else if (feedback.status === 'ahead') {
-    ElMessage.success(t('programUpdate.checkResultAhead', {
-      current: feedback.currentVersion,
-      latest: feedback.latestVersion,
-    }));
+    ElMessage.info(t(
+      feedback.channel === 'dev' ? 'programUpdate.checkResultAheadPreview' : 'programUpdate.checkResultAhead',
+      {
+        current: feedback.currentVersion,
+        latest: feedback.latestVersion,
+      },
+    ));
   } else {
     ElMessage.error(t('programUpdate.checkResultFailed'));
   }
   return result;
+};
+
+const clearCheckFeedback = () => {
+  manualCheckFeedback.value = null;
 };
 
 const triggerProgramUpdateHighlight = () => {
@@ -252,10 +264,12 @@ onBeforeUnmount(() => {
       class="settings-section"
       :class="{ 'is-highlighted': highlightProgramUpdate }"
       :update-check="updateNoticeStore.checkResult"
+      :latest-dev-version="updateNoticeStore.latestDevVersion"
       :checking-update="updateNoticeStore.checking"
       :check-feedback="manualCheckFeedback"
       @update-check="applyUpdateCheck"
       @check-update="checkUpdate"
+      @clear-check-feedback="clearCheckFeedback"
       @ready="handleProgramUpdateReady"
     />
     <footer class="setting-footer">

@@ -3,8 +3,8 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=taosync
 TAOSYNC_VERSION_FILE:=$(firstword $(wildcard $(TAOSYNC_DIST_DIR)/_internal/version.txt $(TAOSYNC_PACKAGE_DIR)../../version.txt))
-TAOSYNC_VERSION?=$(shell head -n 1 "$(TAOSYNC_VERSION_FILE)" 2>/dev/null | cut -d, -f1 | tr -d '\r' | sed 's/^[vV]//')
-PKG_VERSION:=$(shell printf '%s\n' '$(TAOSYNC_VERSION)' | sed -E 's/-/~/;s/[^A-Za-z0-9.+~]+/./g;s/^\.+//;s/\.+$$//')
+TAOSYNC_VERSION?=$(shell head -n 1 "$(TAOSYNC_VERSION_FILE)" 2>/dev/null | cut -d, -f1 | tr -d '\r' | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$$//;s/^[vV]//')
+PKG_VERSION:=$(shell printf '%s\n' '$(TAOSYNC_VERSION)' | sed -E 's/^([0-9]+(\.[0-9]+)*)-(.*[-_.])?[bB][uU][iI][lL][dD]([0-9]+)$$/v\1~\4/;t;s/^([0-9]+(\.[0-9]+)*)-.*[^0-9]([0-9]+)$$/v\1~\3/;t;s/^([0-9]+(\.[0-9]+)*)$$/v\1/')
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only

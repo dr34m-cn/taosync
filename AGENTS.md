@@ -4,6 +4,10 @@ Before exploring or changing this workspace, read `~/memory/projects/taosync.md`
 
 After a material architecture, persistence, API, or synchronization change, update that memory entry and the projects index. Do not store credentials, local runtime data, or temporary task state in project memory.
 
+# Workflow Preferences
+
+- **No unprompted subagents**: Do not invoke subagents unless the user explicitly instructs you to use them. Perform exploration, editing, and verification directly in the main conversation by default.
+
 # Synchronization Principles
 
 - **Speed-first comparison**: Compare file hashes only when hashes are already directly available without extra hashing or download/network overhead. Because computing or fetching file hashes on demand can take enormous time, falling back to simple file-size comparison (including when cached/patched entries do not carry hashes) is an intentional design choice, not a bug.

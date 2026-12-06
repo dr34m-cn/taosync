@@ -195,3 +195,6 @@ msgstr ""
 
 msgid "Configured (leave blank to keep unchanged)"
 msgstr ""
+
+msgid "HTTP port cannot match the enabled HTTPS port (%s)."
+msgstr ""

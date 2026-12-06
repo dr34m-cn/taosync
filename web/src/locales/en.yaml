@@ -816,6 +816,7 @@ programUpdate:
   arch: Processor architecture
   currentVersion: Current version
   upToDateTag: Up to date
+  aheadOfStableTag: "Ahead of stable {version}"
   latestVersionTag: "Latest: {version}"
   onlineTitle: Online update
   manualTitle: Manual update
@@ -860,7 +861,9 @@ programUpdate:
   checkResultUpdateAvailable: "New version available: {latest}"
   checkAlertUpdateAvailable: "New version available: {latest} (current: {current}). Follow the steps below to upgrade."
   checkResultUpToDate: "You are already on the latest version ({current})."
-  checkResultAhead: "Current version ({current}) is up to date; latest stable release is {latest}."
+  checkResultAhead: "Current version ({current}) is ahead of the latest stable release ({latest})."
+  checkResultAheadPreview: "Current version ({current}) is ahead of the latest preview build ({latest})."
+  checkResultNoPreview: "No preview build is currently available for this platform."
   checkResultFailed: "Failed to check for updates. Please check your network and try again."
   openwrtChannelLabel: Release channel
   openwrtMirrorLabel: Feed mirror
@@ -929,7 +932,10 @@ demo:
   loginHint: "Online demo mode: demo credentials are pre-filled—click Sign in to enter."
 
 cronGen:
-  timezoneNotice: "Preview times use your browser zone ({browser}). Jobs run in the server zone ({server})."
+  timezoneNotice: "Preview and schedule times use the server zone ({server}); your browser is in {browser}."
+  timezoneNoticeFallback: "Browser does not recognize server zone ({server}); preview uses your browser zone ({browser})."
+  weekdayPlaceholder: "0-6 (0=Mon) or mon-sun"
+  dayAndWeekdayHint: "When both Day and Weekday are set, both must match (AND, unlike traditional crontab OR)."
   incomplete: "Complete the rule for {field}."
   errors:
     invalid: "Invalid expression."
@@ -947,6 +953,7 @@ cronGen:
     namedRange: "The start exceeds the end in the {field} range {value}."
     position: "Invalid weekday position {value}."
     expression: "Unrecognized {field} expression {value}."
+    impossibleDate: "The selected month and day combination does not exist on the calendar (e.g. Feb 30 or Apr 31)."
   title: Cron Schedule Generator
   presets: Quick Presets
   presetLabels:
@@ -1030,7 +1037,7 @@ cronGen:
     hour: e.g. 2,14 or 9-18/2
     day: e.g. 1,15, last, or 1st fri
     month: e.g. 1-6 or jan,jun,dec
-    day_of_week: e.g. mon-fri or mon,wed,fri
+    day_of_week: e.g. mon-fri or 0-4 (0=Mon..6=Sun)
     year: e.g. 2026 or 2026-2028
     week: e.g. 1-52/2
   effectiveRange: Effective Time Window (Optional)

@@ -59,5 +59,7 @@ jobs:
           platforms: linux/amd64
           provenance: false
           outputs: type=image,name=${{ env.IMAGE }}:latest,push=true,oci-mediatypes=true,compression=zstd,compression-level=6,force-compression=true
-          cache-from: type=registry,ref=${{ env.IMAGE }}:latest
-          cache-to: type=inline
+          cache-from: |
+            type=registry,ref=${{ env.IMAGE }}:buildcache
+            type=registry,ref=${{ env.IMAGE }}:latest
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max,oci-mediatypes=true,compression=zstd,compression-level=6,force-compression=true

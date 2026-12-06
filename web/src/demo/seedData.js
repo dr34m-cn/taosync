@@ -1329,19 +1329,20 @@ export function createInitialDemoState({
 
   const demoReleaseVersions = computeDemoReleaseVersions(version);
 
+  const releaseTarget = updateInfo.target || "linux-amd64";
   const updateReleases = {
     currentVersion: version,
     latestVersion: demoReleaseVersions.latestStable,
     hasUpdate: true,
     latestAvailable: true,
-    target: "linux-amd64",
+    target: releaseTarget,
     versions: [
       {
         version: demoReleaseVersions.latestStable,
         channel: "stable",
         isLatestStable: true,
         publishedAt: new Date((nowSec - 6 * HOUR) * 1000).toISOString(),
-        filename: `taoSync-${demoReleaseVersions.latestStable}-linux-amd64.tar.gz`,
+        filename: `taoSync-${demoReleaseVersions.latestStable}-${releaseTarget}.tar.gz`,
         sources: [
           { id: "r2", name: "Cloudflare R2", labels: { "zh-CN": "Cloudflare R2", en: "Cloudflare R2" } },
           { id: "github", name: "GitHub Release", labels: { "zh-CN": "GitHub Release", en: "GitHub Release" } },
@@ -1352,7 +1353,7 @@ export function createInitialDemoState({
         channel: "dev",
         isLatestStable: false,
         publishedAt: new Date((nowSec - 2 * HOUR) * 1000).toISOString(),
-        filename: `taoSync-${demoReleaseVersions.previewDev}-linux-amd64.tar.gz`,
+        filename: `taoSync-${demoReleaseVersions.previewDev}-${releaseTarget}.tar.gz`,
         sources: [
           { id: "r2", name: "Cloudflare R2", labels: { "zh-CN": "Cloudflare R2", en: "Cloudflare R2" } },
         ],

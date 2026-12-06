@@ -28,6 +28,10 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  latestDevVersion: {
+    type: String,
+    default: '',
+  },
   checkingUpdate: {
     type: Boolean,
     default: false,
@@ -38,7 +42,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['update-check', 'check-update', 'ready']);
+const emit = defineEmits(['update-check', 'check-update', 'clear-check-feedback', 'ready']);
 
 const { t, locale } = useI18n();
 const updateNoticeStore = useUpdateNoticeStore();
@@ -76,15 +80,19 @@ const openwrtGuide = computed(() => buildOpenWrtUpdateGuide({
   target: info.value?.target,
   currentVersion: info.value?.version,
   latestVersion: props.updateCheck?.latestVersion,
+  latestDevVersion: props.latestDevVersion,
   channel: openwrtChannel.value,
   mirror: openwrtMirror.value,
 }));
+watch(openwrtChannel, () => {
+  emit('clear-check-feedback');
+});
 const openwrtCheckAlert = computed(() => {
   const alert = resolveOpenWrtCheckAlert(props.checkFeedback, props.updateCheck, info.value?.version);
   if (!alert) return null;
   return {
     type: alert.type,
-    text: t(alert.key, alert.params),
+    text: alert.message || t(alert.key, alert.params),
   };
 });
 
@@ -567,13 +575,15 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
               <el-tag
                 v-if="versionStatus"
                 size="small"
-                :type="versionStatus.isLatest ? 'success' : 'warning'"
+                :type="versionStatus.isLatest ? 'success' : (versionStatus.isAhead ? 'info' : 'warning')"
                 effect="plain"
                 class="version-status-tag"
               >
                 {{ versionStatus.isLatest
                   ? t('programUpdate.upToDateTag')
-                  : t('programUpdate.latestVersionTag', { version: versionStatus.latestVersion }) }}
+                  : (versionStatus.isAhead
+                    ? t('programUpdate.aheadOfStableTag', { version: versionStatus.latestVersion })
+                    : t('programUpdate.latestVersionTag', { version: versionStatus.latestVersion })) }}
               </el-tag>
             </dd>
           </div>
@@ -600,7 +610,7 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
       <div v-if="isOpenWrtMode" class="update-panel openwrt-guide-panel">
         <div class="panel-header">
           <h3 class="panel-title"><el-icon aria-hidden="true"><Download /></el-icon>{{ t('programUpdate.openwrtTitle') }}</h3>
-          <el-button link size="small" :icon="Refresh" :loading="checkingUpdate" @click="emit('check-update', { manual: true })">
+          <el-button link size="small" :icon="Refresh" :loading="checkingUpdate" @click="emit('check-update', { manual: true, channel: openwrtChannel })">
             {{ t('programUpdate.checkNow') }}
           </el-button>
         </div>
@@ -717,7 +727,12 @@ onBeforeUnmount(() => { clearTimeout(refreshTimer); controller.abort(); });
                   <template #archive><code class="openwrt-inline-code">{{ openwrtGuide.archiveName }}</code></template>
                 </i18n-t>
                 <div class="openwrt-links">
-                  <a :href="openwrtGuide.githubReleasesUrl" target="_blank" rel="noopener noreferrer">
+                  <a
+                    v-if="openwrtGuide.githubReleasesUrl"
+                    :href="openwrtGuide.githubReleasesUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
                     {{ t('programUpdate.openwrtGithubReleases') }}
                   </a>
                   <a :href="openwrtGuide.cnbReleasesUrl" target="_blank" rel="noopener noreferrer">

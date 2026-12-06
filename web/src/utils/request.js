@@ -3,6 +3,7 @@ import axios from "axios";
 import { ElMessage, ElMessageBox, ElNotification } from "element-plus";
 import router from "@/router";
 import { useAppStore } from "@/store/useAppStore";
+import { useUpdateNoticeStore } from "@/store/useUpdateNoticeStore";
 import errorCode from "@/utils/errorCode";
 import Cookies from "js-cookie";
 import { setupDemo } from "@demo-bootstrap";
@@ -65,6 +66,7 @@ service.interceptors.response.use(
     }
     if (code === 401) {
       appStore.set("user", null);
+      useUpdateNoticeStore().resetCheckResult();
       const currentRoute = router.currentRoute.value;
       const isAuthenticatedRoute = Boolean(currentRoute.meta?.leftIndex);
       if (!isAuthenticatedRoute) {

@@ -387,9 +387,16 @@ return view.extend({
 
 		o = s.taboption('basic', form.Value, 'port', _('HTTP Port'),
 			_('Listening port for the TaoSync WebUI (default: 8023).'));
-		o.datatype = 'range(1,65535)';
+		o.datatype = 'and(uinteger,range(1,65535))';
 		o.default = '8023';
 		o.rmempty = false;
+		o.validate = function (sid, value) {
+			var httpsPort = self._fileSettings && self._fileSettings.httpsPort;
+			if (httpsPort && String(value || '').trim() === String(httpsPort)) {
+				return _('HTTP port cannot match the enabled HTTPS port (%s).').format(httpsPort);
+			}
+			return true;
+		};
 
 		o = s.taboption('basic', form.Value, 'data_dir', _('Data Directory'),
 			_('Directory storing database, keys, config and logs (TAO_DATA_DIR). Placing this on external storage (e.g. /mnt/sda1/taosync) is recommended to preserve router flash.'));
@@ -442,6 +449,9 @@ return view.extend({
 		o.default = 'Asia/Shanghai';
 		o.validate = function (sid, value) {
 			if (!value) return true;
+			if (value !== value.trim()) {
+				return _('Invalid IANA timezone name.');
+			}
 			if (!/^[A-Za-z_][A-Za-z0-9._+-]*(?:\/[A-Za-z0-9._+-]+)*$/.test(value) || value.indexOf('..') !== -1) {
 				return _('Invalid IANA timezone name.');
 			}

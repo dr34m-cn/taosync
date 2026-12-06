@@ -8,6 +8,7 @@ import { useI18n } from "vue-i18n";
 import { User, Lock, Key } from "@element-plus/icons-vue";
 import Motion from "@/utils/motion";
 import { useAppStore } from "@/store/useAppStore";
+import { useUpdateNoticeStore } from "@/store/useUpdateNoticeStore";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import Cookies from "js-cookie";
@@ -16,6 +17,7 @@ import { IS_DEMO_MODE } from "@/demo/mode";
 
 const { t } = useI18n();
 const appStore = useAppStore();
+const updateNoticeStore = useUpdateNoticeStore();
 const router = useRouter();
 
 const rememberedLogin = IS_DEMO_MODE ? null : loadRememberedLogin();
@@ -160,6 +162,7 @@ const submitReset = () => {
 
 onMounted(() => {
   appStore.set("user", null);
+  updateNoticeStore.resetCheckResult();
 });
 </script>
 

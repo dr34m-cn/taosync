@@ -476,6 +476,35 @@ class ServerChanNotificationTest(unittest.TestCase):
             with self.assertRaisesRegex(Exception, 'Bad Gateway'):
                 self.send('scx-12345-AbCdEfGhIjKlMnOpQrStUvWx')
 
+    def test_serverchan_network_and_http_errors_redact_sendkey(self):
+        secret = 'scx-12345-TOPSECRETKEY999'
+        conn_err = sc.requests.ConnectionError(
+            f"HTTPSConnectionPool(host='12345.max.ft07.com', port=443): "
+            f"Max retries exceeded with url: /{secret}.send (Caused by TimeoutError)"
+        )
+        with mock.patch.object(sc.requests, 'post', side_effect=conn_err):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.send(secret)
+            self.assertNotIn(secret, str(ctx.exception))
+            self.assertIn('/***.send', str(ctx.exception))
+            self.assertIsNone(ctx.exception.__cause__)
+            self.assertTrue(ctx.exception.__suppress_context__)
+
+        with mock.patch.object(sc.requests, 'post', return_value=self.response):
+            self.response.status_code = 500
+            self.response.text = f'upstream rejected {secret}'
+            with self.assertRaises(Exception) as http_ctx:
+                self.send(secret)
+            self.assertNotIn(secret, str(http_ctx.exception))
+            self.assertIn('***', str(http_ctx.exception))
+
+            self.response.status_code = 200
+            self.response.json.return_value = {'code': 1, 'message': f'bad token {secret}'}
+            with self.assertRaises(Exception) as api_ctx:
+                self.send(secret)
+            self.assertNotIn(secret, str(api_ctx.exception))
+            self.assertIn('***', str(api_ctx.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

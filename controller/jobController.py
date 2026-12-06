@@ -3,6 +3,7 @@
 @Date  ：2024/7/10 12:10 
 """
 from concurrent.futures import ThreadPoolExecutor
+import datetime
 
 from tornado.concurrent import run_on_executor
 from tzlocal import get_localzone
@@ -15,8 +16,31 @@ from controller.baseController import BaseHandler, handle_request
 from service.alist import alistService
 from service.storage import storageService
 from service.storage import discoveryService
-from service.syncJob import jobGroups, jobLinks, jobService, taskService
+from service.syncJob import jobClient, jobGroups, jobLinks, jobService, taskService
 from mapper import jobLinkMapper
+
+
+def _resolve_scheduler_timezone():
+    tz = None
+    try:
+        scheduler = getattr(jobClient, '_scheduler', None)
+        if scheduler is not None:
+            tz = getattr(scheduler, 'timezone', None)
+    except Exception:
+        tz = None
+    if tz is None:
+        tz = get_localzone()
+    if tz is None:
+        return None
+    name = getattr(tz, 'key', None) or getattr(tz, 'zone', None)
+    if not name and isinstance(tz, datetime.timezone):
+        name = str(tz)
+    if not isinstance(name, str):
+        return None
+    cleaned = name.strip()
+    if not cleaned or cleaned.lower() == 'local':
+        return None
+    return cleaned
 
 
 class JobGroups(BaseHandler):
@@ -197,7 +221,9 @@ class Job(BaseHandler):
         result = jobService.getJobList(req)
         if isinstance(result, dict):
             try:
-                result['schedulerTimezone'] = str(get_localzone())
+                scheduler_tz = _resolve_scheduler_timezone()
+                if scheduler_tz:
+                    result['schedulerTimezone'] = scheduler_tz
             except Exception:
                 pass
         return result

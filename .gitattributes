@@ -1,0 +1,11 @@
+# Ensure Unix scripts, Dockerfiles, workflows, and OpenWrt files always use LF
+# even when checked out on Windows with core.autocrlf=true.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+*.dockerignore text eol=lf
+.github/workflows/*.yml text eol=lf
+openwrt/taosync/Makefile text eol=lf
+openwrt/taosync/files/* text eol=lf
+openwrt/luci-app-taosync/Makefile text eol=lf
+openwrt/luci-app-taosync/root/usr/libexec/rpcd/* text eol=lf

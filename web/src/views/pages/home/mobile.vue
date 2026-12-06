@@ -40,12 +40,12 @@ const params = ref({
   pageNum: 1,
 });
 const alistList = ref([]);
-const cronList = ref([
+const cronList = computed(() => [
   { key: "year", place: "2024" },
   { key: "month", place: "1-12" },
   { key: "day", place: "1-31" },
   { key: "week", place: "1-53" },
-  { key: "day_of_week", place: "0-6 or mon,tue,wed,thu,fri,sat,sun" },
+  { key: "day_of_week", place: t("cronGen.weekdayPlaceholder") },
   { key: "hour", place: "0-23" },
   { key: "minute", place: "0-59" },
   { key: "second", place: "0-59" },
