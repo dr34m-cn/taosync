@@ -91,6 +91,9 @@ def _handle_cli_flags(argv=None):
         return 0
     if '--reset-password' in args:
         return _reset_password_cli(args)
+    if '--read-openwrt-config' in args or '--write-openwrt-config' in args:
+        from common.openwrtConfig import run_cli
+        return run_cli('--write-openwrt-config' in args)
     if '--check-runtime' in args:
         from zoneinfo import ZoneInfo
         import apscheduler  # noqa: F401

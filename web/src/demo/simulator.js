@@ -864,7 +864,7 @@ export function createDemoEngine({
             lastTask: summarizeLastTask(latestTask, lang),
           };
         });
-        return ok(paginate(decorated, mergedParams.pageNum, mergedParams.pageSize));
+        return ok({ ...paginate(decorated, mergedParams.pageNum, mergedParams.pageSize), schedulerTimezone: state.schedulerTimezone });
       }
 
       if (verb === "put") {

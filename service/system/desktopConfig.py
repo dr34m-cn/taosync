@@ -7,11 +7,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from common import config as app_config
+from common.dataPaths import data_path
 from common.locales import t
 from service.system.httpsListener import HttpsError, HttpsListener
 
-CONFIG_PATH = 'data/config.ini'
-HTTPS_PEM_PATH = 'data/https.pem'
 
 LIVE_KEYS = app_config.EDITABLE_SETTINGS
 RESTART_KEYS = ('port', 'expires', 'log_level', 'console_level', 'log_save')
@@ -45,8 +44,8 @@ def _msg(key, lang=None, **kwargs):
     return text.format(**kwargs) if kwargs else text
 
 
-def _atomic_write_ini(parser, config_path=CONFIG_PATH):
-    target = Path(config_path)
+def _atomic_write_ini(parser, config_path=None):
+    target = Path(config_path) if config_path is not None else data_path('config.ini')
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix='config-', suffix='.ini', dir=str(target.parent))
     try:
@@ -63,7 +62,9 @@ def _atomic_write_ini(parser, config_path=CONFIG_PATH):
                 pass
 
 
-def _read_parser(config_path=CONFIG_PATH):
+def _read_parser(config_path=None):
+    if config_path is None:
+        config_path = data_path('config.ini')
     parser = configparser.ConfigParser(interpolation=None)
     if os.path.exists(config_path):
         with open(config_path, encoding='utf-8') as source:
@@ -121,8 +122,8 @@ def _format_days_number(value):
     return value
 
 
-def read_https_info(pem_path=HTTPS_PEM_PATH):
-    listener = HttpsListener(None, path=Path(pem_path))
+def read_https_info(pem_path=None):
+    listener = HttpsListener(None, path=Path(pem_path) if pem_path is not None else data_path('https.pem'))
     try:
         port, enabled, pem = listener.read_config()
         return {
@@ -169,7 +170,7 @@ def _read_server_section_values(parser, base_values):
     return values
 
 
-def load_server_settings(config_path=CONFIG_PATH, runtime_server=None):
+def load_server_settings(config_path=None, runtime_server=None):
     with app_config.CONFIG_LOCK:
         if runtime_server is None:
             if app_config.sysConfig is not None:
@@ -277,8 +278,8 @@ def validate_server_settings(raw, *, https_port=None, https_enabled=False, lang=
 def save_server_settings(
     values,
     *,
-    config_path=CONFIG_PATH,
-    https_pem_path=HTTPS_PEM_PATH,
+    config_path=None,
+    https_pem_path=None,
     runtime_server=None,
     lang=None,
 ):
@@ -328,7 +329,7 @@ def _parse_theme(value):
     raise ValueError('invalid theme')
 
 
-def load_desktop_prefs(config_path=CONFIG_PATH):
+def load_desktop_prefs(config_path=None):
     prefs = dict(DESKTOP_DEFAULTS)
     with app_config.CONFIG_LOCK:
         try:
@@ -348,7 +349,7 @@ def load_desktop_prefs(config_path=CONFIG_PATH):
     return prefs
 
 
-def save_desktop_prefs(prefs, config_path=CONFIG_PATH):
+def save_desktop_prefs(prefs, config_path=None):
     if not isinstance(prefs, dict):
         raise ValueError('invalid desktop preferences')
     normalized = load_desktop_prefs(config_path)

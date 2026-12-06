@@ -22,6 +22,17 @@ var callResetPassword = rpc.declare({
 	expect: { '': {} }
 });
 
+var callGetConfig = rpc.declare({ object: 'luci.taosync', method: 'getConfig', expect: { '': {} } });
+
+function readFileSettings() {
+	return L.resolveDefault(callGetConfig(), null).then(function (res) {
+		if (!res || !res.ok || !res.settings) {
+			return { ok: false, settings: {} };
+		}
+		return { ok: true, settings: res.settings };
+	});
+}
+
 function getServiceStatus() {
 	return L.resolveDefault(callServiceList('taosync'), {}).then(function (res) {
 		try {
@@ -33,7 +44,9 @@ function getServiceStatus() {
 }
 
 function execInitScript(action) {
-	return L.resolveDefault(fs.exec('/etc/init.d/taosync', [action]), null);
+	return fs.exec('/etc/init.d/taosync', [action]).then(function (res) {
+		if (!res || res.code !== 0) throw new Error(_('Unable to apply TaoSync configuration.'));
+	});
 }
 
 function copyTextToClipboard(text) {
@@ -118,17 +131,31 @@ return view.extend({
 	load: function () {
 		return Promise.all([
 			uci.load('taosync'),
-			getServiceStatus()
+			getServiceStatus(),
+			readFileSettings()
 		]);
 	},
 
+	_currentPort: function () {
+		return (this._fileSettings && this._fileSettings.port) || uci.get('taosync', 'main', 'port') || '8023';
+	},
+
 	_updateStatus: function (running) {
+		this._isRunning = running;
 		if (!this._statusEl || !this._statusEl.isConnected) {
 			return running;
 		}
-		var currentPort = uci.get('taosync', 'main', 'port') || this._initialPort || '8023';
-		dom.content(this._statusEl, renderStatusContent(running, currentPort, this._onResetClick));
+		dom.content(this._statusEl, renderStatusContent(running, this._currentPort(), this._onResetClick));
 		return running;
+	},
+
+	_syncPasswordPlaceholder: function () {
+		if (!this._passwordOption) {
+			return;
+		}
+		var pending = uci.get('taosync', 'main', 'ini_password');
+		var configured = Boolean(this._fileSettings && this._fileSettings.passwordConfigured) && pending !== 'RANDOM';
+		this._passwordOption.placeholder = configured ? _('Configured (leave blank to keep unchanged)') : '';
 	},
 
 	_openResetPasswordModal: function () {
@@ -179,7 +206,7 @@ return view.extend({
 						cancelBtn.disabled = false;
 						confirmBtn.disabled = false;
 						dom.content(confirmBtn, _('Confirm Reset'));
-						dom.content(errorEl, translateResetError(res));
+						errorEl.textContent = translateResetError(res);
 						errorEl.style.display = 'block';
 						return;
 					}
@@ -222,13 +249,13 @@ return view.extend({
 			E('p', { style: 'color:green;font-weight:bold;' }, _('Administrator password has been reset.')),
 			E('p', {}, [
 				E('strong', {}, _('Username') + ': '),
-				E('code', {}, res.userName || 'admin')
+				E('code', {}, document.createTextNode(res.userName || 'admin'))
 			]),
 			E('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:8px 0;' }, [
 				E('strong', {}, _('New Password') + ': '),
 				E('code', {
 					style: 'padding:4px 8px;background:rgba(127,127,127,0.15);border-radius:4px;user-select:all;'
-				}, res.password || ''),
+				}, document.createTextNode(res.password || '')),
 				copyBtn,
 				copyFeedbackEl
 			]),
@@ -245,18 +272,41 @@ return view.extend({
 
 	_syncServiceState: function (allowRestartWhenStopped) {
 		var self = this;
-		return uci.load('taosync').then(function () {
+		var reloadErr = null;
+		return execInitScript('reload').catch(function (err) {
+			reloadErr = err;
+		}).then(function () {
+			uci.unload('taosync');
+			return Promise.all([
+				uci.load('taosync'),
+				getServiceStatus(),
+				readFileSettings()
+			]);
+		}).then(function (results) {
+			var running = results[1];
+			var fileResult = results[2];
 			var enabled = uci.get('taosync', 'main', 'enabled') === '1';
-			return execInitScript('reload').then(function () {
-				return getServiceStatus().then(function (running) {
-					if (allowRestartWhenStopped && enabled && !running) {
-						return execInitScript('restart').then(getServiceStatus);
+			var maybeRestart = (!reloadErr && allowRestartWhenStopped && enabled && !running)
+				? execInitScript('restart').then(getServiceStatus)
+				: Promise.resolve(running);
+			return maybeRestart.then(function (finalRunning) {
+				self._fileSettings = fileResult.settings || {};
+				self._isRunning = finalRunning;
+				self._syncPasswordPlaceholder();
+				var resetTask = (self._map && self._statusEl && self._statusEl.isConnected)
+					? self._map.reset()
+					: Promise.resolve();
+				return resetTask.then(function () {
+					self._updateStatus(finalRunning);
+					if (!fileResult.ok) {
+						ui.addNotification(null, E('p', {}, document.createTextNode(_('Unable to read TaoSync configuration.'))), 'warning');
 					}
-					return running;
+					if (reloadErr) {
+						throw reloadErr;
+					}
+					return finalRunning;
 				});
 			});
-		}).then(function (running) {
-			return self._updateStatus(running);
 		});
 	},
 
@@ -277,9 +327,12 @@ return view.extend({
 
 	render: function (data) {
 		var self = this;
-		var isRunning = data[1];
-		var port = uci.get('taosync', 'main', 'port') || '8023';
-		this._initialPort = port;
+		var fileResult = data[2] || { ok: false, settings: {} };
+		this._isRunning = data[1];
+		this._fileSettings = fileResult.settings || {};
+		if (!fileResult.ok) {
+			ui.addNotification(null, E('p', {}, document.createTextNode(_('Unable to read TaoSync configuration.'))), 'warning');
+		}
 		this._onResetClick = function () {
 			self._openResetPasswordModal();
 		};
@@ -287,6 +340,7 @@ return view.extend({
 
 		m = new form.Map('taosync', _('TaoSync'),
 			_('Multi-cloud and local file synchronization service with built-in WebUI.'));
+		this._map = m;
 
 		s = m.section(form.TypedSection, '_status');
 		s.anonymous = true;
@@ -296,19 +350,27 @@ return view.extend({
 		o = s.option(form.DummyValue, '_status');
 		o.render = function () {
 			var statusEl = E('div', { id: 'taosync_status', style: 'padding: 6px 0;' },
-				renderStatusContent(isRunning, port, self._onResetClick));
+				renderStatusContent(self._isRunning, self._currentPort(), self._onResetClick));
 			self._statusEl = statusEl;
-			poll.add(function () {
-				return getServiceStatus().then(function (running) {
-					self._updateStatus(running);
+			if (!self._pollRegistered) {
+				self._pollRegistered = true;
+				poll.add(function () {
+					return getServiceStatus().then(function (running) {
+						self._updateStatus(running);
+					});
 				});
-			});
+			}
 			return statusEl;
 		};
 
 		if (!this._uciAppliedHandler) {
 			this._uciAppliedHandler = function () {
-				self._syncServiceState(false);
+				if (!self._statusEl || !self._statusEl.isConnected) {
+					return;
+				}
+				self._syncServiceState(false).catch(function (err) {
+					ui.addNotification(null, E('p', {}, document.createTextNode(err.message)), 'error');
+				});
 			};
 			document.addEventListener('uci-applied', this._uciAppliedHandler);
 		}
@@ -325,7 +387,7 @@ return view.extend({
 
 		o = s.taboption('basic', form.Value, 'port', _('HTTP Port'),
 			_('Listening port for the TaoSync WebUI (default: 8023).'));
-		o.datatype = 'port';
+		o.datatype = 'range(1,65535)';
 		o.default = '8023';
 		o.rmempty = false;
 
@@ -341,7 +403,7 @@ return view.extend({
 
 		o = s.taboption('advanced', form.Value, 'expires', _('Session Expiry (days)'),
 			_('Login session validity in days (default: 2).'));
-		o.datatype = 'uinteger';
+		o.datatype = 'and(uinteger,min(1))';
 		o.default = '2';
 
 		o = s.taboption('advanced', form.ListValue, 'log_level', _('File Log Level'));
@@ -378,6 +440,57 @@ return view.extend({
 		o = s.taboption('advanced', form.Value, 'tz', _('Timezone'),
 			_('IANA timezone name used for scheduled jobs and logs (default: Asia/Shanghai).'));
 		o.default = 'Asia/Shanghai';
+		o.validate = function (sid, value) {
+			if (!value) return true;
+			if (!/^[A-Za-z_][A-Za-z0-9._+-]*(?:\/[A-Za-z0-9._+-]+)*$/.test(value) || value.indexOf('..') !== -1) {
+				return _('Invalid IANA timezone name.');
+			}
+			if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+				try {
+					new Intl.DateTimeFormat('en', { timeZone: value });
+				} catch (e) {
+					return _('Invalid IANA timezone name.');
+				}
+			}
+			return true;
+		};
+
+		this._passwordOption = null;
+		s.children.forEach(function (option) {
+			var key = option.option;
+			if (key === 'enabled' || key === 'data_dir') return;
+			if (key === 'password') {
+				self._passwordOption = option;
+			}
+			var original = option.cfgvalue.bind(option);
+			option.cfgvalue = function (sid) {
+				var pending = uci.get('taosync', sid, 'ini_' + key);
+				var cfg = self._fileSettings || {};
+				if (key === 'password') {
+					if (pending === 'RANDOM') return '';
+					if (pending != null) return pending;
+					if (cfg.passwordConfigured != null) return '';
+					return original(sid);
+				}
+				if (pending != null) return pending;
+				return cfg[key] == null ? original(sid) : cfg[key];
+			};
+			option.write = function (sid, value) { uci.set('taosync', sid, 'ini_' + key, value); };
+			option.remove = function (sid) {
+				if (key === 'password') {
+					var cfg = self._fileSettings || {};
+					if (cfg.passwordConfigured != null) {
+						uci.unset('taosync', sid, 'ini_password');
+					} else if (this.cfgvalue(sid)) {
+						this.write(sid, 'RANDOM');
+					}
+					return;
+				}
+				if (this.cfgvalue(sid))
+					this.write(sid, this.default);
+			};
+		});
+		this._syncPasswordPlaceholder();
 
 		return m.render();
 	}

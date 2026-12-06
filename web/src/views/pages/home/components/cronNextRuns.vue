@@ -1,10 +1,12 @@
 <script setup>
 import { computed, onUnmounted, ref } from "vue";
 import { Clock } from "@element-plus/icons-vue";
+import CronTimezoneNotice from "./cronTimezoneNotice.vue";
 import { useI18n } from "vue-i18n";
 import { WEEKDAYS, evaluateCronSchedule } from "@/utils/apschedulerCron";
 
 const props = defineProps({
+  serverZone: String,
   job: {
     type: Object,
     required: true,
@@ -91,12 +93,15 @@ const weekdayShort = (weekdayIndex) => {
         </div>
       </div>
     </el-popover>
+    <CronTimezoneNotice v-if="nextRun" :server-zone="serverZone" />
   </div>
 </template>
 
 <style lang="scss" scoped>
 .cron-next-runs {
   display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   align-items: center;
   min-width: 0;
   max-width: 100%;

@@ -2,8 +2,11 @@ import configparser
 import logging
 import math
 import os
+import sys
 import tempfile
 import threading
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from common.LNG import get_context_lang
@@ -49,6 +52,8 @@ def getConfig():
             password = os.getenv('TAO_PASSWD', DEFAULT_PASSWORD)
 
         def readValue(key, value):
+            if key == 'expires':
+                return max(1, int(value))
             if key == 'anonymous_stats':
                 try:
                     return configparser.ConfigParser.BOOLEAN_STATES[value.strip().lower()]
@@ -123,6 +128,51 @@ def getSettings():
         return {key: server[key] for key in EDITABLE_SETTINGS}
 
 
+def _is_openwrt_runtime():
+    if (os.getenv('TAO_RUNTIME') or '').strip().lower() == 'openwrt':
+        return True
+    root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))
+    marker = root / 'build-target.txt'
+    try:
+        return marker.is_file() and marker.read_text(encoding='utf-8').strip().startswith('openwrt-')
+    except OSError:
+        return False
+
+
+@contextmanager
+def edit_config_file():
+    """Serialize OpenWrt CLI and WebUI read-modify-write operations across processes."""
+    directory = data_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / 'config.ini'
+    lock = None
+    try:
+        if os.name == 'posix' and _is_openwrt_runtime():
+            import fcntl
+            lock = (directory / '.config.lock').open('a+b')
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        parser = configparser.ConfigParser(interpolation=None)
+        if path.exists():
+            with path.open(encoding='utf-8') as source:
+                parser.read_file(source)
+        if not parser.has_section('tao'):
+            parser.add_section('tao')
+        yield parser
+        fd, temporary = tempfile.mkstemp(prefix='config-', suffix='.ini', dir=directory)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as output:
+                parser.write(output)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.remove(temporary)
+    finally:
+        if lock is not None:
+            lock.close()
+
+
 def updateSettings(values):
     if not isinstance(values, dict) or not values or set(values) - set(EDITABLE_SETTINGS):
         raise ValueError('Unsupported settings')
@@ -148,30 +198,13 @@ def updateSettings(values):
         normalized[key] = value
     with CONFIG_LOCK:
         server = getConfig()['server']
-        parser = configparser.ConfigParser(interpolation=None)
-        target_dir = str(data_dir())
-        config_path = str(data_path('config.ini'))
-        if os.path.exists(config_path):
-            with open(config_path, encoding='utf-8') as source:
-                parser.read_file(source)
-        if not parser.has_section('tao'):
-            parser.add_section('tao')
         settings = {key: normalized.get(key, server[key]) for key in EDITABLE_SETTINGS}
-        for key, value in settings.items():
-            parser.set('tao', key, str(value))
-        parser.remove_option('tao', 'source_full_scan_hours')
-        if parser.has_option('tao', 'task_timeout'):
-            parser.set('tao', 'task_timeout', str(settings['timeout']))
-        os.makedirs(target_dir, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix='config-', suffix='.ini', dir=target_dir)
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as output:
-                parser.write(output)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary, config_path)
-        finally:
-            if os.path.exists(temporary):
-                os.remove(temporary)
+        with edit_config_file() as parser:
+            for key, value in settings.items():
+                if key in normalized or not parser.has_option('tao', key):
+                    parser.set('tao', key, str(value))
+            parser.remove_option('tao', 'source_full_scan_hours')
+            if 'timeout' in normalized and parser.has_option('tao', 'task_timeout'):
+                parser.set('tao', 'task_timeout', str(settings['timeout']))
         server.update(settings)
         return settings

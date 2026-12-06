@@ -557,7 +557,7 @@ onMounted(refreshAll);
             </div>
             <div v-if="item.isCron == 1" class="cron-next-meta">
               <span>{{ $t("home.nextRunTime") }}</span>
-              <cron-next-runs :job="item" mobile />
+              <cron-next-runs :job="item" :server-zone="jobData.schedulerTimezone" mobile />
             </div>
             <div class="size-filter-meta">
               <span>{{ $t("home.fileSizeFilter") }}</span>
@@ -801,7 +801,7 @@ onMounted(refreshAll);
     </el-drawer>
 
     <pathSelect v-if="editData" ref="pathSelectRef" :alist-id="editData.alistId" @submit="submitPath" />
-    <cron-generator-dialog ref="cronGenRef" @apply="applyCronGenerated" />
+    <cron-generator-dialog ref="cronGenRef" :server-zone="jobData.schedulerTimezone" @apply="applyCronGenerated" />
   </div>
 </template>
 

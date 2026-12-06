@@ -30,6 +30,7 @@ from service.system import (
     windowsAutostart,
     windowsTray,
 )
+from common.dataPaths import data_dir
 from service.system.httpsListener import HttpsListener
 
 MAX_LOG_ENTRIES = 1500
@@ -712,7 +713,7 @@ class WindowsDesktopApp:
                 pass
 
     def _initial_language(self):
-        lang_file = self.app_dir / 'data' / 'language.txt'
+        lang_file = self.app_dir / data_dir() / 'language.txt'
         if lang_file.is_file():
             try:
                 stored = lang_file.read_text(encoding='utf-8').strip()
@@ -1289,7 +1290,7 @@ class WindowsDesktopApp:
         self.lbl_data_dir_val = self._bind_theme(
             tk.Label(
                 info_grid,
-                text=str(self.app_dir / 'data'),
+                text=str(self.app_dir / data_dir()),
                 bg=c['surface'],
                 fg=c['text'],
                 font=self._font(9, family='Consolas'),
@@ -1309,7 +1310,7 @@ class WindowsDesktopApp:
             action_row,
             text='',
             style='Secondary.TButton',
-            command=lambda: _open_folder(self.app_dir / 'data'),
+            command=lambda: _open_folder(self.app_dir / data_dir()),
         )
         self.btn_open_data.pack(side='left', padx=(0, 8))
         self.btn_restart = ttk.Button(
@@ -1716,7 +1717,7 @@ class WindowsDesktopApp:
             toolbar,
             text='',
             style='Secondary.TButton',
-            command=lambda: _open_folder(self.app_dir / 'data' / 'log'),
+            command=lambda: _open_folder(self.app_dir / data_dir() / 'log'),
         )
         self.btn_open_log_dir.pack(side='right', padx=(8, 0))
         self.btn_clear_logs = ttk.Button(
@@ -1884,7 +1885,7 @@ class WindowsDesktopApp:
     def _toggle_language(self):
         self.lang = 'en' if self.lang == 'zh_CN' else 'zh_CN'
         try:
-            (self.app_dir / 'data').mkdir(parents=True, exist_ok=True)
+            (self.app_dir / data_dir()).mkdir(parents=True, exist_ok=True)
             LNG.language(self.lang)
         except Exception:
             pass

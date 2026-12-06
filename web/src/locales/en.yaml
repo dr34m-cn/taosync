@@ -874,12 +874,12 @@ programUpdate:
   openwrtFeedStepAddSsh: "Run the following commands over SSH to add the TaoSync feed to /etc/opkg/customfeeds.conf:"
   openwrtFeedStepAddLuci: "In OpenWrt LuCI, open System -> Software -> Configure opkg…, add the following line to /etc/opkg/customfeeds.conf, and save (replace any existing taosync feed line):"
   openwrtCopyFeedLine: Copy feed entry
-  openwrtFeedStepKey: "First time only: import the feed public key ({pubkey}) over SSH (skip if already imported, or comment out option check_signature in /etc/opkg.conf):"
+  openwrtFeedStepKey: "Import the feed public key ({pubkey}) over SSH on first use. Skip this step if it is already installed:"
   openwrtFeedStepUpgrade: "Run the upgrade over SSH (or click Update lists… and upgrade in OpenWrt LuCI under System -> Software):"
   openwrtOfflineTitle: Manual update with offline package bundle
   openwrtStepDownload: "Download the OpenWrt package bundle matching this device ({archive}):"
   openwrtStepCommand: "Upload and extract the bundle over SSH, then upgrade with opkg (OpenWrt 24.10 and earlier):"
-  openwrtStepLuci: "Alternatively, extract the archive and upload the three .ipk files in order (taosync -> luci-app-taosync -> luci-i18n-taosync-zh-cn) in OpenWrt LuCI under System -> Software."
+  openwrtStepLuci: "In LuCI under System → Software, first install the taosync-abi file matching your device's package architecture if the archive includes one. Then install taosync, luci-app-taosync and the language package in that order."
   openwrtCopyCommand: Copy commands
   openwrtCopied: Update commands copied
   openwrtCopyFailed: Could not copy commands; please copy them manually
@@ -929,6 +929,24 @@ demo:
   loginHint: "Online demo mode: demo credentials are pre-filled—click Sign in to enter."
 
 cronGen:
+  timezoneNotice: "Preview times use your browser zone ({browser}). Jobs run in the server zone ({server})."
+  incomplete: "Complete the rule for {field}."
+  errors:
+    invalid: "Invalid expression."
+    empty: "Set at least one Cron field."
+    date: "Invalid date or time."
+    zone: "Invalid timezone offset."
+    emptyField: "Enter an expression for {field}."
+    stepPositive: "The step must be greater than zero."
+    stepLimit: "The step {step} exceeds the maximum of {limit} for {field}."
+    range: "The start {first} exceeds the end {last} for {field}."
+    minimum: "The minimum for {field} is {limit}."
+    maximum: "The maximum for {field} is {limit}."
+    month: "Unknown month {value}."
+    weekday: "Unknown weekday {value}."
+    namedRange: "The start exceeds the end in the {field} range {value}."
+    position: "Invalid weekday position {value}."
+    expression: "Unrecognized {field} expression {value}."
   title: Cron Schedule Generator
   presets: Quick Presets
   presetLabels:

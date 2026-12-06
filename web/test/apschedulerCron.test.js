@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CRON_PRESETS,
+  cronTimezoneDifference,
+  incompleteGeneratorField,
   buildCronFormFields,
   evaluateCronSchedule,
   getNextCronRuns,
@@ -12,6 +14,29 @@ import {
 } from "../src/utils/apschedulerCron.js";
 
 const BASE_NOW = new Date(2026, 11, 3, 16, 30, 15, 0); // 2026-12-03 16:30:15 (Thu)
+
+test("detects different server zones and incomplete generator rules", () => {
+  assert.equal(cronTimezoneDifference("Etc/UTC", "UTC"), null);
+  assert.deepEqual(cronTimezoneDifference("Asia/Shanghai", "UTC"), { server: "Asia/Shanghai", browser: "UTC" });
+  const state = hydrateGeneratorState({}, BASE_NOW);
+  state.fields.hour = { mode: "range", rangeStart: null, rangeEnd: 5 };
+  assert.equal(incompleteGeneratorField(state), "hour");
+  assert.equal(serializeGeneratorState(state), null);
+  state.fields.hour = { mode: "interval", intervalStart: 0, intervalStep: undefined };
+  assert.equal(incompleteGeneratorField(state), "hour");
+  state.fields.hour = { mode: "interval", intervalStart: 0, intervalStep: 1.5 };
+  assert.equal(incompleteGeneratorField(state), "hour");
+  assert.equal(serializeGeneratorState(state), null);
+  state.fields.hour = { mode: "range", rangeStart: "   ", rangeEnd: 5 };
+  assert.equal(incompleteGeneratorField(state), "hour");
+  state.fields.hour = { mode: "interval", intervalStart: 0, intervalStep: 2 };
+  state.fields.day_of_week = { mode: "range", rangeStart: "mon", rangeEnd: "fri" };
+  assert.equal(incompleteGeneratorField(state), undefined);
+  state.fields.year = { mode: "specific", specificYear: 2026.5 };
+  assert.equal(incompleteGeneratorField(state), "year");
+  const bad = evaluateCronSchedule({ minute: "*/0" });
+  assert.equal(bad.errorCode, "stepPositive");
+});
 
 test("evaluates standard APScheduler fields with implicit lower-field defaults", () => {
   const runs = getNextCronRuns({ hour: "2" }, { count: 3, now: BASE_NOW });

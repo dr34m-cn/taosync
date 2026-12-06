@@ -722,7 +722,7 @@ onMounted(() => {
               <div class="form-box-item">
                 <div class="form-box-item-label">{{ $t("home.nextRunTime") }}</div>
                 <div class="form-box-item-value">
-                  <cron-next-runs :job="props.row" />
+                  <cron-next-runs :job="props.row" :server-zone="jobData.schedulerTimezone" />
                 </div>
               </div>
               <div class="form-box-item" v-for="item in cronList" :key="item.key">
@@ -1028,7 +1028,7 @@ onMounted(() => {
     </el-dialog>
 
     <pathSelect v-if="editData" :alistId="editData.alistId" ref="pathSelectRef" @submit="submitPath" />
-    <cron-generator-dialog ref="cronGenRef" @apply="applyCronGenerated" />
+    <cron-generator-dialog ref="cronGenRef" :server-zone="jobData.schedulerTimezone" @apply="applyCronGenerated" />
   </div>
 </template>
 

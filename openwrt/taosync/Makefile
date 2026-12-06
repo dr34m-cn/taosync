@@ -1,7 +1,10 @@
+TAOSYNC_PACKAGE_DIR:=$(dir $(realpath $(lastword $(MAKEFILE_LIST))))
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=taosync
-PKG_VERSION:=0.5.4
+TAOSYNC_VERSION_FILE:=$(firstword $(wildcard $(TAOSYNC_DIST_DIR)/_internal/version.txt $(TAOSYNC_PACKAGE_DIR)../../version.txt))
+TAOSYNC_VERSION?=$(shell head -n 1 "$(TAOSYNC_VERSION_FILE)" 2>/dev/null | cut -d, -f1 | tr -d '\r' | sed 's/^[vV]//')
+PKG_VERSION:=$(shell printf '%s\n' '$(TAOSYNC_VERSION)' | sed -E 's/-/~/;s/[^A-Za-z0-9.+~]+/./g;s/^\.+//;s/\.+$$//')
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
@@ -26,6 +29,11 @@ define Package/taosync/conffiles
 endef
 
 define Build/Compile
+	$(if $(PKG_VERSION),,$(error Missing TaoSync version.txt or TAOSYNC_VERSION))
+	case "$(strip $(shell cat "$(TAOSYNC_DIST_DIR)/_internal/build-target.txt" 2>/dev/null)):$(ARCH_PACKAGES)" in \
+		openwrt-amd64:x86_64|openwrt-386:i386_*|openwrt-arm64:aarch64_*|openwrt-arm-v6:arm_arm1176jzf-s_vfp|openwrt-arm-v7:arm_cortex-a*) ;; \
+		*) echo "TaoSync runtime does not match $(ARCH_PACKAGES)" >&2; exit 1 ;; \
+	esac
 endef
 
 define Package/taosync/install

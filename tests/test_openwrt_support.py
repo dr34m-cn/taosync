@@ -66,6 +66,29 @@ class DataPathsTest(unittest.TestCase):
         LNG.sysLanguage = self.prev_lang
         self._close_file_handlers()
 
+    def test_luci_and_desktop_use_shared_file_and_preserve_other_sections(self):
+        from common import config, openwrtConfig
+        from service.system import desktopConfig
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'TAO_DATA_DIR': tmp}):
+            path = Path(tmp) / 'config.ini'
+            path.write_text('[desktop]\ntheme=dark\n[tao]\ntask_timeout=9\nexpires=0\npassword=private\n', encoding='utf-8')
+            self.assertEqual(openwrtConfig.read_settings(), {
+                'task_timeout': '9', 'expires': '1', 'passwordConfigured': True,
+            })
+            self.assertEqual(config.getConfig()['server']['expires'], 1)
+            openwrtConfig.write_settings({'task_timeout': '18', 'port': '8040', 'tz': 'Asia/Shanghai'})
+            self.assertEqual(desktopConfig.load_server_settings()['values']['port'], 8040)
+            self.assertEqual(desktopConfig.load_desktop_prefs()['theme'], 'dark')
+            config.updateSettings({'task_save': 5})
+            self.assertEqual(openwrtConfig.read_settings()['task_timeout'], '18')
+            self.assertEqual(openwrtConfig.read_settings()['task_save'], '5')
+            self.assertEqual(openwrtConfig.read_settings()['tz'], 'Asia/Shanghai')
+            self.assertNotIn('private', str(openwrtConfig.read_settings()))
+            with self.assertRaises(ValueError):
+                openwrtConfig.write_settings({'expires': '0', 'port': '8041'})
+            self.assertEqual(openwrtConfig.read_settings()['port'], '8040')
+
     def test_default_and_custom_data_dir_resolution(self):
         for raw in (None, '', '   ', 'DEFAULT', 'default', ' Default '):
             env = {} if raw is None else {'TAO_DATA_DIR': raw}
@@ -344,7 +367,10 @@ class OpenWrtPackagingTest(unittest.TestCase):
     def test_opkg_version_formatting_keeps_dev_below_stable(self):
         fmt = PKG_SCRIPT['format_opkg_version']
         self.assertEqual(fmt('v0.5.4'), '0.5.4-1')
+        self.assertEqual(fmt('V0.5.4'), '0.5.4-1')
         self.assertEqual(fmt('v0.5.4-dev-build1'), '0.5.4~dev.build1-1')
+        self.assertEqual(fmt('v0.5.4-dev-build10'), '0.5.4~dev.build10-1')
+        self.assertEqual(fmt('v0.5.5-dev-test-build6'), '0.5.5~dev.test.build6-1')
         self.assertEqual(fmt('v0.5.4-dev-test-build0'), '0.5.4~dev.test.build0-1')
         self.assertIn('~', fmt('v0.5.4-pre-build2'))
 
@@ -371,6 +397,7 @@ class OpenWrtPackagingTest(unittest.TestCase):
                         'taosync_0.5.4-1_all.ipk',
                         'luci-app-taosync_0.5.4-1_all.ipk',
                         'luci-i18n-taosync-zh-cn_0.5.4-1_all.ipk',
+                        *[f'taosync-abi-arm64_1_{cpu}.ipk' for cpu in PKG_SCRIPT['OPKG_ARCHITECTURES']['arm64']],
                     ],
                 )
                 core_bytes = outer.extractfile('taosync_0.5.4-1_all.ipk').read()
@@ -401,6 +428,7 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 self.assertIn('Package: taosync\n', control_txt)
                 self.assertIn('Version: 0.5.4-1\n', control_txt)
                 self.assertIn('Architecture: all\n', control_txt)
+                self.assertIn('Depends: taosync-abi-arm64\n', control_txt)
 
             with tarfile.open(fileobj=io.BytesIO(data_raw), mode='r:gz') as data:
                 members = {m.name: m for m in data.getmembers()}
@@ -414,6 +442,7 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 self.assertEqual(members['./usr/lib/taosync/taoSync'].mode, 0o755)
                 init_body = data.extractfile('./etc/init.d/taosync').read()
                 self.assertNotIn(b'\r', init_body)
+                self.assertIn(b'reload_service()', init_body)
                 self.assertIn(b'procd_set_param file /etc/config/taosync', init_body)
                 self.assertIn(b'procd_add_reload_trigger "taosync"', init_body)
                 self.assertIn(b'TAO_DATA_DIR="$data_dir"', init_body)
@@ -442,7 +471,7 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 self.assertIn('luci-app-taosync', acl)
                 self.assertEqual(
                     acl['luci-app-taosync']['read']['ubus']['luci.taosync'],
-                    ['getLogs'],
+                    ['getLogs', 'getConfig'],
                 )
                 self.assertEqual(
                     acl['luci-app-taosync']['write']['ubus']['luci.taosync'],
@@ -454,12 +483,16 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 )
                 self.assertEqual(luci_members['./usr/libexec/rpcd/luci.taosync'].mode, 0o755)
                 self.assertNotIn('\r', rpcd_script)
+                self.assertIn('handle_get_config', rpcd_script)
                 self.assertIn('getLogs', rpcd_script)
                 self.assertIn('resetPassword', rpcd_script)
                 self.assertIn('--reset-password --password-stdin', rpcd_script)
                 self.assertIn('handleSaveApply', view_js)
                 self.assertIn("document.addEventListener('uci-applied'", view_js)
                 self.assertIn("fs.exec('/etc/init.d/taosync', [action])", view_js)
+                self.assertIn("datatype = 'range(1,65535)'", view_js)
+                self.assertIn('self._map.reset()', view_js)
+                self.assertNotIn('••••••••', view_js)
                 self.assertIn("method: 'resetPassword'", view_js)
                 self.assertIn("method: 'getLogs'", log_js)
 
@@ -504,6 +537,13 @@ class OpenWrtPackagingTest(unittest.TestCase):
 
             dist_dir = root / 'dist'
             PKG_SCRIPT['build_openwrt_bundle'](fake_dist, 'v0.5.5', 'amd64', dist_dir / 'taoSync-v0.5.5-openwrt-amd64.tar.gz')
+            with self.assertRaisesRegex(ValueError, 'Runtime target does not match'):
+                PKG_SCRIPT['build_openwrt_bundle'](fake_dist, 'v0.5.5', 'arm64', dist_dir / 'wrong.tar.gz')
+            (fake_dist / '_internal' / 'build-target.txt').unlink()
+            with self.assertRaisesRegex(ValueError, 'Runtime target does not match'):
+                PKG_SCRIPT['build_openwrt_bundle'](fake_dist, 'v0.5.5', 'amd64', dist_dir / 'missing.tar.gz')
+            (fake_dist / '_internal' / 'build-target.txt').write_text('openwrt-arm64', encoding='utf-8')
+            (fake_dist / '_internal' / 'ld-musl-x86_64.so.1').rename(fake_dist / '_internal' / 'ld-musl-aarch64.so.1')
             PKG_SCRIPT['build_openwrt_bundle'](fake_dist, 'v0.5.5', 'arm64', dist_dir / 'taoSync-v0.5.5-openwrt-arm64.tar.gz')
 
             # Generate OpenWrt usign Ed25519 keypair and verify raw-hex key support too
@@ -526,13 +566,14 @@ class OpenWrtPackagingTest(unittest.TestCase):
                 [
                     'luci-app-taosync_0.5.5-1_all.ipk',
                     'luci-i18n-taosync-zh-cn_0.5.5-1_all.ipk',
+                    'taosync-abi-amd64_1_x86_64.ipk',
                     'taosync_0.5.5-1_all.ipk',
                 ],
             )
             packages_bytes = (feed_dir / 'Packages').read_bytes()
             self.assertEqual(gzip.decompress((feed_dir / 'Packages.gz').read_bytes()), packages_bytes)
             stanzas = [block for block in packages_bytes.decode('utf-8').strip().split('\n\n') if block.strip()]
-            self.assertEqual(len(stanzas), 3)
+            self.assertEqual(len(stanzas), 4)
             for stanza in stanzas:
                 fields = {}
                 for line in stanza.splitlines():

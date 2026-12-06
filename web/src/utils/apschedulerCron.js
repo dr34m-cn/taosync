@@ -9,6 +9,35 @@ export const CRON_FIELD_NAMES = [
   "second",
 ];
 
+export function cronTimezoneDifference(server, browser = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  if (!server || !browser || server === browser) return null;
+  const canonical = (zone) => new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
+  try {
+    if (canonical(server) === canonical(browser)) return null;
+  } catch {
+    // Some system zone names are unknown to the browser. Still show both names.
+  }
+  return { server, browser };
+}
+
+export function incompleteGeneratorField(state) {
+  return CRON_FIELD_NAMES.find((name) => {
+    const field = state.fields[name];
+    if (!field) return false;
+    const missing = (value) => value == null || (typeof value === "string" && value.trim() === "") || Number.isNaN(value);
+    const invalidInt = (value) => missing(value) || !Number.isInteger(Number(value));
+    if (field.mode === "range") {
+      return name === "day_of_week"
+        ? missing(field.rangeStart) || missing(field.rangeEnd)
+        : invalidInt(field.rangeStart) || invalidInt(field.rangeEnd);
+    }
+    if (field.mode === "interval") {
+      return invalidInt(field.intervalStart) || invalidInt(field.intervalStep) || Number(field.intervalStep) < 1;
+    }
+    return name === "year" && field.mode === "specific" && invalidInt(field.specificYear);
+  });
+}
+
 export const CRON_ALL_KEYS = [
   ...CRON_FIELD_NAMES,
   "start_date",
@@ -80,6 +109,13 @@ export function getISOWeek(year, month, day) {
   return Math.ceil(((date - yearStart) / 86400000 + 1) / 7);
 }
 
+class CronError extends Error {
+  constructor(code, params = {}) {
+    super(code);
+    this.params = params;
+  }
+}
+
 function pad2(n) {
   return String(n).padStart(2, "0");
 }
@@ -146,7 +182,7 @@ export function parseApsDateTime(input) {
   if (input === null || input === undefined) return null;
   if (input instanceof Date) {
     if (Number.isNaN(input.getTime())) {
-      throw new Error("Invalid date");
+      throw new CronError("date");
     }
     return {
       parts: dateToParts(input),
@@ -157,7 +193,7 @@ export function parseApsDateTime(input) {
   if (!text) return null;
   const match = DATE_STRING_RE.exec(text);
   if (!match) {
-    throw new Error(`Invalid date string "${text}"`);
+    throw new CronError("date");
   }
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -169,11 +205,11 @@ export function parseApsDateTime(input) {
   const tz = match[8] || null;
 
   if (year < 1 || year > 9999 || month < 1 || month > 12) {
-    throw new Error(`Invalid date string "${text}"`);
+    throw new CronError("date");
   }
   const maxDay = daysInMonth(year, month);
   if (day < 1 || day > maxDay || hour > 23 || minute > 59 || second > 59) {
-    throw new Error(`Invalid date string "${text}"`);
+    throw new CronError("date");
   }
 
   if (tz) {
@@ -183,7 +219,7 @@ export function parseApsDateTime(input) {
       const tzHour = Number(tz.slice(1, 3));
       const tzMin = Number(tz.slice(4, 6));
       if (tzHour > 23 || tzMin > 59) {
-        throw new Error(`Invalid timezone offset "${tz}"`);
+        throw new CronError("zone");
       }
       offsetMinutes = sign * (tzHour * 60 + tzMin);
     }
@@ -234,7 +270,7 @@ function getFieldMax(fieldName, parts) {
 function compileSingleExpression(fieldName, rawExpr) {
   const expr = String(rawExpr).trim();
   if (!expr) {
-    throw new Error(`Empty expression for field "${fieldName}"`);
+    throw new CronError("emptyField", { fieldName });
   }
 
   const allMatch = ALL_EXPR_RE.exec(expr);
@@ -242,11 +278,11 @@ function compileSingleExpression(fieldName, rawExpr) {
     const step = allMatch[1] !== undefined ? Number(allMatch[1]) : null;
     if (step !== null) {
       if (step === 0) {
-        throw new Error("Increment must be higher than 0");
+        throw new CronError("stepPositive");
       }
       const valueRange = MAX_VALUES[fieldName] - MIN_VALUES[fieldName];
       if (step > valueRange) {
-        throw new Error(`Step value (${step}) exceeds field range (${valueRange}) for "${fieldName}"`);
+        throw new CronError("stepLimit", { fieldName, step, limit: valueRange });
       }
     }
     return {
@@ -270,29 +306,29 @@ function compileSingleExpression(fieldName, rawExpr) {
     let last = rangeMatch[2] !== undefined ? Number(rangeMatch[2]) : null;
     const step = rangeMatch[3] !== undefined ? Number(rangeMatch[3]) : null;
     if (step !== null && step === 0) {
-      throw new Error("Increment must be higher than 0");
+      throw new CronError("stepPositive");
     }
     if (last === null && step === null) {
       last = first;
     }
     if (last !== null && first > last) {
-      throw new Error(`Range start (${first}) exceeds end (${last}) for "${fieldName}"`);
+      throw new CronError("range", { fieldName, first, last });
     }
     if (first < MIN_VALUES[fieldName]) {
-      throw new Error(`Value (${first}) is below minimum (${MIN_VALUES[fieldName]}) for "${fieldName}"`);
+      throw new CronError("minimum", { fieldName, limit: MIN_VALUES[fieldName] });
     }
     if (last !== null && last > MAX_VALUES[fieldName]) {
-      throw new Error(`Value (${last}) is above maximum (${MAX_VALUES[fieldName]}) for "${fieldName}"`);
+      throw new CronError("maximum", { fieldName, limit: MAX_VALUES[fieldName] });
     }
     if (step !== null) {
       const totalRange = MAX_VALUES[fieldName] - MIN_VALUES[fieldName];
       if (step > totalRange) {
-        throw new Error(`Step value (${step}) exceeds field range (${totalRange}) for "${fieldName}"`);
+        throw new CronError("stepLimit", { fieldName, step, limit: totalRange });
       }
       const effectiveLast = last !== null && last !== 0 ? last : MAX_VALUES[fieldName];
       const valueRange = effectiveLast - first;
       if (step > valueRange) {
-        throw new Error(`Step value (${step}) exceeds expression range (${valueRange}) for "${fieldName}"`);
+        throw new CronError("stepLimit", { fieldName, step, limit: valueRange });
       }
     }
     return makeRangeEvaluator(fieldName, first, last, step);
@@ -303,19 +339,19 @@ function compileSingleExpression(fieldName, rawExpr) {
     if (monthMatch) {
       const firstIdx = MONTHS.indexOf(monthMatch[1].toLowerCase());
       if (firstIdx === -1) {
-        throw new Error(`Invalid month name "${monthMatch[1]}"`);
+        throw new CronError("month", { value: monthMatch[1] });
       }
       let lastNum = firstIdx + 1;
       if (monthMatch[2] !== undefined) {
         const lastIdx = MONTHS.indexOf(monthMatch[2].toLowerCase());
         if (lastIdx === -1) {
-          throw new Error(`Invalid month name "${monthMatch[2]}"`);
+          throw new CronError("month", { value: monthMatch[2] });
         }
         lastNum = lastIdx + 1;
       }
       const firstNum = firstIdx + 1;
       if (firstNum > lastNum) {
-        throw new Error(`Month range "${expr}" start exceeds end`);
+        throw new CronError("namedRange", { fieldName, value: expr });
       }
       return makeRangeEvaluator("month", firstNum, lastNum, null);
     }
@@ -326,17 +362,17 @@ function compileSingleExpression(fieldName, rawExpr) {
     if (dowMatch) {
       const firstIdx = WEEKDAYS.indexOf(dowMatch[1].toLowerCase());
       if (firstIdx === -1) {
-        throw new Error(`Invalid weekday name "${dowMatch[1]}"`);
+        throw new CronError("weekday", { value: dowMatch[1] });
       }
       let lastIdx = firstIdx;
       if (dowMatch[2] !== undefined) {
         lastIdx = WEEKDAYS.indexOf(dowMatch[2].toLowerCase());
         if (lastIdx === -1) {
-          throw new Error(`Invalid weekday name "${dowMatch[2]}"`);
+          throw new CronError("weekday", { value: dowMatch[2] });
         }
       }
       if (firstIdx > lastIdx) {
-        throw new Error(`Weekday range "${expr}" start exceeds end`);
+        throw new CronError("namedRange", { fieldName, value: expr });
       }
       return makeRangeEvaluator("day_of_week", firstIdx, lastIdx, null);
     }
@@ -348,7 +384,7 @@ function compileSingleExpression(fieldName, rawExpr) {
       const optionNum = WEEKDAY_POSITIONS.indexOf(posMatch[1].toLowerCase());
       const weekday = WEEKDAYS.indexOf(posMatch[2].toLowerCase());
       if (optionNum === -1 || weekday === -1) {
-        throw new Error(`Invalid weekday position "${expr}"`);
+        throw new CronError("position", { value: expr });
       }
       return {
         getNextValue(parts) {
@@ -377,7 +413,7 @@ function compileSingleExpression(fieldName, rawExpr) {
     }
   }
 
-  throw new Error(`Unrecognized expression "${expr}" for field "${fieldName}"`);
+  throw new CronError("expression", { fieldName, value: expr });
 }
 
 function makeRangeEvaluator(fieldName, first, last, step) {
@@ -431,7 +467,7 @@ export function hasAnyCronField(config) {
 
 export function compileApsCron(config) {
   if (!config || typeof config !== "object" || !hasAnyCronField(config)) {
-    throw new Error("CRON_EMPTY");
+    throw new CronError("empty");
   }
 
   const startParsed = parseApsDateTime(normalizeNonEmptyValue(config.start_date));
@@ -630,7 +666,8 @@ export function evaluateCronSchedule(config, { count = 10, now = new Date() } = 
   } catch (error) {
     return {
       valid: false,
-      error: error?.message || "Invalid cron expression",
+      errorCode: error instanceof CronError ? error.message : "invalid",
+      params: error instanceof CronError ? error.params : {},
       runs: [],
     };
   }
@@ -1091,6 +1128,7 @@ export function hydrateGeneratorState(config, now = new Date()) {
 }
 
 export function serializeGeneratorState(generatorState) {
+  if (generatorState?.fields && incompleteGeneratorField(generatorState)) return null;
   const logical = {};
   for (const fieldName of CRON_FIELD_NAMES) {
     logical[fieldName] = serializeFieldStateToExpr(fieldName, generatorState?.fields?.[fieldName]);

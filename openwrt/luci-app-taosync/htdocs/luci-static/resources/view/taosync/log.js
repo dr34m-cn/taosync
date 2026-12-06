@@ -57,6 +57,7 @@ return view.extend({
 	},
 
 	render: function (initialData) {
+		var requestId = 0;
 		var state = {
 			source: (initialData && initialData.source) || 'file',
 			file: (initialData && initialData.file) || '',
@@ -70,7 +71,7 @@ return view.extend({
 			change: function () {
 				state.source = sourceSelect.value;
 				fileWrap.style.display = state.source === 'file' ? '' : 'none';
-				refreshLogs(true);
+				refreshLogs(true, true);
 			}
 		}, [
 			E('option', { value: 'file', selected: state.source === 'file' ? 'selected' : null }, _('Application Log (Data Directory)')),
@@ -82,7 +83,7 @@ return view.extend({
 			style: 'width:auto;min-width:170px;',
 			change: function () {
 				state.file = fileSelect.value;
-				refreshLogs(true);
+				refreshLogs(true, true);
 			}
 		});
 
@@ -98,7 +99,7 @@ return view.extend({
 			style: 'width:auto;min-width:90px;',
 			change: function () {
 				state.lines = parseInt(linesSelect.value, 10) || 200;
-				refreshLogs(true);
+				refreshLogs(true, true);
 			}
 		}, [
 			E('option', { value: '100', selected: state.lines === 100 ? 'selected' : null }, '100'),
@@ -170,19 +171,26 @@ return view.extend({
 			state.content = res.content || '';
 			populateFiles(files, state.file);
 			fileWrap.style.display = state.source === 'file' ? '' : 'none';
-			dom.content(pathInfoEl, _('Current Log Path') + ': ' + (res.path || res.logDir || '-'));
+			pathInfoEl.textContent = _('Current Log Path') + ': ' + (res.path || res.logDir || '-');
 			textareaEl.value = state.content || _('No log entries available.');
 			if (scrollToBottom) {
 				textareaEl.scrollTop = textareaEl.scrollHeight;
 			}
 		}
 
-		function refreshLogs(scrollToBottom) {
+		function refreshLogs(scrollToBottom, selectionChanged) {
+			var current = ++requestId;
+			if (selectionChanged) {
+				state.content = '';
+				textareaEl.value = '';
+			}
 			dom.content(copyFeedbackEl, '');
 			return L.resolveDefault(callGetLogs(state.source, state.file, state.lines), null).then(function (res) {
+				if (current !== requestId) return;
 				if (res && res.ok) {
 					applyLogData(res, scrollToBottom);
 				} else {
+					state.content = '';
 					textareaEl.value = _('Failed to load logs.');
 				}
 			});

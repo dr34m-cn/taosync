@@ -29,6 +29,24 @@ ARCH_UNAME_PATTERNS = {
     'arm-v6': ('armv6*',),
 }
 
+# opkg matches package architecture names exactly, including the CPU variant.
+# Covers official OpenWrt 24.10 targets plus common 21.02-23.05 / derivative variants.
+OPKG_ARCHITECTURES = {
+    'amd64': ('x86_64',),
+    '386': ('i386_pentium', 'i386_pentium-mmx', 'i386_pentium4', 'i386_geode'),
+    'arm64': (
+        'aarch64_generic', 'aarch64_armv8-a', 'aarch64_cortex-a53',
+        'aarch64_cortex-a55', 'aarch64_cortex-a72', 'aarch64_cortex-a76',
+    ),
+    'arm-v6': ('arm_arm1176jzf-s_vfp',),
+    'arm-v7': (
+        'arm_cortex-a5_vfpv4', 'arm_cortex-a7', 'arm_cortex-a7_neon',
+        'arm_cortex-a7_neon-vfpv4', 'arm_cortex-a7_vfpv4', 'arm_cortex-a8_vfpv3',
+        'arm_cortex-a9', 'arm_cortex-a9_neon', 'arm_cortex-a9_vfpv3',
+        'arm_cortex-a9_vfpv3-d16', 'arm_cortex-a15_neon-vfpv4',
+    ),
+}
+
 
 def sfh_hash(data: bytes) -> int:
     """Paul Hsieh's SuperFastHash matching OpenWrt LuCI lmo.c / po2lmo.c."""
@@ -213,7 +231,8 @@ def format_opkg_version(version: str, release: int = 1) -> str:
     """Format a TaoSync version tag as an opkg-comparable Debian-style version.
 
     Pre-release/DEV tags use `~` so opkg recognizes upgrading from e.g.
-    `0.5.4~dev.build1-1` to `0.5.4-1` as an upgrade rather than a downgrade.
+    `0.5.4~dev.build10-1` to `0.5.4-1` as an upgrade rather than a downgrade,
+    while still comparing numeric build numbers (`build10` > `build2`).
     """
     if not isinstance(version, str) or not LABEL.fullmatch(version):
         raise ValueError(f'Invalid version tag: {version!r}')
@@ -456,6 +475,9 @@ def build_openwrt_bundle(
     dist_path = Path(dist_dir)
     if not (dist_path / 'taoSync').is_file():
         raise FileNotFoundError(f'Expected PyInstaller onedir executable at {dist_path / "taoSync"}')
+    marker = dist_path / '_internal' / 'build-target.txt'
+    if not marker.is_file() or marker.read_text(encoding='utf-8').strip() != f'openwrt-{arch}':
+        raise ValueError(f'Runtime target does not match openwrt-{arch}')
 
     output_path = Path(output_path)
     stage_dir = output_path.parent / f'.openwrt-stage-{arch}'
@@ -488,6 +510,7 @@ def build_openwrt_bundle(
             'Version': pkg_ver,
             'Section': 'utils',
             'Architecture': 'all',
+            'Depends': f'taosync-abi-{arch}',
             'License': 'GPL-3.0-only',
             'Maintainer': 'dr34m <https://github.com/dr34m-cn/taosync>',
             'Description': (
@@ -590,12 +613,22 @@ def build_openwrt_bundle(
         },
     )
 
-    # Bundle the three .ipk packages into taoSync-<VERSION>-openwrt-<ARCH>.tar.gz
+    # Tiny architecture-specific dependencies keep one copy of the runtime in the archive.
+    guards = []
+    for cpu in OPKG_ARCHITECTURES[arch]:
+        name = f'taosync-abi-{arch}'
+        guards.append(build_ipk(
+            stage_dir / f'{name}_1_{cpu}.ipk',
+            control_fields={'Package': name, 'Version': '1', 'Architecture': cpu,
+                            'Description': f'CPU compatibility for the TaoSync {arch} runtime.'},
+            data_entries=[],
+        ))
+    packages = (core_ipk, luci_ipk, i18n_ipk, *guards)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open('wb') as raw_out:
         with gzip.GzipFile(filename='', mode='wb', fileobj=raw_out, mtime=FIXED_MTIME) as gz:
             with tarfile.open(fileobj=gz, mode='w', format=tarfile.GNU_FORMAT) as tf:
-                for ipk_file in (core_ipk, luci_ipk, i18n_ipk):
+                for ipk_file in packages:
                     info = tarfile.TarInfo(name=ipk_file.name)
                     raw = ipk_file.read_bytes()
                     info.size = len(raw)
@@ -607,7 +640,7 @@ def build_openwrt_bundle(
                     info.mtime = FIXED_MTIME
                     tf.addfile(info, io.BytesIO(raw))
 
-    for ipk_file in (core_ipk, luci_ipk, i18n_ipk):
+    for ipk_file in packages:
         ipk_file.unlink(missing_ok=True)
     try:
         stage_dir.rmdir()

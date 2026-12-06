@@ -3,6 +3,18 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: zh_Hans\n"
 
+msgid "Unable to read TaoSync configuration."
+msgstr "无法读取 TaoSync 配置文件。"
+
+msgid "Unable to apply TaoSync configuration."
+msgstr "无法应用 TaoSync 配置。"
+
+msgid "Invalid IANA timezone name."
+msgstr "无效的 IANA 时区名称。"
+
+msgid "Configured (leave blank to keep unchanged)"
+msgstr "已配置（留空保持不变）"
+
 msgid "TaoSync"
 msgstr "TaoSync"
 

@@ -436,8 +436,16 @@ export function buildOpenWrtUpdateGuide({
     'opkg upgrade taosync luci-app-taosync luci-i18n-taosync-zh-cn',
   ].join('\n');
   const opkgCommand = [
-    `tar -xzf ${archiveName}`,
-    'opkg install ./taosync_*.ipk ./luci-app-taosync_*.ipk ./luci-i18n-taosync-zh-cn_*.ipk',
+    `tar -xzf ${archiveName} &&`,
+    `set -- ./taosync-abi-${arch}_1_*.ipk &&`,
+    'if [ -f "$1" ]; then',
+    '  abi=""',
+    '  for cpu in $(opkg print-architecture | awk \'$2 != "all" && $2 != "noarch" {print $3, $2}\' | sort -nr | awk \'{print $2}\'); do',
+    `    [ -f "./taosync-abi-${arch}_1_$cpu.ipk" ] && abi="./taosync-abi-${arch}_1_$cpu.ipk" && break`,
+    '  done',
+    `  [ -n "$abi" ] || { echo "No matching taosync-abi-${arch} package found" >&2; false; } && opkg install "$abi"`,
+    'fi &&',
+    'opkg install ./taosync_*.ipk ./luci-app-taosync_*.ipk ./luci-i18n-taosync-zh-cn_*.ipk &&',
     '/etc/init.d/taosync restart',
   ].join('\n');
   return {

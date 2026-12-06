@@ -5,6 +5,7 @@
 from concurrent.futures import ThreadPoolExecutor
 
 from tornado.concurrent import run_on_executor
+from tzlocal import get_localzone
 
 from common import commonService
 from common.LNG import G
@@ -193,7 +194,13 @@ class Job(BaseHandler):
             return taskService.getTaskList(req)
         elif 'taskId' in req:
             return jobService.getTaskDetails(req)
-        return jobService.getJobList(req)
+        result = jobService.getJobList(req)
+        if isinstance(result, dict):
+            try:
+                result['schedulerTimezone'] = str(get_localzone())
+            except Exception:
+                pass
+        return result
 
     @run_on_executor
     @handle_request

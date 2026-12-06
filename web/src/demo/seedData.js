@@ -1374,6 +1374,7 @@ export function createInitialDemoState({
     jobLinkLogs,
     notifications,
     settings,
+    schedulerTimezone: "Asia/Shanghai",
     httpsStatus,
     apiKeys,
     updateInfo,

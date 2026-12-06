@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from "vue";
 import { Clock, RefreshLeft } from "@element-plus/icons-vue";
+import CronTimezoneNotice from "./cronTimezoneNotice.vue";
 import { useI18n } from "vue-i18n";
 import {
   CRON_ALL_KEYS,
@@ -13,12 +14,14 @@ import {
   compareParts,
   evaluateCronSchedule,
   hydrateGeneratorState,
+  incompleteGeneratorField,
   parseApsDateTime,
   serializeFieldStateToExpr,
   serializeGeneratorState,
 } from "@/utils/apschedulerCron";
 
 const emit = defineEmits(["apply"]);
+defineProps({ serverZone: String });
 const { t } = useI18n();
 
 const TAB_FIELDS = [
@@ -117,6 +120,7 @@ const generatedFields = computed(() => serializeGeneratorState(state.value));
 
 const isPresetActive = (preset) => {
   const current = generatedFields.value;
+  if (!current) return false;
   const target = serializeGeneratorState(hydrateGeneratorState(preset.fields, now.value));
   return CRON_FIELD_NAMES.every((name) => (current[name] ?? null) === (target[name] ?? null));
 };
@@ -126,7 +130,9 @@ const isTabConstrained = (fieldName) => {
   return expr !== "*";
 };
 
-const dateRangeError = computed(() => {
+const formError = computed(() => {
+  const field = incompleteGeneratorField(state.value);
+  if (field) return t("cronGen.incomplete", { field: t(`cronGen.tabs.${field}`) });
   const startRaw = state.value.start_date;
   const endRaw = state.value.end_date;
   if (!startRaw || !endRaw) return null;
@@ -143,10 +149,9 @@ const dateRangeError = computed(() => {
 });
 
 const schedulePreview = computed(() => {
-  if (dateRangeError.value) {
+  if (formError.value) {
     return {
       valid: false,
-      error: dateRangeError.value,
       runs: [],
     };
   }
@@ -156,7 +161,15 @@ const schedulePreview = computed(() => {
   });
 });
 
+const previewError = computed(() => {
+  const { errorCode, params } = schedulePreview.value;
+  if (!errorCode) return "";
+  const field = params.fieldName ? t(`cronGen.tabs.${params.fieldName}`) : "";
+  return t(`cronGen.errors.${errorCode}`, { ...params, field });
+});
+
 const populatedEntries = computed(() =>
+  !generatedFields.value ? [] :
   CRON_ALL_KEYS.filter((key) => generatedFields.value[key] !== null && generatedFields.value[key] !== "").map((key) => ({
     key,
     value: generatedFields.value[key],
@@ -265,6 +278,7 @@ defineExpose({ open });
                         size="small"
                         class="compact-num"
                         :controls="false"
+                        :precision="0"
                         :min="MIN_VALUES[fieldName]"
                         :max="fieldName === 'year' ? MAX_VALUES.year : MAX_VALUES[fieldName] - 1"
                         @focus="state.fields[fieldName].mode = 'interval'"
@@ -275,6 +289,7 @@ defineExpose({ open });
                         size="small"
                         class="compact-num"
                         :controls="false"
+                        :precision="0"
                         :min="1"
                         :max="maxStepForField(fieldName)"
                         @focus="state.fields[fieldName].mode = 'interval'"
@@ -316,6 +331,7 @@ defineExpose({ open });
                         size="small"
                         class="compact-num"
                         :controls="false"
+                        :precision="0"
                         :min="MIN_VALUES[fieldName]"
                         :max="MAX_VALUES[fieldName]"
                         @focus="state.fields[fieldName].mode = 'range'"
@@ -326,6 +342,7 @@ defineExpose({ open });
                         size="small"
                         class="compact-num"
                         :controls="false"
+                        :precision="0"
                         :min="MIN_VALUES[fieldName]"
                         :max="MAX_VALUES[fieldName]"
                         @focus="state.fields[fieldName].mode = 'range'"
@@ -376,6 +393,7 @@ defineExpose({ open });
                         size="small"
                         class="year-num"
                         :controls="false"
+                        :precision="0"
                         :min="MIN_VALUES.year"
                         :max="MAX_VALUES.year"
                         @focus="state.fields[fieldName].mode = 'specific'"
@@ -490,6 +508,7 @@ defineExpose({ open });
           </section>
 
           <section class="preview-card runs-card">
+            <CronTimezoneNotice :server-zone="serverZone" />
             <div class="preview-card-header">
               <span class="runs-title">
                 <el-icon><Clock /></el-icon>
@@ -509,8 +528,8 @@ defineExpose({ open });
               type="error"
               :closable="false"
               show-icon
-              :title="dateRangeError || t('cronGen.invalidExpression')"
-              :description="dateRangeError ? '' : schedulePreview.error"
+              :title="formError || t('cronGen.invalidExpression')"
+              :description="previewError"
               class="preview-alert"
             />
             <div v-else-if="schedulePreview.runs.length === 0" class="runs-empty">

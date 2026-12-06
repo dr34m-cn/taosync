@@ -874,12 +874,12 @@ programUpdate:
   openwrtFeedStepAddSsh: 通过 SSH 执行以下命令，将 TaoSync 软件源写入 /etc/opkg/customfeeds.conf：
   openwrtFeedStepAddLuci: 进入 OpenWrt LuCI 的「系统 → 软件包 → 配置 opkg…」，在 /etc/opkg/customfeeds.conf 中添加下面这一行并保存（如之前添加过其他通道的 taosync 源请先替换）：
   openwrtCopyFeedLine: 复制源配置
-  openwrtFeedStepKey: 首次导入软件源公钥（{pubkey}，已导入可跳过；如暂不校验签名，也可在 /etc/opkg.conf 中注释 option check_signature）：
+  openwrtFeedStepKey: 首次通过 SSH 导入软件源公钥（{pubkey}，已导入可跳过）：
   openwrtFeedStepUpgrade: 通过 SSH 执行更新（也可以直接在 OpenWrt LuCI 的「系统 → 软件包」点击「更新列表…」后升级）：
   openwrtOfflineTitle: 离线安装包手动更新（无软件源环境）
   openwrtStepDownload: 下载与当前平台匹配的 OpenWrt 安装包 {archive}：
   openwrtStepCommand: 通过 SSH 上传并解压安装包后执行升级命令（OpenWrt 24.10 及以前使用 opkg）：
-  openwrtStepLuci: 也可以解压后在 OpenWrt LuCI 的「系统 → 软件包」页面按 taosync → luci-app-taosync → luci-i18n-taosync-zh-cn 顺序依次上传安装三个 .ipk 文件。
+  openwrtStepLuci: 也可通过 LuCI 的「系统 → 软件包」安装。压缩包内如有 taosync-abi 文件，先安装后缀与设备软件包架构匹配的那一个，再依次安装 taosync、luci-app-taosync 和语言包。
   openwrtCopyCommand: 复制命令
   openwrtCopied: 更新命令已复制
   openwrtCopyFailed: 复制失败，请手动选择并复制命令
@@ -929,6 +929,24 @@ demo:
   loginHint: 在线演示模式：已预填演示账号，直接点击登录即可体验。
 
 cronGen:
+  timezoneNotice: "预览使用浏览器时区 {browser}，作业按服务器时区 {server} 执行。"
+  incomplete: "请填写完整的{field}规则。"
+  errors:
+    invalid: "表达式无效。"
+    empty: "请至少设置一个 Cron 字段。"
+    date: "日期或时间无效。"
+    zone: "时间的时区偏移无效。"
+    emptyField: "{field}表达式不能为空。"
+    stepPositive: "步长必须大于零。"
+    stepLimit: "{field}的步长 {step} 超出了范围（最大 {limit}）。"
+    range: "{field}的起点 {first} 大于终点 {last}。"
+    minimum: "{field}不能小于 {limit}。"
+    maximum: "{field}不能大于 {limit}。"
+    month: "无法识别月份 {value}。"
+    weekday: "无法识别星期 {value}。"
+    namedRange: "{field}范围 {value} 的起点大于终点。"
+    position: "无效的星期序位 {value}。"
+    expression: "无法识别{field}表达式 {value}。"
   title: Cron 定时生成器
   presets: 常用预设
   presetLabels:

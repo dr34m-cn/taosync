@@ -357,8 +357,10 @@ test('buildOpenWrtUpdateGuide generates target-matched opkg feed URLs, release l
   );
   assert.equal(withUpdate.githubReleasesUrl, 'https://github.com/dr34m-cn/taosync/releases/tag/v0.5.5');
   assert.equal(withUpdate.cnbReleasesUrl, 'https://cnb.cool/dr34m/taosync/-/releases/tag/v0.5.5');
-  assert.match(withUpdate.opkgCommand, /tar -xzf taoSync-v0\.5\.5-openwrt-arm64\.tar\.gz/);
-  assert.match(withUpdate.opkgCommand, /opkg install \.\/taosync_\*\.ipk \.\/luci-app-taosync_\*\.ipk \.\/luci-i18n-taosync-zh-cn_\*\.ipk/);
+  assert.match(withUpdate.opkgCommand, /tar -xzf taoSync-v0\.5\.5-openwrt-arm64\.tar\.gz &&/);
+  assert.doesNotMatch(withUpdate.opkgCommand, /sort -k/);
+  assert.match(withUpdate.opkgCommand, /sort -nr/);
+  assert.match(withUpdate.opkgCommand, /opkg install \.\/taosync_\*\.ipk \.\/luci-app-taosync_\*\.ipk \.\/luci-i18n-taosync-zh-cn_\*\.ipk &&/);
   assert.match(withUpdate.opkgCommand, /\/etc\/init\.d\/taosync restart/);
 
   // Defaults to stable even when currently running a DEV build.

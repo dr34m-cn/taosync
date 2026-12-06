@@ -183,3 +183,15 @@ msgstr ""
 
 msgid "Failed to load logs."
 msgstr ""
+
+msgid "Unable to read TaoSync configuration."
+msgstr ""
+
+msgid "Unable to apply TaoSync configuration."
+msgstr ""
+
+msgid "Invalid IANA timezone name."
+msgstr ""
+
+msgid "Configured (leave blank to keep unchanged)"
+msgstr ""

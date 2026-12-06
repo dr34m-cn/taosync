@@ -186,12 +186,36 @@ handle_reset_password() {
 	esac
 }
 
+handle_get_config() {
+	local data_dir result
+	data_dir="$(get_data_dir)"
+	if [ ! -x /usr/bin/taosync ]; then
+		printf '%s\n' '{"ok":false,"code":"binary_missing"}'
+		return 0
+	fi
+	result="$(TAO_DATA_DIR="$data_dir" \
+		TAO_RUNTIME="openwrt" \
+		TAO_NO_SUPERVISOR="1" \
+		/usr/bin/taosync --read-openwrt-config 2>/dev/null)" || true
+	case "$result" in
+		\{*)
+			printf '%s\n' "$result"
+			;;
+		*)
+			printf '%s\n' '{"ok":false,"code":"config_error"}'
+			;;
+	esac
+}
+
 case "$1" in
 	list)
-		printf '%s\n' '{"getLogs":{"source":"str","file":"str","lines":200},"resetPassword":{"password":"str"}}'
+		printf '%s\n' '{"getConfig":{},"getLogs":{"source":"str","file":"str","lines":200},"resetPassword":{"password":"str"}}'
 		;;
 	call)
 		case "$2" in
+			getConfig)
+				handle_get_config
+				;;
 			getLogs)
 				handle_get_logs
 				;;

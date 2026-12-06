@@ -6,6 +6,7 @@ Publishes per-channel, per-architecture opkg repositories under:
     - Packages.gz
     - Packages.sig  (when OPENWRT_USIGN_KEY is provided)
     - taosync_<ver>_all.ipk
+    - taosync-abi-<arch>_1_<opkg-architecture>.ipk
     - luci-app-taosync_<ver>_all.ipk
     - luci-i18n-taosync-zh-cn_<ver>_all.ipk
 

@@ -24,6 +24,7 @@ test("demo engine returns rich localized read-only datasets", () => {
     headers: { "Accept-Language": "zh-CN" },
   });
   assert.equal(zhJobs.code, 200);
+  assert.equal(zhJobs.data.schedulerTimezone, "Asia/Shanghai");
   assert.equal(zhJobs.data.count, 32);
   assert.equal(zhJobs.data.dataList.length, 32);
   assert.match(zhJobs.data.dataList[0].remark, /相册/);
