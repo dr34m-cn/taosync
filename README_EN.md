@@ -70,48 +70,42 @@ You can create a one-time job by specifying the year, month, day, hour, minute, 
 
 ## Features
 
-* Free and open source, open to public review, and available on virtually all common platforms
-  * windows-amd64-desktop / windows-amd64 (Desktop edition recommended, with graphical console, system tray, and startup launch)
-  * windows-arm64-desktop / windows-arm64
-  * darwin-amd64
-  * darwin-arm64
-  * linux-amd64
-  * linux-arm64
-  * linux-386
-  * linux-arm-v6
-  * linux-arm-v7
-  * linux-s390x
-  * linux-ppc64le
-  * Android
-* Executables are automatically built and released through [GitHub Actions](https://docs.github.com/en/actions), making the entire build process public and transparent and minimizing the risk of tampered builds
-* Ready-to-use multi-architecture Docker images on Docker Hub and the CNB China mirror
-* Responsive interface for both desktop and mobile devices
-* Clean removal: simply delete TaoSync when you no longer need it; it leaves no residual files or dependencies and does not affect other applications
-* Login passwords are stored in the database as salted PBKDF2 hashes, and password resets are supported. If you set the initial password through a configuration file or environment variable, protect that configuration carefully
-* Comprehensive error handling for stable, reliable, and internally consistent operation. Errors may happen, but crashes never do (or so I think)
-* Detailed logging: all errors are recorded
-* The built-in TaoSync engine supports local directories, SMB, FTP, SFTP, Aliyun Drive, and S3-compatible object storage; external `OpenList/AList` engines can also be managed
-* The job list shows each job’s last result and transfer totals, with job grouping (create, rename, and delete groups, filter by group, and search/batch-assign jobs) plus create, delete, enable, disable, edit, and manual run actions. You can edit an enabled job while it is idle. Bulk actions are available on desktop, and apply only to the selected group when a group filter is active
-* Exclusion rules for preventing specified directories or files from being synchronized
-* File-size filtering with independently configurable minimum and maximum values
-* Three synchronization modes: Add only, Full sync, and Move mode
-* Source directory mode reduces destination scans through snapshots, saves completed progress per file, and resumes synchronization after interruption or restart
-* Configurable concurrent copies, with a shared limit per destination storage directory or external engine
-* Run jobs on an interval or `cron` schedule, manually, or through the API. Use the interactive **Job links** relationship graph to inspect upstream/downstream chains and create or edit rules that start one or more follow-up jobs immediately or after a delay, either on completion or only when the first job succeeds without failures
-* Real-time visualization of per-file progress, overall progress, synchronization speed, the file currently being synchronized, estimated completion time, and more
-* Task history shows how long each run took and the counts and sizes of copies, moves, deletions, and failures. Retry one failed file from task details, or retry all failures from task details or history statistics. Retries skip the directory scan and preserve the original errors. They do not send notifications or trigger linked jobs
-* Controllable storage usage: configure retention periods for task records and logs to keep TaoSync's storage footprint within a predictable range
-* Notifications through DingTalk group bots, ServerChan, WeCom application messages, Lark group bots, Bark, pushPlus, PushDeer, and custom requests. Each channel supports failure-only notifications and recipient notes. Advanced custom notifications support headers, request bodies, and the `$title` and `$content` variables
+### Core Sync & Storage
+
+* **Dual-engine multi-storage**: The built-in TaoSync engine supports local directories, SMB, FTP, SFTP, Aliyun Drive, S3-compatible object storage, and encrypted directories; external `OpenList/AList` engines can also be managed
+* **Three sync modes with resume**: Add only, Full sync, and Move mode; Source directory mode reduces destination scans through snapshots, saves completed progress per file, and resumes after interruption or restart
+* **Fine-grained filtering & concurrency**: Directory/file exclusion rules, independent minimum/maximum file-size filters, and configurable concurrent copies (shared per destination storage directory or external engine)
+
+### Scheduling & Visualization
+
+* **Flexible schedules & job chaining**: Trigger jobs on an interval, `cron`, manually, or via API; includes a visual Cron schedule generator (presets, per-field tabs, effective date range, and live preview of up to the next 10 runs in the server scheduler's timezone) and an interactive **Job links** relationship graph to trigger follow-up jobs immediately or after a delay on completion or full success
+* **Grouping & responsive management**: Responsive desktop and mobile UI; the job list shows each job's last result and transfer totals, with job grouping (create, rename, delete, filter, search, and batch-assign), idle editing for enabled jobs, and group-scoped bulk actions on desktop
+* **Live progress & failure retries**: Real-time visualization of per-file and overall progress, speed, active file, and ETA; task history tracks duration plus copy, move, deletion, and failure counts and sizes, with single-file or one-click full retries (skips directory scans, preserves original errors, and avoids duplicate notifications or linked jobs)
+* **Multi-channel notifications**: DingTalk group bots, ServerChan, WeCom application messages, Lark group bots, Bark, pushPlus, PushDeer, and custom requests; supports failure-only alerts, recipient notes, and custom headers/bodies with `$title` and `$content` variables
+
+### Cross-Platform & Reliability
+
+* **Broad platform support & transparent builds**: Free and open source, automatically built and released via [GitHub Actions](https://docs.github.com/en/actions) to minimize tampering risk; ready-to-use multi-architecture Docker images (Docker Hub and CNB China mirror) plus native packages with clean removal and zero leftover dependencies
+  * **Windows**: `windows-amd64-desktop` / `windows-amd64`, `windows-arm64-desktop` / `windows-arm64` (Desktop edition recommended, with graphical console, system tray, and startup launch)
+  * **macOS**: `darwin-arm64` / `darwin-amd64`
+  * **Linux**: `linux-amd64` / `arm64` / `386` / `arm-v7` / `arm-v6` / `s390x` / `ppc64le`
+  * **OpenWrt**: `openwrt-amd64` / `arm64` / `arm-v7` / `arm-v6` / `386` (with LuCI management UI and official `opkg` feeds)
+  * **Android**: Universal APK
+* **Secure, resilient & storage-controllable**: Login passwords are stored in the database as salted PBKDF2 hashes with reset support (protect any initial password set via config file or environment variables); comprehensive error handling and full error logging (errors may happen, but crashes never do—or so I think), with configurable task record and log retention periods to keep disk usage bounded
 
 ## Usage
 
 ### Start TaoSync
 
-* Standalone executable
+<details>
+<summary><strong>Standalone executable</strong></summary>
 
 Download the executable for your platform from [Releases](https://github.com/dr34m-cn/taosync/releases) and run it directly. Windows desktop users are recommended to download the `-desktop` edition, which provides a graphical console with launch at startup, system tray support, visual configuration editing, and live logs.
 
-* Docker
+</details>
+
+<details>
+<summary><strong>Docker</strong></summary>
 
 Official Docker Hub image:
 
@@ -148,7 +142,10 @@ Replace `/opt/data` with the directory you want to use. On some NAS devices, suc
 
 To synchronize host files with the built-in engine, also mount the relevant directory, for example with `-v /mnt/photos:/storage/photos`, then select `/storage/photos` inside TaoSync. For Compose, add the same mapping under `volumes`.
 
-#### Docker Compose with OpenList
+</details>
+
+<details>
+<summary><strong>Docker Compose with OpenList</strong></summary>
 
 Use the following Compose file to start TaoSync and OpenList together (users in China can replace TaoSync's `image` with `docker.cnb.cool/dr34m/taosync:latest`—note `taosync` has no hyphen):
 
@@ -183,11 +180,122 @@ After startup, open OpenList at `http://127.0.0.1:5244` and TaoSync at `http://1
 
 Current OpenList images no longer use the `PUID` and `PGID` environment variables. This example uses `user: "0:0"` for broad compatibility; for least-privilege operation, replace it with the host UID/GID that should run OpenList and ensure that user can write to `./openlist-data`. See the [OpenList Docker documentation](https://doc.oplist.org/guide/installation/docker) for details.
 
+</details>
+
+<details>
+<summary><strong>OpenWrt (opkg packages / LuCI, 24.10 and earlier)</strong></summary>
+
+Supports OpenWrt 24.10 and earlier releases using `opkg`. The package bundles a self-contained runtime and timezone data with no extra system library dependencies.
+
+First check your device architecture in LuCI under **Status → Overview** (typical mapping: `x86_64` routers → `amd64`; 64-bit ARM devices such as Raspberry Pi 3/4/5 or NanoPi → `arm64`; 32-bit ARMv7 → `arm-v7`; 32-bit ARMv6 → `arm-v6`; 32-bit x86 → `386`; you can also run `opkg print-architecture` over SSH to see the exact architecture name).
+
+#### Option 1: Install from the official opkg feed (recommended)
+
+After adding the official feed, you do not need to pick individual `.ipk` files manually and can upgrade directly from LuCI **System → Software**:
+
+1. **Add the feed in LuCI**: open **System → Software → Configure opkg…**, add the following line to `/etc/opkg/customfeeds.conf`, and save (replace `<arch>` with `amd64`, `arm64`, `arm-v7`, `arm-v6`, or `386`; replace `stable` with `dev` for preview builds):
+   - Global mirror (Cloudflare R2):
+     ```text
+     src/gz taosync https://cdn.20240303.xyz/taosync-release/openwrt/stable/<arch>
+     ```
+   - China mirror (Alibaba Cloud ESA):
+     ```text
+     src/gz taosync https://tao-release.dr34m.cn/taosync-release/openwrt/stable/<arch>
+     ```
+2. **Import the feed public key once** (LuCI does not provide a UI button for importing opkg keys; run this once over SSH or in **System → TTYD Terminal**):
+   ```sh
+   # Global mirror (Cloudflare R2); users in China can replace the domain with https://tao-release.dr34m.cn
+   (trap 'rm -f /tmp/taosync.pub' EXIT; wget -O /tmp/taosync.pub 'https://cdn.20240303.xyz/taosync-release/openwrt/taosync.pub' && opkg-key add /tmp/taosync.pub)
+   ```
+3. **Install from LuCI**: return to **System → Software**, click **Update lists…**, search for `taosync`, and install `taosync` (automatically pulls the matching architecture dependency) and `luci-app-taosync` (plus `luci-i18n-taosync-zh-cn` if you want Simplified Chinese).
+
+<details>
+<summary>Configure feed and install via SSH command line</summary>
+
+```sh
+ARCH=amd64  # Change to amd64 / arm64 / arm-v7 / arm-v6 / 386 for your device
+# Global Cloudflare R2 mirror; users in China can replace the domain with https://tao-release.dr34m.cn
+BASE_URL="https://cdn.20240303.xyz/taosync-release/openwrt"
+
+# 1. Import the feed public key
+(trap 'rm -f /tmp/taosync.pub' EXIT; wget -O /tmp/taosync.pub "$BASE_URL/taosync.pub" && opkg-key add /tmp/taosync.pub)
+
+# 2. Add the feed (replace stable with dev for preview builds)
+mkdir -p /etc/opkg &&
+([ ! -f /etc/opkg/customfeeds.conf ] || sed -i '/^[[:space:]]*src\/gz[[:space:]]\{1,\}taosync[[:space:]]/d' /etc/opkg/customfeeds.conf) &&
+{ [ ! -s /etc/opkg/customfeeds.conf ] || [ -z "$(tail -c 1 /etc/opkg/customfeeds.conf)" ] || printf '\n'; printf 'src/gz taosync %s/stable/%s\n' "$BASE_URL" "$ARCH"; } >> /etc/opkg/customfeeds.conf
+
+# 3. Update package lists and install (add luci-i18n-taosync-zh-cn for Simplified Chinese LuCI)
+opkg update && opkg install taosync luci-app-taosync
+```
+
+</details>
+
+#### Option 2: Upload offline packages in LuCI
+
+1. Download the matching `taoSync-<version>-openwrt-<arch>.tar.gz` archive from [GitHub Releases](https://github.com/dr34m-cn/taosync/releases) or [CNB Releases](https://cnb.cool/dr34m/taosync/-/releases) and extract the `.ipk` files on your computer.
+2. Open LuCI, go to **System → Software**, click **Upload Package…**, and **install the files in this order**:
+   1. `taosync-abi-*`: if the extracted folder contains multiple `taosync-abi-<arch>_1_<cpu>.ipk` files, upload the one whose suffix matches your device's package architecture (if you pick the wrong one, OpenWrt safely rejects it so you can try another).
+   2. `taosync_*.ipk` (core service)
+   3. `luci-app-taosync_*.ipk` (LuCI web interface)
+   4. `luci-i18n-taosync-zh-cn_*.ipk` (Simplified Chinese LuCI translation, optional)
+3. Refresh the browser page, then open **Services → TaoSync** to configure and start the service.
+
+<details>
+<summary>Install offline bundle via SSH command line</summary>
+
+Upload `taoSync-<version>-openwrt-<arch>.tar.gz` to the device and run over SSH:
+
+```sh
+ARCH=amd64  # Change to amd64 / arm64 / arm-v7 / arm-v6 / 386 for your device
+ARCHIVE="taoSync-<version>-openwrt-${ARCH}.tar.gz"
+
+dir="$(mktemp -d /tmp/taosync-install.XXXXXX)" && (
+  trap 'rm -rf "$dir"' EXIT
+  tar -xzf "$ARCHIVE" -C "$dir" &&
+  set -- "$dir"/taosync-abi-"$ARCH"_1_*.ipk &&
+  if [ -f "$1" ]; then
+    abi=""
+    for cpu in $(opkg print-architecture | awk '$1 == "arch" && $2 != "all" && $2 != "noarch" {print $3, $2}' | sort -nr | awk '{print $2}'); do
+      [ -f "$dir/taosync-abi-${ARCH}_1_$cpu.ipk" ] && abi="$dir/taosync-abi-${ARCH}_1_$cpu.ipk" && break
+    done
+    [ -n "$abi" ] || { echo "No matching taosync-abi-${ARCH} package found" >&2; exit 1; }
+    opkg install "$abi" || exit 1
+  fi &&
+  opkg install "$dir"/taosync_*.ipk "$dir"/luci-app-taosync_*.ipk
+)
+```
+
+(Include `"$dir"/luci-i18n-taosync-zh-cn_*.ipk` if you also want the Simplified Chinese LuCI translation.)
+
+</details>
+
+#### Enable and manage
+
+The service is disabled by default after installation. Open LuCI under **Services → TaoSync**:
+
+1. Adjust the port and data directory as needed (defaults to `/etc/taosync`; **placing it on external storage such as `/mnt/sda1/taosync` is recommended to preserve router flash**).
+2. Check **Enable** and click **Save & Apply** to start the service.
+3. From the same page you can open the Web UI, reset the administrator password, or view logs.
+
+<details>
+<summary>Enable and start via SSH command line</summary>
+
+```sh
+uci set taosync.main.enabled='1'
+uci commit taosync
+/etc/init.d/taosync restart
+```
+
+</details>
+
+</details>
+
 ### Use TaoSync
 
 Open `http://127.0.0.1:8023`.
 
-The default username is `admin`. If the initial password is configured as `RANDOM`, find the generated password in the logs (on Windows Desktop, it is also shown directly on the console Overview page). If you configured a password manually, use that value to sign in. You can optionally check **Remember password** on the sign-in page to store and auto-fill credentials locally in your browser (automatically cleared when unchecked, or when changing or resetting the password). After signing in, change the password immediately through the user menu, which also lets you change your username. If you forget your password, reset it on the sign-in page using `data/secret.key`; Windows Desktop and Android also let you reset the admin password directly from their local control interface.
+The default username is `admin`. If the initial password is configured as `RANDOM`, find the generated password in the logs (on Windows Desktop, it is also shown directly on the console Overview page). If you configured a password manually, use that value to sign in. You can optionally check **Remember password** on the sign-in page to store and auto-fill credentials locally in your browser (automatically cleared when unchecked, or when changing or resetting the password). After signing in, change the password immediately through the user menu, which also lets you change your username. If you forget your password, reset it on the sign-in page using `data/secret.key`; Windows Desktop, Android, and the OpenWrt LuCI interface also let you reset the admin password locally.
 
 > [!NOTE]
 > If the password does not appear in the console output, check `data/log/sys_xxx.log` in the same directory. It is usually on the first line.
@@ -234,7 +342,7 @@ Back up the entire `data` directory before upgrading. **For your first upgrade f
 
 Opening **System Settings** automatically checks for the latest official release and shows a banner when a newer version is available. Docker, standalone deployments, and Android (starting with v0.5.3) can use **Online update** directly under **System Settings → Program update**: it defaults to the latest official release and **Auto-select source**, offering GitHub Release, Cloudflare R2, CNB China Mirror, and Alibaba Cloud ESA for official releases (R2, CNB, and ESA for preview builds, shown only when **Preview builds** is checked), with concurrent fastest-source probing, live progress, and cancellation. Online updates only allow upgrading to versions strictly newer than the running build. Docker and standalone installations also provide **Manual update** (unrestricted version direction, with downgrade risk warnings—back up data first) by uploading the matching executable, ZIP, or tar.gz archive. TaoSync verifies the platform, version, and file SHA-256 against the official trusted build registry before restarting, and rolls back automatically if the new program fails to start. In Docker, a page-installed update survives a container restart, whereas recreating the container uses the image version; pulling a newer image is recommended for persistent upgrades. Online and manual updates strictly separate the Windows Desktop and Console editions; to switch from Console to Desktop, exit the running executable and replace `taoSync.exe` in the same folder with the Desktop build to keep your existing `data` directory.
 
-Starting with v0.5.2, official Android APKs use a fixed signing key and store runtime data in a persistent private directory so future releases can upgrade in place while preserving all data. Starting with v0.5.3, Android also supports in-app online APK downloads, verification, and automatic handoff to Android's installer (with **Install now** and **Download APK** fallbacks). Upgrading from v0.5.2 to v0.5.3 requires installing the v0.5.3 APK once (direct overwrite preserves data); upgrading from v0.5.1 or earlier still requires backing up needed data and uninstalling the older version first. For source installations, keep using your original update method.
+Starting with v0.5.2, official Android APKs use a fixed signing key and store runtime data in a persistent private directory so future releases can upgrade in place while preserving all data. Starting with v0.5.3, Android also supports in-app online APK downloads, verification, and automatic handoff to Android's installer (with **Install now** and **Download APK** fallbacks). Upgrading from v0.5.2 to v0.5.3 requires installing the v0.5.3 APK once (direct overwrite preserves data); upgrading from v0.5.1 or earlier still requires backing up needed data and uninstalling the older version first. On OpenWrt, in-app online and manual updates are disabled; **System Settings → Program update** keeps update checking and provides `opkg` feed and offline bundle upgrade instructions with channel and mirror selectors. For source installations, keep using your original update method.
 
 ## Configuration
 
@@ -296,13 +404,15 @@ The timeout also accepts `timeout`, which is the key saved by System Settings. I
 | source_full_scan_days | TAO_SOURCE_FULL_SCAN_DAYS | Full comparison interval for Source directory mode, in days; fractions are allowed, and 0 disables periodic comparisons | 15 |
 | aliyun_auth_server | TAO_ALIYUN_AUTH_SERVER | Aliyun Drive QR authorization and token refresh service URL; supports a **self-hosted HTTPS service (preferred for greater security)** | https://taoapi.dr34m.cn |
 | anonymous_stats | TAO_ANONYMOUS_STATS | Optional anonymous sync statistics (reports only synced file count and total bytes in the background, with no user or file details) | true |
+| -             | TAO_DATA_DIR                | Custom runtime data directory (stores the database, secret key, `config.ini`, HTTPS certificate, language preference, and logs). When unset, empty, or `DEFAULT`, falls back to `data` next to the executable; shared by Windows Desktop and automatically covered by built-in local storage path protection | data |
+| -             | TAO_NO_SUPERVISOR           | Set to `1`/`true`/`yes`/`on` to bypass the built-in update supervisor for direct single-process hosting under service managers such as `procd` or `systemd` | Disabled |
 | -             | TZ                          | Time zone | Asia/Shanghai |
 
 </details>
 
 ## Development Status
 
-[v0.5.4 release notes](./doc/changelog/v0.5.4.md#-features) · [All changelogs](./doc/changelog/)
+[v0.5.5 release notes](./doc/changelog/v0.5.5.md#-features) · [All changelogs](./doc/changelog/)
 
 To try a development build, look for the latest tag containing `dev` or `pre` on [Docker Hub](https://hub.docker.com/r/dr34m/tao-sync) or [Releases](https://github.com/dr34m-cn/taosync/releases), such as `v0.1.0-dev-build0`. Development builds may contain obvious errors or serious bugs and are not recommended for beginners.
 

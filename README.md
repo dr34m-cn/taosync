@@ -70,48 +70,42 @@
 
 ## 特性
 
-* 开源免费，接受任意审查，几乎支持所有常用平台
-  * windows-amd64-desktop / windows-amd64（推荐桌面版，内置图形化控制台、系统托盘与开机自启）
-  * windows-arm64-desktop / windows-arm64
-  * darwin-amd64
-  * darwin-arm64
-  * linux-amd64
-  * linux-arm64
-  * linux-386
-  * linux-arm-v6
-  * linux-arm-v7
-  * linux-s390x
-  * linux-ppc64le
-  * Android
-* [Github Actions](https://docs.github.com/zh/actions)自动打包与发布构建好的可执行程序，过程公开透明，无投毒风险
-* 支持 Docker，提供 Docker Hub 官方镜像与 CNB 国内加速镜像，下载即用
-* 适配PC&移动端显示，方便易用
-* 干净卸载，不用的时候删掉即可，无任何残留或依赖，不影响系统里其他程序
-* 数据库内的登录密码以 PBKDF2 加盐散列保存，支持重置密码；如通过配置文件或环境变量设置初始密码，请妥善保护相关配置
-* 完善的错误处理，稳定可靠，逻辑自洽；可能出错，但永不崩溃（我猜的）
-* 完善的日志，所有错误都会被记录
-* 内置 TaoSync 引擎支持本地目录、SMB、FTP、SFTP、阿里云盘和对象存储（S3），也可管理外部 `OpenList/AList` 引擎
-* 作业列表显示上次执行结果和传输量，支持作业分组管理（新建/重命名/删除分组、按分组筛选、搜索与批量分配）以及新增、删除、启用、禁用、编辑和手动执行；已启用的作业空闲时可直接编辑，桌面端支持批量操作（选中分组后批量操作仅作用于当前分组）
-* 支持排除项规则，可以排除指定目录或文件不同步
-* 支持按文件大小过滤，可分别设置最小和最大值
-* 仅新增、全同步、移动三种模式
-* 源目录模式通过快照减少目标扫描，逐文件保存完成进度，支持中止或重启后继续同步
-* 支持设置并行复制数，按目标存储目录或外部引擎共享额度
-* 支持按间隔或 `cron` 定时执行，也可手动或通过 API 触发。通过「作业关联」交互式关系图可直观查看上下游联动链路，创建或编辑规则，在作业完成或全部成功后立即或延迟执行一个或多个后续作业
-* 同步进度、总体进度、同步速度、实时同步文件、预估时间等实时可视化查看
-* 任务历史显示每次执行的耗时，以及复制、移动、删除和失败的数量与大小。可在任务详情单独重试失败文件，也可从详情或历史统计一次重试全部失败项。重试跳过目录扫描，保留原始失败记录，且不会发送通知或触发关联作业
-* 存储可控，合理配置任务记录与日志保留天数，可以控制本程序所占用存储在可控范围内
-* 支持钉钉群机器人、Server酱、企业微信应用消息、Lark 群机器人、Bark、pushPlus、PushDeer 和自定义通知。各渠道可设置「仅失败通知」和接收方备注。高级自定义通知支持请求头、请求体及 `$title`、`$content` 变量
+### 核心同步与存储
+
+* **双引擎多存储**：内置 TaoSync 引擎支持本地目录、SMB、FTP、SFTP、阿里云盘、对象存储（S3）及加密目录，也可管理外部 `OpenList/AList` 引擎
+* **三种同步模式与断点续传**：支持仅新增、全同步、移动三种模式；源目录模式通过快照减少目标扫描，逐文件保存完成进度，中止或重启后可继续同步
+* **精细过滤与并发控制**：支持目录/文件排除规则、文件最小/最大体积过滤，以及可配置的并行复制数（按目标存储目录或外部引擎共享额度）
+
+### 任务调度与可视化
+
+* **灵活定时与作业联动**：支持按间隔、`cron`、手动或 API 触发；作业编辑页内置可视化 Cron 定时生成器（常用预设、分字段配置、起止生效时间与未来最多 10 次执行时间实时预览），展开 Cron 作业即可按服务器时区查看下次及未来执行时间；通过交互式「作业关联」关系图可查看并编排上下游链路，在作业完成或全部成功后立即或延迟触发后续作业
+* **分组管理与便捷操作**：适配 PC 与移动端界面；作业列表展示上次结果与传输量，支持作业分组（新建/重命名/删除、按组筛选、搜索与批量分配）、空闲时直接编辑已启用作业，桌面端支持按当前分组批量操作
+* **实时进度与失败项重试**：实时可视化单文件与总体进度、同步速度、当前文件及预估时间；任务历史统计耗时与复制/移动/删除/失败的数量及大小，支持单独或一键重试全部失败文件（跳过目录扫描、保留原始失败记录，且不重复触发通知或作业关联）
+* **多渠道通知**：支持钉钉群机器人、Server酱、企业微信应用消息、Lark 群机器人、Bark、pushPlus、PushDeer 及自定义通知；各渠道可设「仅失败通知」和接收方备注，高级自定义通知支持请求头、请求体及 `$title`、`$content` 变量
+
+### 全平台部署与安全稳定
+
+* **全平台覆盖与透明构建**：开源免费，通过 [GitHub Actions](https://docs.github.com/zh/actions) 自动构建发布，过程公开透明，无投毒风险；支持 Docker（Docker Hub 官方镜像与 CNB 国内加速多架构镜像）及多平台原生安装包，删掉即可干净卸载，无残留或系统依赖
+  * **Windows**：`windows-amd64-desktop` / `windows-amd64`、`windows-arm64-desktop` / `windows-arm64`（推荐桌面版，内置图形化控制台、系统托盘与开机自启）
+  * **macOS**：`darwin-arm64` / `darwin-amd64`
+  * **Linux**：`linux-amd64` / `arm64` / `386` / `arm-v7` / `arm-v6` / `s390x` / `ppc64le`
+  * **OpenWrt**：`openwrt-amd64` / `arm64` / `arm-v7` / `arm-v6` / `386`（提供 LuCI 管理界面与官方 `opkg` 软件源）
+  * **Android**：通用安装包
+* **安全与稳定可控**：数据库内的登录密码以 PBKDF2 加盐散列保存并支持重置（如通过配置文件或环境变量设置初始密码，请妥善保护相关配置）；完善的错误处理与错误日志记录（可能出错，但永不崩溃——我猜的），可配置任务记录与日志保留天数，让存储占用保持可控
 
 ## 使用方法
 
 ### 先启动
 
-* 可执行程序
+<details>
+<summary><strong>可执行程序</strong></summary>
 
 前往[Release](https://github.com/dr34m-cn/taosync/releases)下载对应平台的可执行程序，直接执行。Windows 桌面用户推荐下载带 `-desktop` 后缀的桌面版，自带图形化控制台，支持开机自启、系统托盘常驻、可视化修改配置与实时查看日志。
 
-* docker
+</details>
+
+<details>
+<summary><strong>Docker</strong></summary>
 
 Docker Hub 官方镜像：
 
@@ -148,7 +142,10 @@ services:
 
 使用内置引擎同步宿主机文件时，还需挂载对应目录，例如增加 `-v /mnt/photos:/storage/photos`，再在 TaoSync 中选择容器内的 `/storage/photos`；Compose 中可在 `volumes` 下增加同样的路径映射。
 
-#### 与 OpenList 一起部署的 Docker Compose
+</details>
+
+<details>
+<summary><strong>与 OpenList 一起部署的 Docker Compose</strong></summary>
 
 使用以下 Compose 配置可以同时启动 TaoSync 和 OpenList（国内用户可将 TaoSync 的 `image` 替换为 `docker.cnb.cool/dr34m/taosync:latest`，注意 `taosync` 不带小横杠）：
 
@@ -183,11 +180,120 @@ services:
 
 当前 OpenList 镜像已不再使用 `PUID` 和 `PGID` 环境变量。此示例使用 `user: "0:0"` 以获得较广泛的兼容性；如需按最小权限运行，请将其替换为用于运行 OpenList 的宿主机 UID/GID，并确保该用户对 `./openlist-data` 具有写权限。详情请参阅 [OpenList Docker 文档](https://doc.oplist.org/guide/installation/docker)。
 
+</details>
+
+<details>
+<summary><strong>OpenWrt（opkg 软件包 / LuCI，24.10 及以前）</strong></summary>
+
+支持 OpenWrt 24.10 及以前使用 `opkg` 的版本。软件包内置独立运行时与时区数据，无需额外系统依赖。
+
+先在 OpenWrt 后台「状态 → 概览」确认设备架构（常见对应关系：`x86_64` 软路由选 `amd64`；树莓派 3/4/5、NanoPi 等 64 位 ARM 选 `arm64`；32 位 ARMv7 选 `arm-v7`；32 位 ARMv6 选 `arm-v6`；32 位 x86 选 `386`；也可通过 SSH 运行 `opkg print-architecture` 查看精确架构名）。
+
+#### 方式一：通过官方 opkg 软件源安装（推荐）
+
+配置官方软件源后，无需手动挑包，后续也可直接在 LuCI 软件包页面更新升级：
+
+1. **在 LuCI 添加软件源**：进入「系统 → 软件包 → 配置 opkg…」，在 `/etc/opkg/customfeeds.conf` 末尾添加下面一行并保存（将 `<arch>` 替换为 `amd64` / `arm64` / `arm-v7` / `arm-v6` / `386`；如需尝鲜版可将 `stable` 改为 `dev`）：
+   - 国内镜像（阿里云 ESA）：
+     ```text
+     src/gz taosync https://tao-release.dr34m.cn/taosync-release/openwrt/stable/<arch>
+     ```
+   - 国际镜像（Cloudflare R2）：
+     ```text
+     src/gz taosync https://cdn.20240303.xyz/taosync-release/openwrt/stable/<arch>
+     ```
+2. **首次导入软件源公钥**（LuCI 页面暂不支持导入公钥，需通过 SSH 或「系统 → TTYD 终端」执行一次）：
+   ```sh
+   # 国内镜像（阿里云 ESA）；国际网络可将域名替换为 https://cdn.20240303.xyz
+   (trap 'rm -f /tmp/taosync.pub' EXIT; wget -O /tmp/taosync.pub 'https://tao-release.dr34m.cn/taosync-release/openwrt/taosync.pub' && opkg-key add /tmp/taosync.pub)
+   ```
+3. **在 LuCI 页面安装**：回到「系统 → 软件包」，点击「更新列表…」，更新完成后搜索 `taosync`，依次安装 `taosync`（会自动安装匹配的架构依赖）、`luci-app-taosync` 和 `luci-i18n-taosync-zh-cn`。
+
+<details>
+<summary>使用 SSH 命令行一键配置软件源并安装</summary>
+
+```sh
+ARCH=amd64  # 按设备架构改为 amd64 / arm64 / arm-v7 / arm-v6 / 386
+# 国内默认阿里云 ESA；国际网络可将域名替换为 https://cdn.20240303.xyz
+BASE_URL="https://tao-release.dr34m.cn/taosync-release/openwrt"
+
+# 1. 导入软件源公钥
+(trap 'rm -f /tmp/taosync.pub' EXIT; wget -O /tmp/taosync.pub "$BASE_URL/taosync.pub" && opkg-key add /tmp/taosync.pub)
+
+# 2. 写入软件源（如需尝鲜版可将 stable 改为 dev）
+mkdir -p /etc/opkg &&
+([ ! -f /etc/opkg/customfeeds.conf ] || sed -i '/^[[:space:]]*src\/gz[[:space:]]\{1,\}taosync[[:space:]]/d' /etc/opkg/customfeeds.conf) &&
+{ [ ! -s /etc/opkg/customfeeds.conf ] || [ -z "$(tail -c 1 /etc/opkg/customfeeds.conf)" ] || printf '\n'; printf 'src/gz taosync %s/stable/%s\n' "$BASE_URL" "$ARCH"; } >> /etc/opkg/customfeeds.conf
+
+# 3. 更新列表并安装（不需要中文界面可省略 luci-i18n-taosync-zh-cn）
+opkg update && opkg install taosync luci-app-taosync luci-i18n-taosync-zh-cn
+```
+
+</details>
+
+#### 方式二：在 LuCI 页面上传离线包安装
+
+1. 前往 [GitHub Releases](https://github.com/dr34m-cn/taosync/releases) 或 [CNB Releases](https://cnb.cool/dr34m/taosync/-/releases) 下载对应架构的 `taoSync-<version>-openwrt-<arch>.tar.gz`，在电脑上解压得到若干 `.ipk` 文件。
+2. 打开 OpenWrt 后台，进入「系统 → 软件包」，点击「上传软件包…」，**按以下顺序逐个上传并安装**：
+   1. `taosync-abi-*`：若解压目录内包含多个 `taosync-abi-<arch>_1_<架构>.ipk`，选择后缀与设备架构匹配的那一个安装（选错时系统会安全拦截，换另一个即可）。
+   2. `taosync_*.ipk`（主程序）
+   3. `luci-app-taosync_*.ipk`（LuCI 管理界面）
+   4. `luci-i18n-taosync-zh-cn_*.ipk`（简体中文语言包，可选）
+3. 安装完成后刷新浏览器页面，即可在菜单「服务 → TaoSync」中配置并启动。
+
+<details>
+<summary>使用 SSH 命令行安装离线包</summary>
+
+将 `taoSync-<version>-openwrt-<arch>.tar.gz` 上传至设备后通过 SSH 执行：
+
+```sh
+ARCH=amd64  # 按设备架构改为 amd64 / arm64 / arm-v7 / arm-v6 / 386
+ARCHIVE="taoSync-<version>-openwrt-${ARCH}.tar.gz"
+
+dir="$(mktemp -d /tmp/taosync-install.XXXXXX)" && (
+  trap 'rm -rf "$dir"' EXIT
+  tar -xzf "$ARCHIVE" -C "$dir" &&
+  set -- "$dir"/taosync-abi-"$ARCH"_1_*.ipk &&
+  if [ -f "$1" ]; then
+    abi=""
+    for cpu in $(opkg print-architecture | awk '$1 == "arch" && $2 != "all" && $2 != "noarch" {print $3, $2}' | sort -nr | awk '{print $2}'); do
+      [ -f "$dir/taosync-abi-${ARCH}_1_$cpu.ipk" ] && abi="$dir/taosync-abi-${ARCH}_1_$cpu.ipk" && break
+    done
+    [ -n "$abi" ] || { echo "No matching taosync-abi-${ARCH} package found" >&2; exit 1; }
+    opkg install "$abi" || exit 1
+  fi &&
+  opkg install "$dir"/taosync_*.ipk "$dir"/luci-app-taosync_*.ipk "$dir"/luci-i18n-taosync-zh-cn_*.ipk
+)
+```
+
+</details>
+
+#### 启动与管理
+
+安装后服务默认未启用。打开 LuCI 的「服务 → TaoSync」：
+
+1. 按需修改端口与数据目录（默认 `/etc/taosync`，**建议改到外置存储如 `/mnt/sda1/taosync` 以保护路由器闪存**）。
+2. 勾选「启用」并点击「保存并应用」即可启动服务。
+3. 启动后可直接在该页面打开 Web 界面，也可随时重置管理员密码或查看运行日志。
+
+<details>
+<summary>使用 SSH 命令行启动</summary>
+
+```sh
+uci set taosync.main.enabled='1'
+uci commit taosync
+/etc/init.d/taosync restart
+```
+
+</details>
+
+</details>
+
 ### 再使用
 
 访问`http://127.0.0.1:8023`
 
-默认账号为`admin`。当初始密码配置为`RANDOM`时，密码请到日志中查看（Windows 桌面版会直接在控制台概览页展示）；如果手动配置了密码，请直接使用该值登录。登录页可选勾选「记住密码」在当前浏览器本地记住并自动回填账号密码（取消勾选、修改或重置密码时自动清除）。登录后请立即通过用户菜单修改密码，也可在该菜单修改用户名。忘记密码可在登录页凭 `data/secret.key` 重置；Windows 桌面版和 Android 客户端也支持直接在本地控制界面一键重置管理员密码。
+默认账号为`admin`。当初始密码配置为`RANDOM`时，密码请到日志中查看（Windows 桌面版会直接在控制台概览页展示）；如果手动配置了密码，请直接使用该值登录。登录页可选勾选「记住密码」在当前浏览器本地记住并自动回填账号密码（取消勾选、修改或重置密码时自动清除）。登录后请立即通过用户菜单修改密码，也可在该菜单修改用户名。忘记密码可在登录页凭 `data/secret.key` 重置；Windows 桌面版、Android 客户端和 OpenWrt LuCI 界面也支持直接本地重置管理员密码。
 
 > [!NOTE]
 > 如果没有显示这个日志，可以到同级目录的`data/log/sys_xxx.log`文件查看，通常在第一行
@@ -234,7 +340,7 @@ services:
 
 打开「系统设置」会自动检查官方最新正式版并在有新版本时提示。Docker、独立可执行文件部署以及 Android 客户端（从 v0.5.3 起）均可在「系统设置 → 程序更新」直接使用**在线更新**：默认选中最新正式版与「自动选择源」，内置 GitHub Release、Cloudflare R2、CNB 国内源和阿里云 ESA 四个正式版下载源（尝鲜版提供 R2、CNB 与 ESA 三个源，需手动勾选「尝鲜版」复选框后可见），支持并发测速选源、实时进度显示与中途取消。在线更新仅允许升级到严格高于当前版本的版本；Docker 与独立部署还提供**手动更新**（不限制升降级，但降级存在风险，请先备份数据），支持上传对应平台的可执行文件、ZIP 或 tar.gz 发布包。TaoSync 按平台、版本号和文件 SHA-256 核对官方授信清单，校验通过后自动重启（新程序启动失败会自动回退到上一版本）。页面更新在 Docker 容器重启后保留，重建容器会恢复为镜像自带版本，长期升级建议拉取新镜像。Windows 桌面版与控制台版的在线和手动更新严格各自匹配，若从控制台版切换为桌面版，退出旧程序后用桌面版 `taoSync.exe` 替换同目录文件即可保留原有 `data` 数据。
 
-Android 客户端从 v0.5.2 起固定签名密钥并将运行数据存放在持久化私有目录，后续版本可直接覆盖安装升级并保留全部数据；从 v0.5.3 起支持应用内在线下载、校验 APK 并自动拉起系统安装界面（保留「立即安装」与「下载 APK」兜底）。从 v0.5.2 升级到 v0.5.3 需先手动覆盖安装一次 APK；从 v0.5.1 或更早版本升级则需先按需备份并卸载旧版后重新安装。源码部署请沿用原安装方式更新。
+Android 客户端从 v0.5.2 起固定签名密钥并将运行数据存放在持久化私有目录，后续版本可直接覆盖安装升级并保留全部数据；从 v0.5.3 起支持应用内在线下载、校验 APK 并自动拉起系统安装界面（保留「立即安装」与「下载 APK」兜底）。从 v0.5.2 升级到 v0.5.3 需先手动覆盖安装一次 APK；从 v0.5.1 或更早版本升级则需先按需备份并卸载旧版后重新安装。OpenWrt 环境下会禁用程序内在线与手动更新，在「系统设置 → 程序更新」中保留版本检查，并提供按正式版/尝鲜版通道与镜像源切换的 `opkg` 软件源及离线包升级指引。源码部署请沿用原安装方式更新。
 
 ## 配置项
 
@@ -292,13 +398,15 @@ anonymous_stats=true
 | source_full_scan_days | TAO_SOURCE_FULL_SCAN_DAYS | 源目录模式完整比对周期，单位天，可用小数；0关闭定期比对 | 15 |
 | aliyun_auth_server | TAO_ALIYUN_AUTH_SERVER | 阿里云盘扫码授权及令牌刷新服务地址，可使用 **自建 HTTPS 服务（更推荐，安全性更高）** | https://taoapi.dr34m.cn |
 | anonymous_stats | TAO_ANONYMOUS_STATS | 匿名同步统计开关（仅后台上报成功同步的文件数和总大小，不含用户或文件信息） | true |
+| -             | TAO_DATA_DIR      | 自定义运行数据目录（存放数据库、密钥、`config.ini`、HTTPS 证书、语言配置与日志）；未设置、为空或为 `DEFAULT` 时沿用程序同级 `data` 目录，Windows 桌面版同样共用并自动纳入内置本地存储路径保护 | data |
+| -             | TAO_NO_SUPERVISOR | 设为 `1`/`true`/`yes`/`on` 时跳过内置更新守护进程，便于 `procd`、`systemd` 等外部服务管理器直接单进程托管 | 未启用 |
 | -             | TZ                | 时区                                                         | Asia/Shanghai |
 
 </details>
 
 ## 研发状态
 
-[v0.5.4 更新说明](./doc/changelog/v0.5.4.md) · [全部更新日志](./doc/changelog/)
+[v0.5.5 更新说明](./doc/changelog/v0.5.5.md) · [全部更新日志](./doc/changelog/)
 
 如想体验研发中的版本(可能存在明显错误或严重bug，不建议小白尝试)，可以尝试到[DockerHub](https://hub.docker.com/r/dr34m/tao-sync)或[Release](https://github.com/dr34m-cn/taosync/releases)找最新的含`dev`或`pre`的tag，例如`v0.1.0-dev-build0`
 
