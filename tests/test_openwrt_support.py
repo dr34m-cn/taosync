@@ -860,8 +860,16 @@ class OpenWrtPackagingTest(unittest.TestCase):
         jobs = workflow['jobs']
         self.assertIn('build-openwrt', jobs)
         self.assertIn('OPENWRT_TARGETS', jobs['get-version']['outputs'])
-        for publisher in ('create-release', 'publish-r2', 'publish-cnb'):
+        for publisher in ('publish-r2', 'publish-cnb'):
             self.assertIn('build-openwrt', jobs[publisher]['needs'])
+        self.assertEqual(
+            jobs['create-release']['needs'],
+            ['get-version', 'publish-r2', 'publish-cnb', 'sync-docker-cnb'],
+        )
+        self.assertEqual(
+            jobs['create-release']['if'],
+            "${{ !contains(needs.get-version.outputs.VERSION, 'dev') }}",
+        )
         r2_runs = '\n'.join(step.get('run', '') for step in jobs['publish-r2']['steps'])
         self.assertIn('scripts/publish-openwrt-feed.py', r2_runs)
         r2_envs = {}

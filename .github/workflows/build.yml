@@ -994,7 +994,7 @@ jobs:
   create-release:
     name: 发布release
     runs-on: ubuntu-latest
-    needs: [get-version, build-windows, build-darwin, build-docker, build-staticx, build-android, build-openwrt]
+    needs: [get-version, publish-r2, publish-cnb, sync-docker-cnb]
     env:
       VERSION: ${{needs.get-version.outputs.VERSION}}
     if: ${{ !contains(needs.get-version.outputs.VERSION, 'dev') }}
