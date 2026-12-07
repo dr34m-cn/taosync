@@ -7,7 +7,7 @@
     <img height="64" alt="TaoSync" src="./taosync-logo.svg"/>
   </a>
   <p><em>TaoSync is an automated synchronization tool with a built-in storage engine and support for OpenList/AList v3+.</em></p>
-  <p><strong><a href="https://demo.20240303.xyz/">🚀 Live Demo</a></strong></p>
+  <p><strong><a href="https://demo.20240303.xyz/" target="_blank" rel="noopener noreferrer">🚀 Live Demo</a></strong></p>
   <div>
     <a href="https://github.com/dr34m-cn/taosync/blob/main/LICENSE">
       <img src="https://img.shields.io/github/license/dr34m-cn/taosync" alt="License" />
@@ -49,7 +49,7 @@ I originally created this project to preserve photos of Taotao as she grows up, 
 > **Rest assured, your cloud drive files and local files will NOT be affected or lost**—only TaoSync's own configuration data is reset. **All other platforms (Windows, macOS, Linux, Docker, etc.) are completely unaffected and safe to update.**
 
 > [!IMPORTANT]
-> The built-in TaoSync engine is currently in **Beta** and connects directly to local directories, SMB, FTP, SFTP, Aliyun Drive, and S3-compatible object storage without OpenList. **External engines such as OpenList/AList are still recommended**; deploy [OpenList](https://docs.oplist.org/)/AList separately and add it as an external engine.
+> TaoSync supports both its built-in storage engine and external engines: the built-in TaoSync engine connects directly to local directories, SMB, FTP, SFTP, Aliyun Drive, S3-compatible object storage, and encrypted directories with no extra dependencies; if you need additional cloud drives or storage drivers, you can also deploy [OpenList](https://docs.oplist.org/) / [AList](https://github.com/alist-org/alist) separately and add it as an external engine.
 
 > [!WARNING]
 > **Do not expose TaoSync directly to the public internet. You do so at your own risk!**

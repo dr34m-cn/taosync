@@ -7,7 +7,7 @@
     <img height="64" alt="TaoSync" src="./taosync-logo.svg"/>
   </a>
   <p><em>TaoSync 是一个支持内置存储引擎与 OpenList/AList v3+ 的自动化同步工具。</em></p>
-  <p><strong><a href="https://demo.20240303.xyz/">🚀 在线演示网站</a></strong></p>
+  <p><strong><a href="https://demo.20240303.xyz/" target="_blank" rel="noopener noreferrer">🚀 在线演示网站</a></strong></p>
   <div>
     <a href="https://github.com/dr34m-cn/taosync/blob/main/LICENSE">
       <img src="https://img.shields.io/github/license/dr34m-cn/taosync" alt="License" />
@@ -49,7 +49,7 @@
 > **请放心，更新不会影响或丢失你的网盘文件与本地文件**，仅会丢失 TaoSync 自身的配置数据。**Windows、macOS、Linux、Docker 等其他平台完全不受影响，可放心更新。**
 
 > [!IMPORTANT]
-> 内置 TaoSync 引擎目前为**测试版**，可直接连接本地目录、SMB、FTP、SFTP、阿里云盘和对象存储（S3），无需部署 OpenList。**目前仍推荐使用 OpenList/AList 等外部引擎**；请另行部署 [OpenList](https://docs.oplist.org/)/AList 并添加外部引擎。
+> TaoSync 同时支持内置存储引擎与外部引擎：内置 TaoSync 引擎可直接连接本地目录、SMB、FTP、SFTP、阿里云盘、对象存储（S3）及加密目录，无需额外依赖；如需使用更多网盘或存储驱动，也可另行部署 [OpenList](https://docs.oplist.org/) / [AList](https://github.com/alist-org/alist) 并添加为外部引擎。
 
 > [!WARNING]
 > **警告！不要在外网暴露本系统，否则后果自负！**
