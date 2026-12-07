@@ -1695,9 +1695,7 @@
     "v0.5.1-dev-test-build7": [],
     "v0.5.1-pre-build0": [],
     "v0.5.2": [
-      "esa",
-      "github",
-      "r2"
+      "github"
     ],
     "v0.5.2-dev-build0": [],
     "v0.5.2-dev-test-build1": [],
@@ -1742,6 +1740,12 @@
     "v0.5.4-dev-test-build4": [],
     "v0.5.4-dev-test-build5": [],
     "v0.5.4-dev-test-build6": [],
+    "v0.5.5": [
+      "cnb",
+      "esa",
+      "github",
+      "r2"
+    ],
     "v0.5.5-dev-build8": [
       "cnb",
       "esa",

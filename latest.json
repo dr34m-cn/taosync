@@ -1,114 +1,211 @@
 {
   "schema": 1,
-  "version": "v0.5.4",
+  "version": "v0.5.5",
   "entries": [
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "android-arm64-v8a+armeabi-v7a",
-      "sha256": "3d710849a6085ca28bcda5e5ab189ec2c54c94e77b4805b787dde04c13bbfc0d"
+      "sha256": "4052e2d4d1ed8746b5f34e2af3f041ce602c0105f60a18d4495edb4524f327ed"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "darwin-amd64",
-      "sha256": "2b52911ede0430d574fe2dbf9aed13e47bfaac5dd4681c590cf2125b0b84189d"
+      "sha256": "380792bb683d9d3f4a04dab7e2abbc68cea642b882130f66661de6d7372a433b"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "darwin-arm64",
-      "sha256": "2807ecadf061b12b1e56bada24bbbaea7d4b799af69e45ff6543092fa4b54a48"
+      "sha256": "a0a0b893a1ce488caab101b5a8900e3b59bbaa4971555cc3291dc5f9ec4a0b35"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-386",
-      "sha256": "796dcb786944f7382b084801c62af429783e60f521f1384475bd2f16943f09b5"
+      "sha256": "1668a6ae05c8d2ac2c045619d9ed4b1cf1073c06296644a552d0ae41e5065466"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-StaticX-amd64",
-      "sha256": "cd299bd64eb3f46c25da30fe3ee8140b4f630ada7e19de8ebdb982f29ba86e6e"
+      "sha256": "033c8a51a6ef7a9776594a4dd172ef45a30e7f7da36b4d400f139d481815faf7"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-StaticX-arm32",
-      "sha256": "032adbbf9c99868677953efa66ad03030348b30256008240764068ffaa377f60"
+      "sha256": "d84cfeae70fef24ede14d4f6353c05188c51b50c3ea859278fb2a283d15317cc"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-StaticX-arm64",
-      "sha256": "d91ea2b5aa2bbf7e84790e2e5f8469c00184520c9f0db93bdfdef540c140eb47"
+      "sha256": "a55c7288272992ca576a569f3aa3f5f9552305923f20d18c19ddddbf214df234"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-amd64",
-      "sha256": "32ec6ce77cd5704109c3660975ca77899d501c7534f9e07c0ff82df164e16845"
+      "sha256": "6cb3ea2b55ae887abd331deafe2a719ce2cfb4b1935ae3ca530f52fa0ac22263"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-arm-v6",
-      "sha256": "869fc85298403198abcc3c9e8af091fdd16afc6a7a2d4dd94af9517162ea1e3b"
+      "sha256": "ec8b760f013a2604e55da41beb3791b72a7c7e99fd69b1587deb15b5234beda3"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-arm-v7",
-      "sha256": "dadb14ce5ed44154f98d859ba7c7d38a1af55e56c35e140621cdd021c831166e"
+      "sha256": "1854518bb1b8b1a7aa3abea5b4bc4c66144ee9b4fb49226f9b46466d9e5d575f"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-arm64",
-      "sha256": "c76502ff3b674294095f370d162a585104ba175709198aae656963dcccac2b58"
+      "sha256": "8828a608a4551707f4ecc6a739926418ed5288abaf855735e8915be7cab6ae52"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-ppc64le",
-      "sha256": "05331d39b70cc55deb664d9510ace68c04ac91504908d07b21ab751c7527ff07"
+      "sha256": "fae3ecb12001fa2e80218e702b59ac0172e43abf4785a163fd6bee9077c86bfb"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "linux-s390x",
-      "sha256": "944f51611bb85ec4903b48316ea55e880b55fc6cf5ac8e9d29559f2a3f089b29"
+      "sha256": "6cd610b74f3a3d815cac9bfe5588523538eec976638cb5b32ca3ec6f2130e26c"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
+      "arch": "openwrt-386",
+      "sha256": "b14cd2b6e122e26bee37a6414174163ac0c90494efd310b67b7a92c76cf469fa"
+    },
+    {
+      "version": "v0.5.5",
+      "arch": "openwrt-amd64",
+      "sha256": "13e8a650b5603110171bd1db0919fdf1f1c020cc0772e3055cfb9f3ebfa4121b"
+    },
+    {
+      "version": "v0.5.5",
+      "arch": "openwrt-arm-v6",
+      "sha256": "827c5455dddafe4c20169dcba06b96b95201d879cf78820447d7bb28ab55d982"
+    },
+    {
+      "version": "v0.5.5",
+      "arch": "openwrt-arm-v7",
+      "sha256": "d038eb9a4854252a6783f76f5314cf9c83f19cd129c96eb1edb1b85454fe7c7c"
+    },
+    {
+      "version": "v0.5.5",
+      "arch": "openwrt-arm64",
+      "sha256": "463dd2f05d81349e9cddca75f5a38fa4a8b5e0f082a9ff6fc03d8a6355a11d5f"
+    },
+    {
+      "version": "v0.5.5",
       "arch": "windows-amd64-desktop",
-      "sha256": "60027cb5d045904167ae0b105a98823dbb96db5df6fb132c488bc2efc12d64e0"
+      "sha256": "accf58767975cf9c1cd2ea7d089fd8723b7970fb0ec1f821727a8cb197520b1e"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "windows-amd64",
-      "sha256": "8fc6593c9a51424580964ddaa22b9235771d852fdcbe7873244959476a6b7382"
+      "sha256": "44fff71a61a8edfceb3c3d6e2604a7f070e66a4fca1575f43ed74a40528dec72"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "windows-arm64-desktop",
-      "sha256": "78f394d4ea6e036ffb60804b5524311544cb59cfd121e6800b282a838a07aaf4"
+      "sha256": "4f6f893815bcba29644efcb9e5e2fc630fcf50682a65287402a94e60553db0a6"
     },
     {
-      "version": "v0.5.4",
+      "version": "v0.5.5",
       "arch": "windows-arm64",
-      "sha256": "59c79cc4f4da7cc361a871806241d73c8169f9813cf7f0050ee4c05275320a72"
+      "sha256": "afb0fbbac28d9978b771ca588058555eeb901fefcd7c43a1fce10047559f755f"
     }
   ],
   "publishedAt": {
-    "v0.5.4/android-arm64-v8a+armeabi-v7a/3d710849a6085ca28bcda5e5ab189ec2c54c94e77b4805b787dde04c13bbfc0d": "2026-12-02T07:29:03Z",
-    "v0.5.4/darwin-amd64/2b52911ede0430d574fe2dbf9aed13e47bfaac5dd4681c590cf2125b0b84189d": "2026-12-02T07:29:03Z",
-    "v0.5.4/darwin-arm64/2807ecadf061b12b1e56bada24bbbaea7d4b799af69e45ff6543092fa4b54a48": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-386/796dcb786944f7382b084801c62af429783e60f521f1384475bd2f16943f09b5": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-StaticX-amd64/cd299bd64eb3f46c25da30fe3ee8140b4f630ada7e19de8ebdb982f29ba86e6e": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-StaticX-arm32/032adbbf9c99868677953efa66ad03030348b30256008240764068ffaa377f60": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-StaticX-arm64/d91ea2b5aa2bbf7e84790e2e5f8469c00184520c9f0db93bdfdef540c140eb47": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-amd64/32ec6ce77cd5704109c3660975ca77899d501c7534f9e07c0ff82df164e16845": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-arm-v6/869fc85298403198abcc3c9e8af091fdd16afc6a7a2d4dd94af9517162ea1e3b": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-arm-v7/dadb14ce5ed44154f98d859ba7c7d38a1af55e56c35e140621cdd021c831166e": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-arm64/c76502ff3b674294095f370d162a585104ba175709198aae656963dcccac2b58": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-ppc64le/05331d39b70cc55deb664d9510ace68c04ac91504908d07b21ab751c7527ff07": "2026-12-02T07:29:03Z",
-    "v0.5.4/linux-s390x/944f51611bb85ec4903b48316ea55e880b55fc6cf5ac8e9d29559f2a3f089b29": "2026-12-02T07:29:03Z",
-    "v0.5.4/windows-amd64-desktop/60027cb5d045904167ae0b105a98823dbb96db5df6fb132c488bc2efc12d64e0": "2026-12-02T07:29:03Z",
-    "v0.5.4/windows-amd64/8fc6593c9a51424580964ddaa22b9235771d852fdcbe7873244959476a6b7382": "2026-12-02T07:29:03Z",
-    "v0.5.4/windows-arm64-desktop/78f394d4ea6e036ffb60804b5524311544cb59cfd121e6800b282a838a07aaf4": "2026-12-02T07:29:03Z",
-    "v0.5.4/windows-arm64/59c79cc4f4da7cc361a871806241d73c8169f9813cf7f0050ee4c05275320a72": "2026-12-02T07:29:03Z"
+    "v0.5.5/android-arm64-v8a+armeabi-v7a/4052e2d4d1ed8746b5f34e2af3f041ce602c0105f60a18d4495edb4524f327ed": "2026-12-07T12:25:41Z",
+    "v0.5.5/darwin-amd64/380792bb683d9d3f4a04dab7e2abbc68cea642b882130f66661de6d7372a433b": "2026-12-07T12:25:41Z",
+    "v0.5.5/darwin-arm64/a0a0b893a1ce488caab101b5a8900e3b59bbaa4971555cc3291dc5f9ec4a0b35": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-386/1668a6ae05c8d2ac2c045619d9ed4b1cf1073c06296644a552d0ae41e5065466": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-StaticX-amd64/033c8a51a6ef7a9776594a4dd172ef45a30e7f7da36b4d400f139d481815faf7": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-StaticX-arm32/d84cfeae70fef24ede14d4f6353c05188c51b50c3ea859278fb2a283d15317cc": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-StaticX-arm64/a55c7288272992ca576a569f3aa3f5f9552305923f20d18c19ddddbf214df234": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-amd64/6cb3ea2b55ae887abd331deafe2a719ce2cfb4b1935ae3ca530f52fa0ac22263": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-arm-v6/ec8b760f013a2604e55da41beb3791b72a7c7e99fd69b1587deb15b5234beda3": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-arm-v7/1854518bb1b8b1a7aa3abea5b4bc4c66144ee9b4fb49226f9b46466d9e5d575f": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-arm64/8828a608a4551707f4ecc6a739926418ed5288abaf855735e8915be7cab6ae52": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-ppc64le/fae3ecb12001fa2e80218e702b59ac0172e43abf4785a163fd6bee9077c86bfb": "2026-12-07T12:25:41Z",
+    "v0.5.5/linux-s390x/6cd610b74f3a3d815cac9bfe5588523538eec976638cb5b32ca3ec6f2130e26c": "2026-12-07T12:25:41Z",
+    "v0.5.5/openwrt-386/b14cd2b6e122e26bee37a6414174163ac0c90494efd310b67b7a92c76cf469fa": "2026-12-07T12:25:41Z",
+    "v0.5.5/openwrt-amd64/13e8a650b5603110171bd1db0919fdf1f1c020cc0772e3055cfb9f3ebfa4121b": "2026-12-07T12:25:41Z",
+    "v0.5.5/openwrt-arm-v6/827c5455dddafe4c20169dcba06b96b95201d879cf78820447d7bb28ab55d982": "2026-12-07T12:25:41Z",
+    "v0.5.5/openwrt-arm-v7/d038eb9a4854252a6783f76f5314cf9c83f19cd129c96eb1edb1b85454fe7c7c": "2026-12-07T12:25:41Z",
+    "v0.5.5/openwrt-arm64/463dd2f05d81349e9cddca75f5a38fa4a8b5e0f082a9ff6fc03d8a6355a11d5f": "2026-12-07T12:25:41Z",
+    "v0.5.5/windows-amd64-desktop/accf58767975cf9c1cd2ea7d089fd8723b7970fb0ec1f821727a8cb197520b1e": "2026-12-07T12:25:41Z",
+    "v0.5.5/windows-amd64/44fff71a61a8edfceb3c3d6e2604a7f070e66a4fca1575f43ed74a40528dec72": "2026-12-07T12:25:41Z",
+    "v0.5.5/windows-arm64-desktop/4f6f893815bcba29644efcb9e5e2fc630fcf50682a65287402a94e60553db0a6": "2026-12-07T12:25:41Z",
+    "v0.5.5/windows-arm64/afb0fbbac28d9978b771ca588058555eeb901fefcd7c43a1fce10047559f755f": "2026-12-07T12:25:41Z"
   },
   "downloads": {
     "versions": [
+      {
+        "version": "v0.5.5",
+        "channel": "stable",
+        "assets": {
+          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.5-android-debug.apk",
+          "darwin-amd64": "taoSync-v0.5.5-darwin-amd64.tar.gz",
+          "darwin-arm64": "taoSync-v0.5.5-darwin-arm64.tar.gz",
+          "linux-386": "taoSync-v0.5.5-linux-386.tar.gz",
+          "linux-StaticX-amd64": "taoSync-v0.5.5-linux-StaticX-amd64.zip",
+          "linux-StaticX-arm32": "taoSync-v0.5.5-linux-StaticX-arm32.zip",
+          "linux-StaticX-arm64": "taoSync-v0.5.5-linux-StaticX-arm64.zip",
+          "linux-amd64": "taoSync-v0.5.5-linux-amd64.tar.gz",
+          "linux-arm-v6": "taoSync-v0.5.5-linux-arm-v6.tar.gz",
+          "linux-arm-v7": "taoSync-v0.5.5-linux-arm-v7.tar.gz",
+          "linux-arm64": "taoSync-v0.5.5-linux-arm64.tar.gz",
+          "linux-ppc64le": "taoSync-v0.5.5-linux-ppc64le.tar.gz",
+          "linux-s390x": "taoSync-v0.5.5-linux-s390x.tar.gz",
+          "openwrt-386": "taoSync-v0.5.5-openwrt-386.tar.gz",
+          "openwrt-amd64": "taoSync-v0.5.5-openwrt-amd64.tar.gz",
+          "openwrt-arm-v6": "taoSync-v0.5.5-openwrt-arm-v6.tar.gz",
+          "openwrt-arm-v7": "taoSync-v0.5.5-openwrt-arm-v7.tar.gz",
+          "openwrt-arm64": "taoSync-v0.5.5-openwrt-arm64.tar.gz",
+          "windows-amd64": "taoSync-v0.5.5-windows-amd64.zip",
+          "windows-amd64-desktop": "taoSync-v0.5.5-windows-amd64-desktop.zip",
+          "windows-arm64": "taoSync-v0.5.5-windows-arm64.zip",
+          "windows-arm64-desktop": "taoSync-v0.5.5-windows-arm64-desktop.zip"
+        },
+        "sources": [
+          {
+            "id": "github",
+            "name": "GitHub Release",
+            "urlTemplate": "https://github.com/dr34m-cn/taosync/releases/download/{version}/{filename}",
+            "labels": {
+              "zh-CN": "GitHub Release",
+              "en": "GitHub Release"
+            }
+          },
+          {
+            "id": "r2",
+            "name": "Cloudflare R2",
+            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/{version}/{filename}",
+            "labels": {
+              "zh-CN": "Cloudflare R2",
+              "en": "Cloudflare R2"
+            }
+          },
+          {
+            "id": "cnb",
+            "name": "CNB",
+            "urlTemplate": "https://cnb.cool/dr34m/taosync/-/releases/download/{version}/{filename}",
+            "labels": {
+              "zh-CN": "CNB 国内源",
+              "en": "CNB China Mirror"
+            }
+          },
+          {
+            "id": "esa",
+            "name": "Alibaba Cloud ESA",
+            "urlTemplate": "https://tao-release.dr34m.cn/taosync-release/{version}/{filename}",
+            "labels": {
+              "zh-CN": "阿里云 ESA",
+              "en": "Alibaba Cloud ESA"
+            }
+          }
+        ],
+        "publishedAt": "2026-12-07T12:25:41Z"
+      },
       {
         "version": "v0.5.4",
         "channel": "stable",
@@ -230,57 +327,6 @@
           }
         ],
         "publishedAt": "2026-11-30T13:05:54Z"
-      },
-      {
-        "version": "v0.5.2",
-        "channel": "stable",
-        "assets": {
-          "android-arm64-v8a+armeabi-v7a": "taoSync-v0.5.2-android-debug.apk",
-          "darwin-amd64": "taoSync-v0.5.2-darwin-amd64.tar.gz",
-          "darwin-arm64": "taoSync-v0.5.2-darwin-arm64.tar.gz",
-          "linux-386": "taoSync-v0.5.2-linux-386.tar.gz",
-          "linux-StaticX-amd64": "taoSync-v0.5.2-linux-StaticX-amd64.zip",
-          "linux-StaticX-arm32": "taoSync-v0.5.2-linux-StaticX-arm32.zip",
-          "linux-StaticX-arm64": "taoSync-v0.5.2-linux-StaticX-arm64.zip",
-          "linux-amd64": "taoSync-v0.5.2-linux-amd64.tar.gz",
-          "linux-arm-v6": "taoSync-v0.5.2-linux-arm-v6.tar.gz",
-          "linux-arm-v7": "taoSync-v0.5.2-linux-arm-v7.tar.gz",
-          "linux-arm64": "taoSync-v0.5.2-linux-arm64.tar.gz",
-          "linux-ppc64le": "taoSync-v0.5.2-linux-ppc64le.tar.gz",
-          "linux-s390x": "taoSync-v0.5.2-linux-s390x.tar.gz",
-          "windows-amd64": "taoSync-v0.5.2-windows-amd64.zip",
-          "windows-arm64": "taoSync-v0.5.2-windows-arm64.zip"
-        },
-        "sources": [
-          {
-            "id": "github",
-            "name": "GitHub Release",
-            "urlTemplate": "https://github.com/dr34m-cn/taosync/releases/download/{version}/{filename}",
-            "labels": {
-              "zh-CN": "GitHub Release",
-              "en": "GitHub Release"
-            }
-          },
-          {
-            "id": "r2",
-            "name": "Cloudflare R2",
-            "urlTemplate": "https://cdn.20240303.xyz/taosync-release/{version}/{filename}",
-            "labels": {
-              "zh-CN": "Cloudflare R2",
-              "en": "Cloudflare R2"
-            }
-          },
-          {
-            "id": "esa",
-            "name": "Alibaba Cloud ESA",
-            "urlTemplate": "https://tao-release.dr34m.cn/taosync-release/{version}/{filename}",
-            "labels": {
-              "zh-CN": "阿里云 ESA",
-              "en": "Alibaba Cloud ESA"
-            }
-          }
-        ],
-        "publishedAt": "2026-11-28T15:08:42Z"
       },
       {
         "version": "v0.5.5-dev-test-build9",
