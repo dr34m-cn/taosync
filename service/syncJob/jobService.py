@@ -414,26 +414,41 @@ def getJobList(req):
     return result
 
 
-def getJobCurrent(jobId, status=None):
+def _parseCurrentPage(pageNum, pageSize):
+    if pageNum is None or pageSize is None:
+        return None, None
+    return max(1, int(pageNum)), max(1, int(pageSize))
+
+
+def getJobCurrent(jobId, status=None, pageNum=None, pageSize=None):
     """
     获取当前作业正在执行中的任务的详情
     :param jobId:
     :param status: 状态
+    :param pageNum: 页码（可选）
+    :param pageSize: 每页条数（可选）
     :return:
     """
     client = getJobClientById(int(jobId))
+    parsedPage, parsedSize = _parseCurrentPage(pageNum, pageSize)
     taskClient = client.currentJobTask
     if taskClient is not None:
         if status is None:
             return taskClient.getCurrent()
-        else:
-            return taskClient.getCurrentByStatus(int(status))
+        if parsedPage is not None:
+            return taskClient.getCurrentByStatus(int(status), pageNum=parsedPage, pageSize=parsedSize)
+        return taskClient.getCurrentByStatus(int(status))
     if getattr(client, 'jobDoing', False):
         taskClient = client.currentJobTask
         if taskClient is not None:
             if status is None:
                 return taskClient.getCurrent()
-            else:
-                return taskClient.getCurrentByStatus(int(status))
-        return client.getStartingCurrent(None if status is None else int(status))
+            if parsedPage is not None:
+                return taskClient.getCurrentByStatus(int(status), pageNum=parsedPage, pageSize=parsedSize)
+            return taskClient.getCurrentByStatus(int(status))
+        if status is None:
+            return client.getStartingCurrent(None)
+        if parsedPage is not None:
+            return client.getStartingCurrent(int(status), pageNum=parsedPage, pageSize=parsedSize)
+        return client.getStartingCurrent(int(status))
     return None

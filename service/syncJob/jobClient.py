@@ -9,7 +9,8 @@ import posixpath
 import threading
 import time
 import weakref
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
+from collections.abc import Mapping
 
 from apscheduler.executors.pool import ThreadPoolExecutor as SchedulerThreadPool
 from apscheduler.jobstores.base import JobLookupError
@@ -20,7 +21,7 @@ from pathspec.patterns.gitwildmatch import GitWildMatchPattern
 from common.config import getConfig
 from common.directoryCache import source_listing
 from common.LNG import G
-from common.fileRetryReason import FileRetryError
+from common.fileRetryReason import FileRetryError, renderReason
 from common.fileFingerprint import contentHashes, contentHashesDiffer
 from service.storage.localAccess import LocalPathError
 from service.storage.drivers.scanState import scanning_child
@@ -30,10 +31,89 @@ from service.syncJob import taskService
 
 # 同时提交到引擎的复制任务上限
 MAX_ACTIVE_COPY = 5
+# 等待队列上限：扫描领先过多时暂停扫描，避免大目录同步把全部待复制项堆积在内存中
+MAX_WAITING_COPY = 4096
+# 非移动模式下，已完成记录按批落库并释放内存，避免大作业长时间运行占满内存
+FINISH_FLUSH_BATCH = 1000
+# 移动模式完成核验时按目录复用的实时列表 LRU 上限
+MAX_MOVE_FRESH_DIRS = 64
 # 查询引擎任务状态时，允许的连续失败次数（网络抖动等），超过才判定失败
 MAX_TASK_INFO_FAILURES = 5
 # 中止或超时后，等待进行中的复制任务完成取消的最长秒数
 ABORT_DRAIN_SECONDS = 60
+_OTHER_STATUSES = frozenset((3, 4, 5, 6, 8, 9))
+_STATUS_TO_BUCKET = {0: 'wait', 1: 'running', 2: 'success', 7: 'fail', -1: 'other'}
+
+
+class _SnapshotEntry(Mapping):
+    """Compact read-only mapping for source snapshot entries (~3x smaller than dict)."""
+
+    __slots__ = ('path', 'isDir', 'size', 'fingerprint', 'contentHashes')
+
+    def __init__(self, path, isDir, size, fingerprint=None, contentHashes=None):
+        self.path = path
+        self.isDir = isDir
+        self.size = size
+        self.fingerprint = fingerprint
+        self.contentHashes = contentHashes
+
+    def __getitem__(self, key):
+        if key == 'path':
+            return self.path
+        if key == 'isDir':
+            return self.isDir
+        if key == 'size':
+            return self.size
+        if key == 'fingerprint' and self.fingerprint is not None:
+            return self.fingerprint
+        if key == 'contentHashes' and self.contentHashes:
+            return self.contentHashes
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        if key == 'path':
+            return self.path
+        if key == 'isDir':
+            return self.isDir
+        if key == 'size':
+            return self.size
+        if key == 'fingerprint':
+            return self.fingerprint if self.fingerprint is not None else default
+        if key == 'contentHashes':
+            return self.contentHashes if self.contentHashes else default
+        return default
+
+    def __iter__(self):
+        yield 'path'
+        yield 'isDir'
+        yield 'size'
+        if self.fingerprint is not None:
+            yield 'fingerprint'
+        if self.contentHashes:
+            yield 'contentHashes'
+
+    def __len__(self):
+        return 3 + (self.fingerprint is not None) + bool(self.contentHashes)
+
+
+def _statusBucket(status):
+    if status in (0, 1, 2, 7):
+        return _STATUS_TO_BUCKET[status]
+    if status in _OTHER_STATUSES:
+        return 'other'
+    return None
+
+
+def _matchesLiveStatus(itemStatus, requestedStatus):
+    if requestedStatus == -1:
+        return itemStatus in _OTHER_STATUSES
+    return itemStatus == requestedStatus
+
+
+def _formatLiveRow(row):
+    if isinstance(row.get('errMsg'), FileRetryError):
+        return dict(row, errMsg=str(row['errMsg']))
+    return row
 
 _scheduler = None
 _schedulerLock = threading.Lock()
@@ -131,6 +211,13 @@ def validateJobPaths(source, destinations, overlaps):
 
 
 class CopyItem:
+    __slots__ = (
+        'jobTask', 'alistClient', 'taskId', 'srcPath', 'dstPath', 'fileName',
+        'fileSize', 'copyType', 'alistTaskId', 'status', 'progress',
+        'rapidUpload', 'errMsg', 'createTime', 'doingKey', 'canVerify',
+        'copyLimiter',
+    )
+
     def __init__(self, srcPath, dstPath, fileName, fileSize, method, jobTask, canVerify=False):
         self.jobTask = jobTask
         self.alistClient = self.jobTask.alistClient
@@ -149,6 +236,7 @@ class CopyItem:
         self.doingKey = None
         # 已知目标处原本没有同大小文件：引擎报错时可通过检查目标确认是否实际送达
         self.canVerify = canVerify
+        self.copyLimiter = None
 
     def doByThread(self):
         doThread = threading.Thread(target=self.doIt)
@@ -287,6 +375,24 @@ class CopyItem:
         # copy has succeeded. Deleting here races when a job has multiple targets.
         self.jobTask.completeCopy(self)
 
+    def toView(self, includeRapid=False):
+        errMsg = str(self.errMsg) if isinstance(self.errMsg, FileRetryError) else self.errMsg
+        row = {
+            'srcPath': self.srcPath,
+            'dstPath': self.dstPath,
+            'isPath': 0,
+            'fileName': self.fileName,
+            'fileSize': self.fileSize,
+            'status': self.status,
+            'type': self.copyType,
+            'progress': self.progress,
+            'errMsg': errMsg,
+            'createTime': self.createTime,
+        }
+        if includeRapid:
+            row['rapidUpload'] = self.rapidUpload
+        return row
+
     def toRecord(self, status=None, errMsg=None):
         status = self.status if status is None else status
         return {
@@ -308,6 +414,7 @@ class CopyItem:
 class JobTask:
     triggersLinks = True
     notify = True
+    flushesFinishIncrementally = True
 
     def __init__(self, taskId, vm):
         """
@@ -363,117 +470,193 @@ class JobTask:
         self.syncThread.start()
         self.submitThread.start()
 
+    def _flushedState(self):
+        state = self.__dict__.get('_flushed')
+        if state is None:
+            state = {
+                'count': 0,
+                'allSuccess': True,
+                'num': {'wait': 0, 'running': 0, 'success': 0, 'fail': 0, 'other': 0},
+                'size': {'wait': 0, 'running': 0, 'success': 0, 'fail': 0, 'other': 0},
+                'successSumSize': 0,
+                'rapidUploadBytes': 0,
+                'statsFiles': 0,
+                'statsBytes': 0,
+            }
+            self.__dict__['_flushed'] = state
+        return state
+
+    @staticmethod
+    def _accumulateRecord(state, item):
+        status = item['status']
+        size = item.get('fileSize')
+        itemType = item.get('type')
+        state['count'] += 1
+        if status != 2:
+            state['allSuccess'] = False
+        bucket = _statusBucket(status)
+        if bucket is not None:
+            state['num'][bucket] += 1
+            if size is not None and itemType != 1:
+                state['size'][bucket] += size
+        if status == 2:
+            if size is not None:
+                state['successSumSize'] += size
+            if item.get('rapidUpload'):
+                state['rapidUploadBytes'] += size or 0
+            if item.get('isPath') == 0 and itemType in (0, 2):
+                state['statsFiles'] += 1
+                state['statsBytes'] += size or 0
+
+    def _canFlushFinish(self):
+        return (getattr(self, 'flushesFinishIncrementally', True)
+                and self.job.get('method') != 2)
+
+    def _flushFinishedBatch(self, force=False):
+        if not self._canFlushFinish() or self._jobRemoved():
+            return False
+        with self._stateLock():
+            if getattr(self, 'finalized', False):
+                return False
+            if not force and len(self.finish) < FINISH_FLUSH_BATCH:
+                return False
+            if not self.finish:
+                return False
+            batchSize = len(self.finish) if force else FINISH_FLUSH_BATCH
+            batch = self.finish[:batchSize]
+        jobMapper.addJobTaskItemMany(batch)
+        with self._stateLock():
+            del self.finish[:len(batch)]
+            state = self._flushedState()
+            for item in batch:
+                self._accumulateRecord(state, item)
+        return True
+
     def getCurrent(self):
         """
-        总结并返回详情（高实时性）
-        :return: {
-            'scanFinish': True,
-            'doingTask': [{
-                'srcPath': 来源目录,
-                'dstPath': 目标目录,
-                'fileName': 文件名,
-                'fileSize': 文件大小,
-                'status': 状态,
-                'type': 方式，0-复制（对于目录则是创建），1-删除，2-移动,
-                'progress': 进度,
-                'errMsg': 错误信息,
-                'createTime': 创建时间
-            }],
-            'createTime': int(self.createTime),
-            'duration': max(0, int(self.lastWatching - self.createTime)),
-            'firstSync': int(self.firstSync) if self.firstSync is not None else None,
-            'num': {
-                'wait': 0,
-                'running': 1,
-                'success': 2,
-                'fail': 7,
-                'other': 0
-            },
-            'size': {
-                'wait': 0,
-                'running': 1,
-                'success': 2,
-                'fail': 7,
-                'other': 0
-            }
-        }
+        总结并返回详情（高实时性，零全量拷贝/排序，避免大目录轮询造成内存暴涨）
         """
         self.lastWatching = time.time()
         with self._stateLock():
-            waitItems = list(self.waiting)
-            doItems = list(self.doing.values())
-            finishItems = list(self.finish)
-            firstSync = self.firstSync
-        waits = [{
-            'srcPath': waitItem.srcPath,
-            'dstPath': waitItem.dstPath,
-            'isPath': 0,
-            'fileName': waitItem.fileName,
-            'fileSize': waitItem.fileSize,
-            'status': waitItem.status,
-            'type': waitItem.copyType,
-            'progress': waitItem.progress,
-            'errMsg': waitItem.errMsg,
-            'createTime': waitItem.createTime
-        } for waitItem in waitItems]
-        dos = [{
-            'srcPath': doItem.srcPath,
-            'dstPath': doItem.dstPath,
-            'isPath': 0,
-            'fileName': doItem.fileName,
-            'fileSize': doItem.fileSize,
-            'status': doItem.status,
-            'rapidUpload': doItem.rapidUpload,
-            'type': doItem.copyType,
-            'progress': doItem.progress,
-            'errMsg': doItem.errMsg,
-            'createTime': doItem.createTime
-        } for doItem in doItems]
-        allTask = list(itertools.chain(waits, dos, finishItems))
-        keyValSpace = {
-            'wait': 0,
-            'running': 1,
-            'success': 2,
-            'fail': 7,
-            'other': -1
-        }
-        currentTasks = {}
-        for val in keyValSpace.values():
-            currentTasks[val] = []
-        # 其他类型数组
-        otk = []
-        otkStatus = [3, 4, 5, 6, 8, 9]
-        grouped = defaultdict(list)
-        for taskItem in allTask:
-            grouped[taskItem['status']].append(taskItem)
-        for status, tasks in grouped.items():
-            tasks.sort(key=lambda x: x['createTime'])
-            if status in otkStatus:
-                otk.extend(tasks)
+            flushed = self.__dict__.get('_flushed')
+            if flushed is not None:
+                num = dict(flushed['num'])
+                size = dict(flushed['size'])
+                rapidUploadBytes = flushed['rapidUploadBytes']
             else:
-                currentTasks[status] = tasks
-        currentTasks[-1] = otk
-        self.currentTasks = currentTasks
-        result = {
+                num = {'wait': 0, 'running': 0, 'success': 0, 'fail': 0, 'other': 0}
+                size = {'wait': 0, 'running': 0, 'success': 0, 'fail': 0, 'other': 0}
+                rapidUploadBytes = 0
+            firstSync = self.firstSync
+            doingTask = []
+            for waitItem in self.waiting:
+                bucket = _statusBucket(waitItem.status)
+                if bucket is not None:
+                    num[bucket] += 1
+                    if waitItem.fileSize is not None and waitItem.copyType != 1:
+                        size[bucket] += waitItem.fileSize
+                if waitItem.status == 1:
+                    doingTask.append(waitItem.toView())
+            for doItem in self.doing.values():
+                bucket = _statusBucket(doItem.status)
+                if bucket is not None:
+                    num[bucket] += 1
+                    if doItem.fileSize is not None and doItem.copyType != 1:
+                        size[bucket] += doItem.fileSize
+                if doItem.status == 1:
+                    doingTask.append(doItem.toView(includeRapid=True))
+                elif doItem.status == 2 and doItem.rapidUpload:
+                    rapidUploadBytes += doItem.fileSize or 0
+            for item in self.finish:
+                itemStatus = item['status']
+                itemSize = item.get('fileSize')
+                bucket = _statusBucket(itemStatus)
+                if bucket is not None:
+                    num[bucket] += 1
+                    if itemSize is not None and item.get('type') != 1:
+                        size[bucket] += itemSize
+                if itemStatus == 1:
+                    doingTask.append(_formatLiveRow(item))
+                elif itemStatus == 2 and item.get('rapidUpload'):
+                    rapidUploadBytes += itemSize or 0
+        doingTask.sort(key=lambda x: x['createTime'])
+        return {
             'scanFinish': self.scanFinish,
-            'doingTask': currentTasks[1],
+            'doingTask': doingTask,
             'createTime': int(self.createTime),
             'duration': max(0, int(self.lastWatching - self.createTime)),
-            'firstSync': int(self.firstSync) if self.firstSync is not None else None,
+            'firstSync': int(firstSync) if firstSync is not None else None,
             'syncDuration': max(0.0, self.lastWatching - firstSync) if firstSync is not None else 0.0,
-            'rapidUploadBytes': sum((item['fileSize'] or 0) for item in currentTasks[2] if item.get('rapidUpload')),
-            'num': {},
-            'size': {}
+            'rapidUploadBytes': rapidUploadBytes,
+            'num': num,
+            'size': size
         }
-        for key, val in keyValSpace.items():
-            result['num'][key] = len(currentTasks[val])
-            result['size'][key] = sum(
-                item['fileSize'] for item in currentTasks[val] if item['fileSize'] is not None and item['type'] != 1)
-        return result
 
-    def getCurrentByStatus(self, status):
-        return [dict(row, errMsg=str(row['errMsg'])) if isinstance(row.get('errMsg'), FileRetryError) else row
-                for row in self.currentTasks.get(status, [])]
+    def getCurrentByStatus(self, status, pageNum=None, pageSize=None):
+        status = int(status)
+        paginated = pageNum is not None and pageSize is not None
+        if paginated:
+            pageNum = max(1, int(pageNum))
+            pageSize = max(1, int(pageSize))
+            start = (pageNum - 1) * pageSize
+        with self._stateLock():
+            flushed = self.__dict__.get('_flushed')
+            bucket = _statusBucket(status)
+            flushedCount = flushed['num'][bucket] if (flushed is not None and bucket is not None) else 0
+            if status == 0:
+                extra = []
+                for doItem in self.doing.values():
+                    if _matchesLiveStatus(doItem.status, 0):
+                        extra.append(doItem.toView(includeRapid=True))
+                for item in self.finish:
+                    if _matchesLiveStatus(item['status'], 0):
+                        extra.append(_formatLiveRow(item))
+                if not extra and flushedCount == 0:
+                    total = len(self.waiting)
+                    if paginated:
+                        sliced = list(itertools.islice(self.waiting, start, start + pageSize))
+                        return {
+                            'dataList': [item.toView() for item in sliced],
+                            'count': total,
+                        }
+                    rows = [item.toView() for item in self.waiting]
+                    rows.sort(key=lambda x: x['createTime'])
+                    return rows
+                memRows = [item.toView() for item in self.waiting if _matchesLiveStatus(item.status, 0)]
+                memRows.extend(extra)
+            else:
+                memRows = []
+                for waitItem in self.waiting:
+                    if _matchesLiveStatus(waitItem.status, status):
+                        memRows.append(waitItem.toView())
+                for doItem in self.doing.values():
+                    if _matchesLiveStatus(doItem.status, status):
+                        memRows.append(doItem.toView(includeRapid=True))
+                for item in self.finish:
+                    if _matchesLiveStatus(item['status'], status):
+                        memRows.append(_formatLiveRow(item))
+        memRows.sort(key=lambda x: x['createTime'])
+        total = flushedCount + len(memRows)
+        if not paginated:
+            if flushedCount > 0:
+                dbRows = [renderReason(row) for row in jobMapper.getFlushedTaskItemsByStatus(
+                    self.taskId, status, offset=0, limit=flushedCount)]
+                return dbRows + memRows
+            return memRows
+        rows = []
+        if flushedCount > 0 and start < flushedCount:
+            dbLimit = min(pageSize, flushedCount - start)
+            dbRows = jobMapper.getFlushedTaskItemsByStatus(
+                self.taskId, status, offset=start, limit=dbLimit)
+            rows.extend(renderReason(row) for row in dbRows)
+        remaining = pageSize - len(rows)
+        if remaining > 0:
+            memStart = max(0, start - flushedCount)
+            rows.extend(memRows[memStart:memStart + remaining])
+        return {
+            'dataList': rows,
+            'count': total,
+        }
 
     def _stateLock(self):
         lock = self.__dict__.get('stateLock')
@@ -529,6 +712,8 @@ class JobTask:
             except Exception as exc:
                 logging.getLogger().exception(exc)
                 self.copyHook(srcPath, dstPath, fileName, entry['size'], status=7, errMsg=failure_reason(exc))
+            else:
+                self.deliveredSourceFiles.pop(relativePath, None)
 
     def checkTimeout(self):
         timeout = self.timeoutSeconds = taskTimeoutSeconds()
@@ -536,18 +721,23 @@ class JobTask:
                 and time.time() - self.createTime >= timeout):
             self.timedOut = True
             self.breakFlag = True
+            wake = getattr(self, '_wake', None)
+            if callable(wake):
+                wake()
             logging.getLogger().warning(G('task_timeout_abort').format(self.taskId, round(timeout / 3600, 2)))
         return getattr(self, 'timedOut', False)
 
     def _submitReady(self):
         """在锁内把等待队列中的任务移到进行中队列，返回需要启动的复制项。"""
         started = []
+        popped = False
         with self._stateLock():
             if self.scanFinish and not self.doing and not self.waiting:
                 return None
             directoryLimits = getattr(self, 'directoryCopyLimits', False)
             engineLimiter = getattr(self, 'copyLimiter', None)
             limit = engineLimiter.limit if engineLimiter is not None else MAX_ACTIVE_COPY
+            fullMounts = set()
             # Inspect each queued item once, so a full destination does not
             # block copies to another directory later in the same queue.
             remaining = len(self.waiting)
@@ -557,18 +747,26 @@ class JobTask:
                 remaining -= 1
                 copyItem = self.waiting.popleft()
                 limiter = engineLimiter
+                mountId = None
                 if directoryLimits:
                     try:
                         mount, _ = self.alistClient.resolve(copyItem.dstPath)
-                        limiter = engineService.getMountCopyLimiter(mount['id'])
+                        mountId = mount['id']
                     except Exception as exc:
+                        popped = True
                         self.finish.append(copyItem.toRecord(status=7, errMsg=failure_reason(exc)))
                         continue
+                    if mountId in fullMounts:
+                        self.waiting.append(copyItem)
+                        continue
+                    limiter = engineService.getMountCopyLimiter(mountId)
                 if limiter is not None and not limiter.tryAcquire():
                     self.waiting.append(copyItem)
                     if not directoryLimits:
                         break
+                    fullMounts.add(mountId)
                     continue
+                popped = True
                 if self.firstSync is None:
                     self.firstSync = time.time()
                 self.queueNum += 1
@@ -576,6 +774,8 @@ class JobTask:
                 copyItem.doingKey = self.queueNum
                 self.doing[self.queueNum] = copyItem
                 started.append(copyItem)
+        if popped:
+            self._spaceEvent().set()
         return started
 
     def _drainAfterBreak(self):
@@ -584,6 +784,7 @@ class JobTask:
             while self.waiting:
                 item = self.waiting.popleft()
                 self.finish.append(item.toRecord(status=4, errMsg=G('copy_interrupted')))
+        self._spaceEvent().set()
         deadline = time.time() + ABORT_DRAIN_SECONDS
         syncThread = getattr(self, 'syncThread', None)
         if syncThread is not None and syncThread.is_alive():
@@ -600,12 +801,19 @@ class JobTask:
                 self.finish.append(copyItem.toRecord(status=7, errMsg=G('copy_interrupted')))
 
     def runTransfers(self):
+        nextFlushRetryAt = 0.0
         while not self.checkTimeout() and not self.breakFlag:
             started = self._submitReady()
             if started is None:
                 break
             for copyItem in started:
                 copyItem.doByThread()
+            if time.monotonic() >= nextFlushRetryAt:
+                try:
+                    self._flushFinishedBatch()
+                except Exception as exc:
+                    nextFlushRetryAt = time.monotonic() + 30.0
+                    logging.getLogger().exception(exc)
             self._waitWake(0.5)
         if self.breakFlag:
             self._drainAfterBreak()
@@ -641,6 +849,20 @@ class JobTask:
                 except Exception as e:
                     logging.getLogger().exception(e)
             self.jobClient.finishRun(self)
+            self._releaseRunMemory()
+
+    def _releaseRunMemory(self):
+        """Break thread/item reference cycles so JobTask is freed immediately once finishRun drops it."""
+        with self._stateLock():
+            self.waiting.clear()
+            self.doing.clear()
+            if hasattr(self, 'currentTasks'):
+                self.currentTasks = {}
+        self.previousSourceSnapshot = None
+        if hasattr(self, 'deliveredSourceFiles'):
+            self.deliveredSourceFiles.clear()
+        self.syncThread = None
+        self.submitThread = None
 
     def _jobRemoved(self):
         return getattr(getattr(self, 'jobClient', None), 'removed', False) is True
@@ -651,8 +873,15 @@ class JobTask:
             event = self.__dict__.setdefault('wakeEvent', threading.Event())
         return event
 
+    def _spaceEvent(self):
+        event = self.__dict__.get('spaceEvent')
+        if event is None:
+            event = self.__dict__.setdefault('spaceEvent', threading.Event())
+        return event
+
     def _wake(self):
         self._wakeEvent().set()
+        self._spaceEvent().set()
 
     def _waitWake(self, timeout):
         event = self._wakeEvent()
@@ -660,9 +889,12 @@ class JobTask:
         event.clear()
 
     def _allOperationsSuccessful(self):
+        flushed = self.__dict__.get('_flushed')
+        flushedOk = True if flushed is None else flushed['allSuccess']
         return (not self.breakFlag
                 and self.sourceScanAttempted
                 and not self.sourceScanFailed
+                and flushedOk
                 and all(item['status'] == 2 for item in self.finish))
 
     @staticmethod
@@ -685,16 +917,20 @@ class JobTask:
         its source, but no longer blocks other files that were fully delivered.
         """
         movedPaths = set()
-        freshDirs = {}
+        freshDirs = OrderedDict()
         destinationRoots = {
             self.normalizeRoot(item) for item in self.job['dstPath'].split(':')
         }
+        itemsSource = self.finish if finishItems is None else finishItems
+        moveIndex = defaultdict(list)
+        for item in itemsSource:
+            if item['type'] == 2:
+                moveIndex[(item['srcPath'], item['fileName'])].append(item)
         for entry in sorted(self.sourceSnapshot.values(), key=lambda item: item['path']):
             if self.breakFlag or entry['isDir'] or not self.fileSizeAllowed(entry['size']):
                 continue
             srcPath, fileName = self.entryLocation(self.job['srcPath'], entry['path'])
-            matching = [item for item in (self.finish if finishItems is None else finishItems)
-                        if item['type'] == 2 and item['srcPath'] == srcPath and item['fileName'] == fileName]
+            matching = moveIndex.get((srcPath, fileName), ())
             if any(item['status'] != 2 for item in matching):
                 # At least one target failed: the failed item already explains why; keep the source.
                 continue
@@ -773,6 +1009,11 @@ class JobTask:
         if freshDirs is not None and self._usesDirectoryFreshDetail(directory):
             if directory not in freshDirs:
                 freshDirs[directory] = self.readDirectory(directory, 0, 0)[1]
+                if isinstance(freshDirs, OrderedDict):
+                    while len(freshDirs) > MAX_MOVE_FRESH_DIRS:
+                        freshDirs.popitem(last=False)
+            elif isinstance(freshDirs, OrderedDict):
+                freshDirs.move_to_end(directory)
             return freshDirs[directory].get(fileName)
         single = getattr(self.alistClient, 'fileDetail', None)
         if callable(single):
@@ -963,21 +1204,34 @@ class JobTask:
             validateJobPaths(srcPath, dstPathList, pathsOverlap)
             storedSnapshot = jobMapper.getSourceSnapshot(self.job['id'])
             meta = storedSnapshot['meta']
-            if meta['initialized'] == 1 or storedSnapshot['entries']:
+            storedEntries = storedSnapshot['entries']
+            storedSnapshot = None
+            if meta['initialized'] == 1 or storedEntries:
                 self.previousSourceSnapshot = {
-                    item['path']: item for item in storedSnapshot['entries']
+                    item['path']: _SnapshotEntry(
+                        item['path'],
+                        int(item['isDir']),
+                        item['size'],
+                        item.get('fingerprint'),
+                    )
+                    for item in storedEntries
                 }
             else:
                 self.previousSourceSnapshot = None
+            storedEntries = None
             incremental = (self.job.get('sourceMode') == 1 and meta['initialized'] == 1
                            and not self.fullScanDue(meta))
             self.fullCompare = not incremental
             if incremental:
                 if self.scanSourceTree(srcPath, spec, srcPath):
-                    self.syncFromSourceSnapshot(storedSnapshot['entries'], dstPathList)
+                    self.syncFromSourceSnapshot(self.previousSourceSnapshot or {}, dstPathList)
             else:
+                lastIndex = len(dstPathList) - 1
                 for index, dstItem in enumerate(dstPathList):
-                    self.syncWithHave(srcPath, dstItem, spec, srcPath, dstItem, index == 0)
+                    self.syncWithHave(
+                        srcPath, dstItem, spec, srcPath, dstItem, index == 0,
+                        lastDst=index == lastIndex,
+                    )
         except Exception as e:
             logger = logging.getLogger()
             logger.exception(e)
@@ -985,6 +1239,7 @@ class JobTask:
             self.recordRootFailure(failure_reason(e), True)
             self.copyHook(srcPath, None, None, None, status=7, errMsg=failure_reason(e), isPath=1)
         finally:
+            self.previousSourceSnapshot = None
             self.scanFinish = True
             self._wake()
 
@@ -1012,22 +1267,27 @@ class JobTask:
             entries = self.listDir(path, True, spec, rootPath)
         except Exception:
             return False
-        for name in entries:
-            if name.endswith('/') and not self.scanSourceTree(path + name, spec, rootPath):
+        subdirs = [name for name in entries if name.endswith('/')]
+        del entries
+        for name in subdirs:
+            if not self.scanSourceTree(path + name, spec, rootPath):
                 return False
         return not self.breakFlag and not self.sourceScanFailed
 
     def syncFromSourceSnapshot(self, storedEntries, dstPathList):
         """Plan a subsequent run from the current and committed source views."""
-        previous = {
-            item['path']: {
-                'path': item['path'],
-                'isDir': int(item['isDir']),
-                'size': item['size'],
-                'fingerprint': item.get('fingerprint'),
+        if isinstance(storedEntries, dict):
+            previous = storedEntries
+        else:
+            previous = {
+                item['path']: _SnapshotEntry(
+                    item['path'],
+                    int(item['isDir']),
+                    item['size'],
+                    item.get('fingerprint'),
+                )
+                for item in storedEntries
             }
-            for item in storedEntries
-        }
         current = self.sourceSnapshot
 
         changedFiles = [entry for path, entry in current.items()
@@ -1197,6 +1457,21 @@ class JobTask:
         """
         if self.breakFlag:
             return
+        limit = MAX_WAITING_COPY
+        while limit and limit > 0 and not self.breakFlag and not getattr(self, 'finalized', False):
+            with self._stateLock():
+                if self.breakFlag or getattr(self, 'finalized', False):
+                    return
+                if len(self.waiting) < limit:
+                    copyItem = CopyItem(srcPath, dstPath, fileName, fileSize, self.job['method'], self, canVerify=canVerify)
+                    self.waiting.append(copyItem)
+                    self._wake()
+                    return
+                space = self._spaceEvent()
+                space.clear()
+            space.wait(0.25)
+        if self.breakFlag:
+            return
         copyItem = CopyItem(srcPath, dstPath, fileName, fileSize, self.job['method'], self, canVerify=canVerify)
         with self._stateLock():
             if self.breakFlag or getattr(self, 'finalized', False):
@@ -1328,18 +1603,16 @@ class JobTask:
             isDirectory = name.endswith('/')
             cleanName = name[:-1] if isDirectory else name
             relativePath = '/'.join(item for item in (relativeBase, cleanName) if item)
-            entry = {
-                'path': relativePath,
-                'isDir': 1 if isDirectory else 0,
-                'size': None if isDirectory else size,
-            }
-            fingerprint = (details or {}).get(name, {}).get('fingerprint')
-            if fingerprint is not None:
-                entry['fingerprint'] = fingerprint
-            hashes = (details or {}).get(name, {}).get('contentHashes')
-            if hashes:
-                entry['contentHashes'] = hashes
-            self.sourceSnapshot[relativePath] = entry
+            detail = (details or {}).get(name) or {}
+            fingerprint = detail.get('fingerprint')
+            hashes = detail.get('contentHashes') or None
+            self.sourceSnapshot[relativePath] = _SnapshotEntry(
+                relativePath,
+                1 if isDirectory else 0,
+                None if isDirectory else size,
+                fingerprint=fingerprint,
+                contentHashes=hashes,
+            )
 
     def deleteTargetOnlyDir(self, dstPath, spec, dstRootPath, firstDst):
         """Delete only eligible files below a target-only directory.
@@ -1352,13 +1625,19 @@ class JobTask:
             dstFiles = self.listDir(dstPath, firstDst, spec, dstRootPath, False, fresh=True)
         except Exception:
             return
+        subdirs = []
         for key, size in dstFiles.items():
             if self.breakFlag:
                 return
             if key.endswith('/'):
-                self.deleteTargetOnlyDir(dstPath + key, spec, dstRootPath, firstDst)
+                subdirs.append(key)
             elif self.fileSizeAllowed(size):
                 self.delFile(dstPath, key, size)
+        del dstFiles
+        for key in subdirs:
+            if self.breakFlag:
+                return
+            self.deleteTargetOnlyDir(dstPath + key, spec, dstRootPath, firstDst)
         if spec and not self.hasFileSizeFilter() and not self.breakFlag:
             try:
                 remaining, _ = self.readDirectory(dstPath, 0, self.job['scanIntervalT'])
@@ -1369,7 +1648,7 @@ class JobTask:
                 parent, name = posixpath.split(dstPath.rstrip('/'))
                 self.delFile(self.normalizeRoot(parent), name + '/', None)
 
-    def syncWithHave(self, srcPath, dstPath, spec, srcRootPath, dstRootPath, firstDst):
+    def syncWithHave(self, srcPath, dstPath, spec, srcRootPath, dstRootPath, firstDst, lastDst=True):
         """
         扫描并同步-目标目录存在目录（意味着要继续扫描目标目录）
         :param srcPath: 来源路径，以/结尾
@@ -1426,41 +1705,53 @@ class JobTask:
                         self.deleteTargetOnlyDir(dstPath + dstKey, spec, dstRootPath, firstDst)
                     elif dstKey.endswith('/') or self.fileSizeAllowed(dstFiles[dstKey]):
                         self.delFile(dstPath, dstKey, dstFiles[dstKey])
-        for key in srcFiles.keys():
+        subdirs = []
+        previousSnapshot = getattr(self, 'previousSourceSnapshot', None)
+        for key, fileSize in srcFiles.items():
+            if self.breakFlag:
+                return
             # 如果是文件
             if not key.endswith('/'):
-                if not self.fileSizeAllowed(srcFiles[key]):
-                    continue
-                # 目标目录没有这个文件或文件大小不匹配(即需要同步)
                 relativePath = (srcPath + key)[len(srcRootPath):]
-                movePending = (self.job['method'] == 2 and self.job.get('sourceMode') == 1
-                               and getattr(self, 'previousSourceSnapshot', None) is not None
-                               and not self.sourceEntryChanged(
-                                   self.previousSourceSnapshot.get(relativePath),
-                                   self.sourceSnapshot[relativePath]))
-                if ((self.job['method'] == 2 and not movePending)
-                        or self.sourceFileChangedSinceSnapshot(
-                            srcPath, srcRootPath, key
-                        )
-                        or contentHashesDiffer(getattr(self, 'sourceSnapshot', {}).get(relativePath, {}),
-                                               targetDetails.get(key, {}))
-                        or key not in dstFiles or dstFiles[key] != srcFiles[key]):
-                    self.copyFile(srcPath, dstPath, key, srcFiles[key],
-                                  canVerify=key not in dstFiles or dstFiles[key] != srcFiles[key])
-                else:
-                    if self.job['method'] == 2:
-                        self.copyHook(srcPath, dstPath, key, srcFiles[key], status=2, copyType=2)
-                    self.checkpointSourceFile(srcPath, dstPath, key)
+                try:
+                    if not self.fileSizeAllowed(fileSize):
+                        continue
+                    # 目标目录没有这个文件或文件大小不匹配(即需要同步)
+                    movePending = (self.job['method'] == 2 and self.job.get('sourceMode') == 1
+                                   and previousSnapshot is not None
+                                   and not self.sourceEntryChanged(
+                                       previousSnapshot.get(relativePath),
+                                       self.sourceSnapshot[relativePath]))
+                    if ((self.job['method'] == 2 and not movePending)
+                            or self.sourceFileChangedSinceSnapshot(
+                                srcPath, srcRootPath, key
+                            )
+                            or contentHashesDiffer(getattr(self, 'sourceSnapshot', {}).get(relativePath, {}),
+                                                   targetDetails.get(key, {}))
+                            or key not in dstFiles or dstFiles[key] != fileSize):
+                        self.copyFile(srcPath, dstPath, key, fileSize,
+                                      canVerify=key not in dstFiles or dstFiles[key] != fileSize)
+                    else:
+                        if self.job['method'] == 2:
+                            self.copyHook(srcPath, dstPath, key, fileSize, status=2, copyType=2)
+                        self.checkpointSourceFile(srcPath, dstPath, key)
+                finally:
+                    if lastDst and previousSnapshot is not None:
+                        previousSnapshot.pop(relativePath, None)
             # 如果是目录
             else:
-                # 目标目录没有这个目录
-                if key not in dstFiles:
-                    self.syncWithOutHave(srcPath + key, dstPath + key, spec, srcRootPath, dstRootPath,
-                                         firstDst)
-                # 目标目录有这个目录，继续递归
-                else:
-                    self.syncWithHave(srcPath + key, dstPath + key, spec, srcRootPath, dstRootPath,
-                                      firstDst)
+                subdirs.append((key, key in dstFiles))
+        # 递归进入子目录前先释放当前层的目录字典，避免深层目录栈持续占用内存
+        del srcFiles, dstFiles, targetDetails
+        for key, hasDst in subdirs:
+            if self.breakFlag:
+                return
+            if not hasDst:
+                self.syncWithOutHave(srcPath + key, dstPath + key, spec, srcRootPath, dstRootPath,
+                                     firstDst)
+            else:
+                self.syncWithHave(srcPath + key, dstPath + key, spec, srcRootPath, dstRootPath,
+                                  firstDst, lastDst=lastDst)
 
     def recordRootFailure(self, errMsg, isSrc):
         """记录根目录级别的失败，任务最终以“失败”结束而不是“部分失败”。"""
@@ -1526,20 +1817,61 @@ class JobTask:
         except Exception:
             # 已在listDir做出日志打印等操作，此处啥都不用做
             return
-        for key in srcFiles.keys():
+        subdirs = []
+        for key, fileSize in srcFiles.items():
+            if self.breakFlag:
+                return
+            if key.endswith('/'):
+                subdirs.append(key)
+            elif self.fileSizeAllowed(fileSize):
+                self.copyFile(srcPath, dstPath, key, fileSize, canVerify=True)
+        del srcFiles
+        for key in subdirs:
             if self.breakFlag:
                 break
-            if key.endswith('/'):
-                self.syncWithOutHave(srcPath + key, dstPath + key, spec, srcRootPath, dstRootPath, firstDst)
-            elif self.fileSizeAllowed(srcFiles[key]):
-                self.copyFile(srcPath, dstPath, key, srcFiles[key], canVerify=True)
+            self.syncWithOutHave(srcPath + key, dstPath + key, spec, srcRootPath, dstRootPath, firstDst)
+
+    def _buildTaskSummary(self):
+        with self._stateLock():
+            flushed = self.__dict__.get('_flushed')
+            if flushed is not None:
+                successNum = flushed['num']['success']
+                failNum = flushed['num']['fail']
+                otherNum = flushed['num']['other']
+                sumSize = flushed['successSumSize']
+                statsFiles = flushed['statsFiles']
+                statsBytes = flushed['statsBytes']
+            else:
+                successNum = failNum = otherNum = sumSize = statsFiles = statsBytes = 0
+            for item in self.finish:
+                itemStatus = item['status']
+                itemSize = item.get('fileSize')
+                if itemStatus == 2:
+                    successNum += 1
+                    if itemSize is not None:
+                        sumSize += itemSize
+                    if item.get('isPath') == 0 and item.get('type') in (0, 2):
+                        statsFiles += 1
+                        statsBytes += itemSize or 0
+                elif itemStatus == 7:
+                    failNum += 1
+                elif itemStatus in _OTHER_STATUSES:
+                    otherNum += 1
+        return {
+            'successNum': successNum,
+            'failNum': failNum,
+            'otherNum': otherNum,
+            'sumSize': sumSize,
+            'statsFiles': statsFiles,
+            'statsBytes': statsBytes,
+        }
 
     def updateTaskStatus(self):
         """
         所有任务完成后，最终更新任务状态
         """
-        self.getCurrent()
-        failOrOtherNum = len(self.currentTasks[7]) + len(self.currentTasks[-1])
+        summary = self._buildTaskSummary()
+        failOrOtherNum = summary['failNum'] + summary['otherNum']
         errMsg = None
         dstCount = len([item for item in str(self.job.get('dstPath') or '').split(':') if item]) or 1
         if getattr(self, 'timedOut', False):
@@ -1555,7 +1887,7 @@ class JobTask:
             errMsg = self.targetRootError
         else:
             status = 2 if failOrOtherNum == 0 else 3
-        taskService.updateJobTaskStatus(self.taskId, status, errMsg, taskList=self.currentTasks,
+        taskService.updateJobTaskStatus(self.taskId, status, errMsg, taskSummary=summary,
                                         createTime=self.createTime, triggersLinks=self.triggersLinks, notify=self.notify)
 
 
@@ -1612,7 +1944,7 @@ class JobClient:
         self.abortPending = False
         self.jobDoing = True
 
-    def getStartingCurrent(self, status=None):
+    def getStartingCurrent(self, status=None, pageNum=None, pageSize=None):
         """
         任务已触发但 JobTask 尚未初始化完成时的初始进度快照，避免详情页首轮查询返回空值。
         """
@@ -1622,6 +1954,8 @@ class JobClient:
         if not self.jobDoing:
             return None
         if status is not None:
+            if pageNum is not None and pageSize is not None:
+                return {'dataList': [], 'count': 0}
             return []
         now = time.time()
         if not isinstance(started, (int, float)):
@@ -1786,6 +2120,9 @@ class JobClient:
         task = self.currentJobTask
         if task:
             task.breakFlag = True
+            wake = getattr(task, '_wake', None)
+            if callable(wake):
+                wake()
 
     def stopJob(self, remove=False):
         """
@@ -1799,6 +2136,9 @@ class JobClient:
         task = self.currentJobTask
         if task:
             task.breakFlag = True
+            wake = getattr(task, '_wake', None)
+            if callable(wake):
+                wake()
         if remove:
             if self.scheduledJob is not None:
                 try:

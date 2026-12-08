@@ -12,7 +12,8 @@ from service.notify import notifyService
 from service.system import syncStats
 
 
-def updateJobTaskStatus(taskId, status, errMsg=None, taskList=None, createTime=None, triggersLinks=False, notify=True):
+def updateJobTaskStatus(taskId, status, errMsg=None, taskList=None, createTime=None, triggersLinks=False, notify=True,
+                        taskSummary=None):
     """
     任务状态更新，任务完成后的操作，此处status一定大于1
     :param taskId: 任务id
@@ -34,7 +35,25 @@ def updateJobTaskStatus(taskId, status, errMsg=None, taskList=None, createTime=N
         jobMapper.updateJobTaskStatus(taskId, status, errMsg)
     notifyList = notifyService.getNotifyList(True) if notify else []
     contextExt = ''
-    if taskList is not None:
+    if taskSummary is not None:
+        hours, minutes, seconds = commonUtils.convertSeconds(duration)
+        durationText = G('hms').format(hours, minutes, seconds)
+        sumSize = int(taskSummary.get('sumSize') or 0)
+        contextExt = G('task_end_msg_content_ext').format(durationText, commonUtils.convertBytes(sumSize))
+        successNum = int(taskSummary.get('successNum') or 0)
+        failNum = int(taskSummary.get('failNum') or 0)
+        otherNum = int(taskSummary.get('otherNum') or 0)
+        taskNum = {
+            'waitNum': 0,
+            'runningNum': 0,
+            'successNum': successNum,
+            'failNum': failNum,
+            'otherNum': otherNum,
+            'allNum': successNum + failNum + otherNum,
+            'duration': duration,
+            'sumSize': sumSize
+        }
+    elif taskList is not None:
         hours, minutes, seconds = commonUtils.convertSeconds(duration)
         durationText = G('hms').format(hours, minutes, seconds)
         sumSize = sum(item['fileSize'] for item in taskList[2] if item['fileSize'] is not None)
@@ -56,7 +75,12 @@ def updateJobTaskStatus(taskId, status, errMsg=None, taskList=None, createTime=N
         'taskId': taskId,
         'taskNum': json.dumps(taskNum)
     }])
-    if taskList is not None:
+    if taskSummary is not None:
+        try:
+            syncStats.reportCounts(taskSummary.get('statsFiles', 0), taskSummary.get('statsBytes', 0))
+        except Exception:
+            pass  # Optional statistics must never interrupt completion or produce a task log.
+    elif taskList is not None:
         try:
             syncStats.report(taskList[2])
         except Exception:

@@ -37,6 +37,25 @@ def _report(successful):
         _slots.release()
 
 
+def _sendCounts(files, size):
+    try:
+        if files and anonymousStatsEnabled():
+            _send(files, size)
+    except Exception:
+        pass  # Discard this report, including failures in aggregation or network cleanup.
+    finally:
+        _slots.release()
+
+
+def reportCounts(files, size):
+    if not files or not anonymousStatsEnabled() or not _slots.acquire(blocking=False):
+        return
+    try:
+        Thread(target=_sendCounts, args=(int(files), int(size or 0)), name='sync-stats', daemon=True).start()
+    except Exception:
+        _slots.release()  # Even a thread that could not start must not affect the task.
+
+
 def report(successful):
     if not successful or not anonymousStatsEnabled() or not _slots.acquire(blocking=False):
         return

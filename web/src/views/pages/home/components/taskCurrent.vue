@@ -35,6 +35,7 @@ const loading = ref(false);
 const loadingTask = ref(false);
 const cuTaskSelect = ref(1);
 const cuTaskList = ref([]);
+const cuTaskCount = ref(null);
 const toTableParams = ref({
   pageSize: loadTaskCurrentPageSize(),
   pageNum: 1,
@@ -68,6 +69,12 @@ const summaryMetrics = computed(() => {
 });
 
 const toTable = computed(() => {
+  if (cuTaskCount.value !== null) {
+    return {
+      dataList: cuTaskList.value,
+      count: cuTaskCount.value,
+    };
+  }
   const count = cuTaskList.value.length;
   let dataList = [];
   if (count !== 0) {
@@ -129,25 +136,56 @@ const getTaskList = () => {
   }
   if (current.value.starting) {
     cuTaskList.value = [];
+    cuTaskCount.value = 0;
     return;
   }
   loadingTask.value = true;
   const status = cuTaskSelect.value;
+  const pageNum = toTableParams.value.pageNum;
+  const pageSize = toTableParams.value.pageSize;
   const generation = pollGeneration;
   jobGetTaskCurrent({
     id: props.jobId,
     status,
+    pageNum,
+    pageSize,
   })
     .then((res) => {
-      if (!disposed && generation === pollGeneration && cuTaskSelect.value === status) {
-        cuTaskList.value = res.data || [];
+      if (
+        !disposed &&
+        generation === pollGeneration &&
+        cuTaskSelect.value === status &&
+        toTableParams.value.pageNum === pageNum &&
+        toTableParams.value.pageSize === pageSize
+      ) {
+        const payload = res.data;
+        if (payload && !Array.isArray(payload) && Array.isArray(payload.dataList)) {
+          const total = Number(payload.count || 0);
+          const maxPage = Math.max(1, Math.ceil(total / pageSize));
+          if (pageNum > maxPage && total > 0) {
+            toTableParams.value.pageNum = maxPage;
+          } else {
+            cuTaskList.value = payload.dataList;
+            cuTaskCount.value = total;
+          }
+        } else {
+          cuTaskList.value = Array.isArray(payload) ? payload : [];
+          cuTaskCount.value = null;
+        }
       }
     })
     .catch(() => {})
     .finally(() => {
       if (generation !== pollGeneration) return;
       loadingTask.value = false;
-      if (!disposed && cuTaskSelect.value !== status) getTaskList();
+      if (
+        !disposed &&
+        (cuTaskSelect.value !== status ||
+          toTableParams.value.pageNum !== pageNum ||
+          toTableParams.value.pageSize !== pageSize)
+      ) {
+        getTaskList();
+      }
     });
 };
 
@@ -173,6 +211,7 @@ const dealWithCurrent = (nextCurrent) => {
   const calcs = calcSpeedAndSize(formatted);
   if (cuTaskSelect.value === 1) {
     cuTaskList.value = formatted.doingTask;
+    cuTaskCount.value = null;
   }
   current.value = {
     ...formatted,
@@ -283,8 +322,10 @@ const changeTaskCu = (status) => {
   toTableParams.value.pageNum = 1;
   if (status === 1) {
     cuTaskList.value = current.value?.doingTask || [];
+    cuTaskCount.value = null;
   } else {
     cuTaskList.value = [];
+    cuTaskCount.value = 0;
     getTaskList();
   }
 };
@@ -295,6 +336,9 @@ const sizeChange = (val) => {
 
 const pageChange = (val) => {
   toTableParams.value = val;
+  if (cuTaskSelect.value !== 1) {
+    getTaskList();
+  }
 };
 
 const abortJob = () => {
@@ -336,6 +380,7 @@ watch(
     loadingTask.value = false;
     cuTaskSelect.value = 1;
     cuTaskList.value = [];
+    cuTaskCount.value = null;
     toTableParams.value.pageNum = 1;
     const hadCurrent = current.value !== null;
     current.value = null;

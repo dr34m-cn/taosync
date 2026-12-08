@@ -2,10 +2,12 @@
 @Author：dr34m
 @Date  ：2024/7/4 13:57 
 """
+from http.cookiejar import DefaultCookiePolicy
 import threading
 import time
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from common.fileFingerprint import fileFingerprint
 from common.intervalGate import IntervalGate
@@ -60,7 +62,46 @@ class AlistClient:
         self.storageDrivers = None
         self.storageDriversTime = 0.0
         self.storageLock = threading.Lock()
-        self.getUser()
+        self._sessionLock = threading.Lock()
+        self.session = self._buildSession()
+        try:
+            self.getUser()
+        except Exception:
+            self.close()
+            raise
+
+    @staticmethod
+    def _buildSession():
+        session = requests.Session()
+        # Keep cookies disabled so concurrent sync threads never mutate or accumulate a shared jar.
+        session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=128)
+        session.mount('http://', adapter)
+        session.mount('https://', adapter)
+        return session
+
+    def _getSession(self):
+        session = getattr(self, 'session', None)
+        if session is not None:
+            return session
+        lock = getattr(self, '_sessionLock', None)
+        if lock is None:
+            lock = self.__dict__.setdefault('_sessionLock', threading.Lock())
+        with lock:
+            session = getattr(self, 'session', None)
+            if session is None:
+                session = self._buildSession()
+                self.session = session
+            return session
+
+    def close(self):
+        session = getattr(self, 'session', None)
+        self.session = None
+        if session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
 
     def req(self, method, url, data=None, params=None):
         """
@@ -82,12 +123,14 @@ class AlistClient:
                 'Authorization': self.token
             }
         try:
-            r = requests.request(method, self.url + url, json=data, params=params, headers=headers, timeout=(60, 300))
-            if r.status_code == 200:
-                res = r.json()
-            else:
-                res['code'] = r.status_code
-                res['message'] = G('code_not_200')
+            with self._getSession().request(
+                method, self.url + url, json=data, params=params, headers=headers, timeout=(60, 300)
+            ) as r:
+                if r.status_code == 200:
+                    res = r.json()
+                else:
+                    res['code'] = r.status_code
+                    res['message'] = G('code_not_200')
         except Exception as e:
             if 'Invalid URL' in str(e):
                 raise Exception(G('address_incorrect'))

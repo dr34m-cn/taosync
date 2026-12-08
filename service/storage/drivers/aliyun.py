@@ -286,9 +286,22 @@ class AliyunDriveDriver(StorageDriver):
         finally:
             self.scan_state.reset(token)
 
+    @contextmanager
     def _destination_lock(self, path):
         with self.destination_locks_lock:
-            return self.destination_locks.setdefault(path, threading.Lock())
+            entry = self.destination_locks.get(path)
+            if entry is None:
+                entry = [threading.Lock(), 0]
+                self.destination_locks[path] = entry
+            entry[1] += 1
+        try:
+            with entry[0]:
+                yield
+        finally:
+            with self.destination_locks_lock:
+                entry[1] -= 1
+                if entry[1] == 0 and self.destination_locks.get(path) is entry:
+                    del self.destination_locks[path]
 
     def _wait_rate(self, kind):
         # Account-wide API limits; signed part PUTs do not use this limiter.

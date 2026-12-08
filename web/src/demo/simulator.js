@@ -438,7 +438,7 @@ export function createDemoEngine({
     return { id: retryRun.retryTaskId, count: targets.length };
   }
 
-  function buildCurrentSnapshot(run, statusFilter, lang) {
+  function buildCurrentSnapshot(run, statusFilter, lang, pageNum = null, pageSize = null) {
     const nowMs = now();
     const elapsedMs = Math.max(0, nowMs - run.startMs);
     const isStarting = elapsedMs < (run.startPhaseMs || 0);
@@ -446,13 +446,25 @@ export function createDemoEngine({
 
     if (statusFilter != null && statusFilter !== "") {
       const targetStatus = Number(statusFilter);
-      if (isScanningOnly) return [];
-      return run.items
-        .filter((item) => {
-          if (targetStatus === -1) return ![0, 1, 2, 7].includes(item.status);
-          return item.status === targetStatus;
-        })
-        .map((item) => stripInternalFields(item, lang));
+      const paginated = pageNum != null && pageNum !== "" && pageSize != null && pageSize !== "";
+      const list = isScanningOnly
+        ? []
+        : run.items
+            .filter((item) => {
+              if (targetStatus === -1) return ![0, 1, 2, 7].includes(item.status);
+              return item.status === targetStatus;
+            })
+            .map((item) => stripInternalFields(item, lang));
+      if (paginated) {
+        const size = Math.max(1, Number(pageSize));
+        const page = Math.max(1, Number(pageNum));
+        const start = (page - 1) * size;
+        return {
+          dataList: list.slice(start, start + size),
+          count: list.length,
+        };
+      }
+      return list;
     }
 
     const num = { wait: 0, running: 0, success: 0, fail: 0, other: 0 };
@@ -786,7 +798,15 @@ export function createDemoEngine({
           if ("current" in mergedParams) {
             const run = activeRuns.get(jobId);
             if (!run) return ok(null);
-            return ok(buildCurrentSnapshot(run, mergedParams.status, lang));
+            return ok(
+              buildCurrentSnapshot(
+                run,
+                mergedParams.status,
+                lang,
+                mergedParams.pageNum,
+                mergedParams.pageSize,
+              ),
+            );
           }
           // Task history list for a job
           const jobTasks = state.tasks

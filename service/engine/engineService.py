@@ -114,7 +114,13 @@ def invalidateClient(engineId):
     engineId = int(engineId)
     with _getEngineLock(engineId):
         with clientLock:
-            clientList.pop(engineId, None)
+            client = clientList.pop(engineId, None)
+    close = getattr(client, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            pass
 
 
 def getChildPath(engineId, path):

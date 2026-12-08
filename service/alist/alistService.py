@@ -74,7 +74,8 @@ def updateClient(alist):
         if 'token' not in alist:
             # 令牌必填，防止通过修改地址为钓鱼地址的方式窃取令牌
             raise Exception(G('without_token'))
-        AlistClient(alist['url'], alist['token'], alistId)
+        probe = AlistClient(alist['url'], alist['token'], alistId)
+        probe.close()
     updateAlist(alist)
     if 'copyConcurrency' in alist:
         engineService.updateCopyConcurrency(alistId, alist['copyConcurrency'])
@@ -96,6 +97,7 @@ def addClient(alist):
         alist['remark'] = None
     if alist['url'].endswith('/'):
         alist['url'] = alist['url'][:-1]
+    client = None
     try:
         client = AlistClient(alist['url'], alist['token'])
         alistId = addAlist({
@@ -111,6 +113,9 @@ def addClient(alist):
         raise Exception(e)
     else:
         engineService.invalidateClient(alistId)
+    finally:
+        if client is not None:
+            client.close()
 
 
 def removeClient(alistId):

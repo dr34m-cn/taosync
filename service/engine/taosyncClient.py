@@ -618,3 +618,15 @@ class TaoSyncClient:
 
     def copyTaskCancel(self, taskId):
         self._task(taskId).cancel()
+
+    def close(self):
+        seen = set()
+        for mount in self.mounts.values():
+            driver = mount.get("driver")
+            session = getattr(driver, "session", None)
+            if session is not None and id(session) not in seen:
+                seen.add(id(session))
+                try:
+                    session.close()
+                except Exception:
+                    pass

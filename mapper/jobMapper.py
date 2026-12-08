@@ -13,6 +13,7 @@ from common.LNG import G
 SOURCE_SNAPSHOT_FIELDS = (
     'alistId', 'srcPath', 'dstPath', 'method', 'exclude', 'minFileSize', 'maxFileSize'
 )
+_SQLITE_BATCH_SIZE = 2000
 
 
 def sourceSnapshotIdentity(job):
@@ -228,23 +229,6 @@ def getSourceSnapshot(conn, jobId):
 
 @sqlBase.connect_sql
 def replaceSourceSnapshot(conn, jobId, entries, expectedIdentity=None, fullScan=True):
-    rowsByPath = {}
-    for entry in entries:
-        path = entry['path']
-        if not isinstance(path, str):
-            raise ValueError('snapshot path must be a string')
-        isDir = 1 if entry.get('isDir', entry.get('is_dir', 0)) else 0
-        fingerprint = entry.get('fingerprint')
-        if fingerprint is not None:
-            fingerprint = str(fingerprint)
-        rowsByPath[path] = (
-            int(jobId),
-            path,
-            isDir,
-            None if isDir else entry.get('size'),
-            fingerprint,
-        )
-    rows = list(rowsByPath.values())
     scanTime = int(time.time())
     try:
         conn.execute("begin immediate")
@@ -261,10 +245,36 @@ def replaceSourceSnapshot(conn, jobId, entries, expectedIdentity=None, fullScan=
             if currentIdentity != expectedIdentity:
                 raise RuntimeError(G('job_changed_during_sync'))
         conn.execute("delete from job_source_snapshot where jobId=?", (jobId,))
-        if rows:
-            conn.executemany(
-                "insert into job_source_snapshot(jobId, path, isDir, size, fingerprint) "
-                "values (?, ?, ?, ?, ?)", rows)
+        batch = []
+        jobIdInt = int(jobId)
+        insertSql = (
+            "insert or replace into job_source_snapshot(jobId, path, isDir, size, fingerprint) "
+            "values (?, ?, ?, ?, ?)"
+        )
+        for entry in entries:
+            path = entry['path']
+            if not isinstance(path, str):
+                raise ValueError('snapshot path must be a string')
+            isDir = 1 if entry.get('isDir', entry.get('is_dir', 0)) else 0
+            fingerprint = entry.get('fingerprint')
+            if fingerprint is not None:
+                fingerprint = str(fingerprint)
+            batch.append((
+                jobIdInt,
+                path,
+                isDir,
+                None if isDir else entry.get('size'),
+                fingerprint,
+            ))
+            if len(batch) >= _SQLITE_BATCH_SIZE:
+                conn.executemany(insertSql, batch)
+                batch.clear()
+        if batch:
+            conn.executemany(insertSql, batch)
+            batch.clear()
+        entryCount = conn.execute(
+            "select count(*) from job_source_snapshot where jobId=?", (jobIdInt,)
+        ).fetchone()[0]
         # fullScanTime 只在完整比对（扫描了目标）后更新，增量运行保留原值
         conn.execute(
             "insert into job_source_snapshot_meta(jobId, initialized, scanTime, entryCount, fullScanTime) "
@@ -272,7 +282,7 @@ def replaceSourceSnapshot(conn, jobId, entries, expectedIdentity=None, fullScan=
             "on conflict(jobId) do update set initialized=1, "
             "scanTime=excluded.scanTime, entryCount=excluded.entryCount, "
             "fullScanTime=coalesce(excluded.fullScanTime, job_source_snapshot_meta.fullScanTime)",
-            (jobId, scanTime, len(rows), scanTime if fullScan else None),
+            (jobId, scanTime, entryCount, scanTime if fullScan else None),
         )
         conn.commit()
     except Exception:
@@ -282,7 +292,7 @@ def replaceSourceSnapshot(conn, jobId, entries, expectedIdentity=None, fullScan=
         'jobId': int(jobId),
         'initialized': 1,
         'scanTime': scanTime,
-        'entryCount': len(rows),
+        'entryCount': entryCount,
     }
 
 
@@ -477,19 +487,39 @@ def deleteJobTaskByRunTime(runTime):
     sqlBase.execute_update("delete from job_task where runTime < ?", (runTime,))
 
 
-def addJobTaskItemMany(jobTaskItemList):
+@sqlBase.connect_sql
+def addJobTaskItemMany(conn, jobTaskItemList):
     now = int(time.time())
-    rows = []
-    for item in jobTaskItemList:
-        text, reason = storedReason(item['errMsg'])
-        rows.append({'rapidUpload': False, **item, 'errMsg': text, 'retryReason': reason,
-                     'createTime': item.get('createTime') or now})
-    sqlBase.execute_manny(
+    insertSql = (
         "insert into job_task_item (taskId, srcPath, dstPath, isPath, fileName, fileSize, type, alistTaskId, status, "
         "errMsg, retryReason, rapidUpload, createTime) "
         "VALUES (:taskId, :srcPath, :dstPath, :isPath, :fileName, :fileSize, :type, :alistTaskId, :status, :errMsg, "
-        ":retryReason, :rapidUpload, :createTime)",
-        rows)
+        ":retryReason, :rapidUpload, :createTime)"
+    )
+    cursor = conn.cursor()
+    try:
+        batch = []
+        for item in jobTaskItemList:
+            text, reason = storedReason(item['errMsg'])
+            batch.append({
+                'rapidUpload': False,
+                **item,
+                'errMsg': text,
+                'retryReason': reason,
+                'createTime': item.get('createTime') or now,
+            })
+            if len(batch) >= _SQLITE_BATCH_SIZE:
+                cursor.executemany(insertSql, batch)
+                batch.clear()
+        if batch:
+            cursor.executemany(insertSql, batch)
+            batch.clear()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
 
 
 def getJobTaskItemList(req):
@@ -498,6 +528,33 @@ def getJobTaskItemList(req):
                                     f"{'and type=:type ' if 'type' in req else ''}"
                                     f"{'and rapidUpload=:rapidUpload ' if 'rapidUpload' in req else ''}"
                                     "order by createTime desc, id desc ", req)
+
+
+def getFlushedTaskItemsByStatus(taskId, status, offset=None, limit=None):
+    """Fetch persisted items for an active task filtered by live status bucket."""
+    if status == -1:
+        where = "taskId=? and status in (3, 4, 5, 6, 8, 9)"
+        params = [taskId]
+    else:
+        where = "taskId=? and status=?"
+        params = [taskId, status]
+    sql = f"select * from job_task_item where {where} order by id asc"
+    if limit is not None:
+        sql += " limit ? offset ?"
+        params.extend([int(limit), max(0, int(offset or 0))])
+    return sqlBase.fetchall_to_table(sql, tuple(params))
+
+
+def countFlushedTaskItemsByStatus(taskId, status):
+    if status == -1:
+        return sqlBase.fetch_first_val(
+            "select count(id) from job_task_item where taskId=? and status in (3, 4, 5, 6, 8, 9)",
+            (taskId,),
+        )
+    return sqlBase.fetch_first_val(
+        "select count(id) from job_task_item where taskId=? and status=?",
+        (taskId, status),
+    )
 
 
 @sqlBase.connect_sql

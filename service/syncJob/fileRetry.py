@@ -16,6 +16,7 @@ class FileRetryTask(JobTask):
 
     triggersLinks = False
     notify = False
+    flushesFinishIncrementally = False
 
     def __init__(self, taskId, client, admissionLock):
         super().__init__(taskId, client)
@@ -35,12 +36,27 @@ class FileRetryTask(JobTask):
     def getCurrent(self):
         with self.stateLock:
             state = super().getCurrent()
-            queued = [dict(item, status=0, progress=0) for item in self.pending]
-            self.currentTasks[0].extend(queued)
-            state['num']['wait'] += len(queued)
-            state['size']['wait'] += sum((item['fileSize'] or 0) for item in queued if item['type'] != 1)
+            pendingCount = len(self.pending)
+            pendingSize = sum((item['fileSize'] or 0) for item in self.pending if item['type'] != 1)
+            state['num']['wait'] += pendingCount
+            state['size']['wait'] += pendingSize
         state.update(fileRetry=True, scanFinish=True)
         return state
+
+    def getCurrentByStatus(self, status, pageNum=None, pageSize=None):
+        status = int(status)
+        if status != 0:
+            return super().getCurrentByStatus(status, pageNum=pageNum, pageSize=pageSize)
+        with self.stateLock:
+            base = super().getCurrentByStatus(0)
+            queued = [dict(item, status=0, progress=0) for item in self.pending]
+        rows = base + queued
+        if pageNum is not None and pageSize is not None:
+            pageNum = max(1, int(pageNum))
+            pageSize = max(1, int(pageSize))
+            start = (pageNum - 1) * pageSize
+            return {'dataList': rows[start:start + pageSize], 'count': len(rows)}
+        return rows
 
     def taskSubmit(self):
         try:
@@ -67,6 +83,7 @@ class FileRetryTask(JobTask):
         finally:
             if self._jobRemoved():
                 jobMapper.deleteJobTaskByTaskId(self.taskId)
+            self._releaseRunMemory()
 
     def runItem(self):
         self.scanFinish = False

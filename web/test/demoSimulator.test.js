@@ -278,6 +278,14 @@ test("demo engine simulates live job execution from scanning to completion and r
   assert.equal(startingQueue.code, 200);
   assert.deepEqual(startingQueue.data, []);
 
+  const startingPagedQueue = engine.handleRequest({
+    method: "get",
+    url: "/job",
+    params: { id: 101, current: 1, status: 0, pageNum: 1, pageSize: 2 },
+  });
+  assert.equal(startingPagedQueue.code, 200);
+  assert.deepEqual(startingPagedQueue.data, { dataList: [], count: 0 });
+
   // Phase 1: scanning only (t = +500ms)
   clock += 500;
   const scanning = engine.handleRequest({
@@ -313,6 +321,15 @@ test("demo engine simulates live job execution from scanning to completion and r
   });
   assert.equal(waitQueue.code, 200);
   assert.ok(Array.isArray(waitQueue.data));
+
+  const waitQueuePaged = engine.handleRequest({
+    method: "get",
+    url: "/job",
+    params: { id: 101, current: 1, status: 0, pageNum: 1, pageSize: 2 },
+  });
+  assert.equal(waitQueuePaged.code, 200);
+  assert.equal(waitQueuePaged.data.count, waitQueue.data.length);
+  assert.ok(waitQueuePaged.data.dataList.length <= 2);
 
   // Step forward until complete (30s in 1s increments)
   for (let i = 0; i < 30; i += 1) {
