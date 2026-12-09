@@ -95,13 +95,25 @@ class AlistClient:
             return session
 
     def close(self):
-        session = getattr(self, 'session', None)
-        self.session = None
+        lock = getattr(self, '_sessionLock', None)
+        if lock is not None:
+            with lock:
+                session = getattr(self, 'session', None)
+                self.session = None
+        else:
+            session = getattr(self, 'session', None)
+            self.session = None
         if session is not None:
             try:
                 session.close()
             except Exception:
                 pass
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def req(self, method, url, data=None, params=None):
         """

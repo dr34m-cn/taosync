@@ -1,3 +1,4 @@
+import itertools
 import logging
 import posixpath
 import threading
@@ -47,16 +48,24 @@ class FileRetryTask(JobTask):
         status = int(status)
         if status != 0:
             return super().getCurrentByStatus(status, pageNum=pageNum, pageSize=pageSize)
-        with self.stateLock:
-            base = super().getCurrentByStatus(0)
-            queued = [dict(item, status=0, progress=0) for item in self.pending]
-        rows = base + queued
-        if pageNum is not None and pageSize is not None:
+        paginated = pageNum is not None and pageSize is not None
+        if paginated:
             pageNum = max(1, int(pageNum))
             pageSize = max(1, int(pageSize))
             start = (pageNum - 1) * pageSize
-            return {'dataList': rows[start:start + pageSize], 'count': len(rows)}
-        return rows
+        with self.stateLock:
+            base = super().getCurrentByStatus(0)
+            if paginated:
+                total = len(base) + len(self.pending)
+                rows = list(base[start:start + pageSize])
+                remaining = pageSize - len(rows)
+                if remaining > 0:
+                    pendStart = max(0, start - len(base))
+                    sliced = itertools.islice(self.pending, pendStart, pendStart + remaining)
+                    rows.extend(dict(item, status=0, progress=0) for item in sliced)
+                return {'dataList': rows, 'count': total}
+            queued = [dict(item, status=0, progress=0) for item in self.pending]
+        return base + queued
 
     def taskSubmit(self):
         try:
@@ -84,6 +93,13 @@ class FileRetryTask(JobTask):
             if self._jobRemoved():
                 jobMapper.deleteJobTaskByTaskId(self.taskId)
             self._releaseRunMemory()
+
+    def _releaseRunMemory(self):
+        with self.stateLock:
+            self.pending.clear()
+            self.item = None
+        self.moved.clear()
+        super()._releaseRunMemory()
 
     def runItem(self):
         self.scanFinish = False

@@ -338,7 +338,7 @@ class TaoSyncClient:
 
     def _listingChange(self, mount, path, kind, size=None):
         for other in self.mounts.values():
-            if mount.get('id') == other['id']:
+            if mount.get('id') == other['id'] or other.get('cacheDays', 30) == 0:
                 continue
             if 'crypt' in (mount['driverType'], other['driverType']):
                 # A plaintext name is not a ciphertext name. Invalidate only the backing
@@ -366,7 +366,7 @@ class TaoSyncClient:
                 mapped = self.listings.cloudAliasPath(mount, path, other)
             if mapped is not None:
                 self.listings.change(other, mapped, kind if mapped != '/' else 'unknown', size)
-        if mount.get('id') is not None:
+        if mount.get('id') is not None and mount.get('cacheDays', 30) != 0:
             self.listings.change(mount, path, kind, size)
 
     def _entries(self, path, useCache=0, scanInterval=0):
@@ -620,13 +620,26 @@ class TaoSyncClient:
         self._task(taskId).cancel()
 
     def close(self):
-        seen = set()
+        seen_drivers = set()
+        seen_sessions = set()
         for mount in self.mounts.values():
             driver = mount.get("driver")
-            session = getattr(driver, "session", None)
-            if session is not None and id(session) not in seen:
-                seen.add(id(session))
-                try:
-                    session.close()
-                except Exception:
-                    pass
+            for target in (driver, getattr(driver, "backing", None)):
+                if target is None or id(target) in seen_drivers:
+                    continue
+                seen_drivers.add(id(target))
+                close_driver = getattr(target, "close", None)
+                session = getattr(target, "session", None)
+                if callable(close_driver):
+                    if session is not None:
+                        seen_sessions.add(id(session))
+                    try:
+                        close_driver()
+                    except Exception:
+                        pass
+                elif session is not None and id(session) not in seen_sessions:
+                    seen_sessions.add(id(session))
+                    try:
+                        session.close()
+                    except Exception:
+                        pass

@@ -64,6 +64,13 @@ python scripts/run-backend-tests.py tests
 python scripts/run-backend-tests.py --shuffle-seed 42
 ```
 
+# Sync Stress Testing
+
+- **Regular verification vs. full stress tests**: Regular backend verification (including the fast end-to-end sync simulation smoke suite `tests/test_sync_simulation_smoke.py`) runs automatically with the standard CI commands above and is the default check for normal changes.
+- **Ask before running full stress tests**: After making changes to core synchronization behavior (such as `service/syncJob/`, `service/engine/`, `service/alist/`, `service/storage/drivers/`, `common/directoryCache.py`, `common/snapshotEntry.py`, or sync snapshot/task persistence in `mapper/jobMapper.py`), proactively ask the user whether they want to run the full stress test suite to verify reliability, memory safety, and sync speed.
+- **Explicit confirmation required**: Because the full stress suite is time-consuming, run it **only after the user explicitly confirms**; otherwise run only the regular test suites.
+- **Stress test location & documentation**: Stress test scripts (`run_stress_test.py`, `sim_server.py`), usage instructions, pitfalls, and baseline benchmark results live in `doc/压测/压测.md` (and `doc/压测/`). Read `doc/压测/压测.md` before running or updating stress benchmarks.
+
 # Code Summary Preferences
 
 - When the user asks for a coding-work summary (including `总结`, `按code记忆格式要求总结`, `按code记忆要求的格式总结`, or asking how to summarize), follow the protocol below directly; do not read `~/code/memory.md`.

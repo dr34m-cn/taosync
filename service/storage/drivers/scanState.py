@@ -6,12 +6,38 @@ from contextvars import ContextVar
 
 
 scanning_child = ContextVar('scanning_child', default=False)
-_MAX_RESOLVED_ITEMS = 512
-_MAX_DOWNLOAD_URLS = 256
-_MAX_DIRECTORIES = 1024
-_MAX_OBSERVED = 1024
-_MAX_CHILD_FOLDERS = 1024
-_MAX_DIRECTORY_ITEMS = 16384
+_MAX_RESOLVED_ITEMS = 2048
+_MAX_DOWNLOAD_URLS = 1024
+_MAX_DIRECTORIES = 4096
+_MAX_OBSERVED = 4096
+_MAX_CHILD_FOLDERS = 4096
+_MAX_DIRECTORY_ITEMS = 65536
+_MAX_WRITE_TRACK = 8192
+_ITEM_KEYS = (
+    'file_id',
+    'parent_file_id',
+    'name',
+    'file_name',
+    'type',
+    'size',
+    'created_at',
+    'updated_at',
+    'local_created_at',
+    'local_modified_at',
+    'content_hash',
+    'content_hash_name',
+    'crc64_hash',
+)
+_PARENT_KEYS = ('file_id', 'parent_file_id', 'name', 'file_name', 'type', 'updated_at')
+
+
+def compact_item(item):
+    """Retain only metadata fields used by AliyunDriveDriver, stripping bulky API blobs."""
+    return {key: item[key] for key in _ITEM_KEYS if key in item}
+
+
+def _compact_parent(parent):
+    return {key: parent[key] for key in _PARENT_KEYS if key in parent}
 
 
 def _entry_count(listing):
@@ -27,9 +53,37 @@ class ScanState:
         self.observed = OrderedDict()
         self.resolved_items = OrderedDict()
         self.download_urls = OrderedDict()
+        self._inflight_urls = {}
         self.child_folders = OrderedDict()
+        self._dir_writes = OrderedDict()
+        self._invalidations = OrderedDict()
+        self._write_floor = 0
         self._item_count = 0
         self.revision = 0
+
+    def _track_mutation(self, table, path, rev):
+        table[path] = rev
+        table.move_to_end(path)
+        while len(table) > _MAX_WRITE_TRACK:
+            _, evicted = table.popitem(last=False)
+            if evicted > self._write_floor:
+                self._write_floor = evicted
+
+    def _is_stale(self, path, revision, *, is_file=False):
+        if revision is None:
+            return False
+        if revision < self._write_floor:
+            return True
+        dir_path = (posixpath.dirname(path) or '/') if is_file else path
+        if self._dir_writes.get(dir_path, 0) > revision:
+            return True
+        cur = path
+        while True:
+            if self._invalidations.get(cur, 0) > revision:
+                return True
+            if cur == '/':
+                return False
+            cur = posixpath.dirname(cur) or '/'
 
     def _drop_listing(self, cache, key):
         removed = cache.pop(key, None)
@@ -89,7 +143,7 @@ class ScanState:
                 return False
             self._drop_listing(self.observed, path)
             self._drop_listing(self.directories, path)
-            promoted = (dict(parent), current[1])
+            promoted = (_compact_parent(parent), current[1])
             self.directories[path] = promoted
             self.directories.move_to_end(path)
             self._item_count += _entry_count(promoted)
@@ -120,8 +174,8 @@ class ScanState:
 
     def remember_source(self, path, item, revision=None):
         with self.lock:
-            if revision is None or revision == self.revision:
-                self.resolved_items[path] = dict(item)
+            if not self._is_stale(path, revision, is_file=True):
+                self.resolved_items[path] = compact_item(item)
                 self.resolved_items.move_to_end(path)
                 while len(self.resolved_items) > _MAX_RESOLVED_ITEMS:
                     self.resolved_items.popitem(last=False)
@@ -137,6 +191,30 @@ class ScanState:
                 return None
             self.download_urls.move_to_end(file_id)
             return url
+
+    def begin_download_url(self, file_id, *, use_url_cache=True):
+        """Atomically return a cached URL, join an in-flight fetch, or claim fetch ownership."""
+        with self.lock:
+            if use_url_cache:
+                cached = self.download_urls.get(file_id)
+                if cached is not None:
+                    url, expires_at = cached
+                    if time.monotonic() < expires_at:
+                        self.download_urls.move_to_end(file_id)
+                        return url, None, False
+                    self.download_urls.pop(file_id, None)
+            existing = self._inflight_urls.get(file_id)
+            if existing is not None:
+                return None, existing, False
+            event = threading.Event()
+            self._inflight_urls[file_id] = event
+            return None, event, True
+
+    def end_download_url(self, file_id, event):
+        with self.lock:
+            if self._inflight_urls.get(file_id) is event:
+                self._inflight_urls.pop(file_id, None)
+            event.set()
 
     def remember_download_url(self, file_id, url, ttl=600):
         with self.lock:
@@ -158,17 +236,21 @@ class ScanState:
             folder = children.pop(name, None)
             if not children:
                 self.child_folders.pop(parent, None)
+            else:
+                self.child_folders.move_to_end(parent)
             return folder
 
     def record(self, path, parent, entries, revision=None, *, path_resolved=True):
         with self.lock:
-            # A listing started before a write must not erase that write.
-            if revision is None or revision == self.revision:
+            # A listing started before a write to this directory (or an ancestor
+            # invalidation) must not erase that write, while writes to unrelated
+            # directories must not discard this listing.
+            if not self._is_stale(path, revision):
                 by_name = {}
                 for item in entries:
-                    by_name.setdefault(item['name'], []).append(dict(item))
+                    by_name.setdefault(item['name'], []).append(compact_item(item))
                 folders = {
-                    name: group[0] for name, group in by_name.items()
+                    name: _compact_parent(group[0]) for name, group in by_name.items()
                     if len(group) == 1 and group[0].get('type') == 'folder' and group[0].get('file_id')
                 }
                 if folders:
@@ -186,7 +268,7 @@ class ScanState:
                 self._drop_listing(self.directories, path)
                 self._drop_listing(self.observed, path)
                 target = self.directories if path_resolved else self.observed
-                entry = (dict(parent), by_name)
+                entry = (_compact_parent(parent), by_name)
                 target[path] = entry
                 target.move_to_end(path)
                 self._item_count += _entry_count(entry)
@@ -201,8 +283,10 @@ class ScanState:
                 children.pop(name, None)
                 if not children:
                     self.child_folders.pop(parent_path, None)
-            entry_item = dict(item, name=name)
+            entry_item = compact_item(item)
+            entry_item['name'] = name
             new_id = entry_item.get('file_id')
+            touched_cache = None
             for cache in (self.directories, self.observed):
                 value = cache.get(parent_path)
                 if value is not None:
@@ -213,10 +297,15 @@ class ScanState:
                             self.download_urls.pop(old_id, None)
                     self._item_count = max(0, self._item_count - len(old_group)) + 1
                     value[1][name] = [dict(entry_item)]
+                    cache.move_to_end(parent_path)
+                    touched_cache = cache
+            if touched_cache is not None and self._item_count > _MAX_DIRECTORY_ITEMS:
+                self._trim_listings(touched_cache, parent_path)
             removed = self.resolved_items.pop(path, None)
             if removed and removed.get('file_id') and removed.get('file_id') != new_id:
                 self.download_urls.pop(removed['file_id'], None)
             self.revision += 1
+            self._track_mutation(self._dir_writes, parent_path, self.revision)
 
     def invalidate(self, path):
         with self.lock:
@@ -239,6 +328,9 @@ class ScanState:
                     if removed.get('file_id'):
                         self.download_urls.pop(removed['file_id'], None)
             self.revision += 1
+            self._track_mutation(self._invalidations, path, self.revision)
+            if path != '/':
+                self._track_mutation(self._dir_writes, posixpath.dirname(path) or '/', self.revision)
             return self.revision
 
     def remove(self, path):

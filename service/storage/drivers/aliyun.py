@@ -16,6 +16,7 @@ from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from http.cookiejar import DefaultCookiePolicy
 
 import requests
 from urllib3.connection import HTTPSConnection
@@ -28,7 +29,7 @@ from common.LNG import get_context_lang
 from common.locales import t
 
 from .base import RAPID_UPLOAD, StorageDriver, TransferCancelled, check_cancel, child_path, normalize_path
-from .scanState import scanning_child
+from .scanState import compact_item, scanning_child
 from ..backupCipher import BackupNamespaceError
 
 
@@ -267,6 +268,8 @@ class AliyunDriveDriver(StorageDriver):
         self.load_config = load_config
         self.auth_version = int(auth_version) if auth_version is not None else None
         self.session = requests.Session()
+        # OpenAPI calls are bearer-authenticated; disable cookies so concurrent transfers never grow a shared jar.
+        self.session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
         self.session.mount("http://", _TransferAdapter(pool_maxsize=100))
         self.session.mount("https://", _TransferAdapter(pool_maxsize=100))
         self.refresh_lock = refresh_lock or threading.Lock()
@@ -285,6 +288,20 @@ class AliyunDriveDriver(StorageDriver):
             yield
         finally:
             self.scan_state.reset(token)
+
+    def close(self):
+        session = getattr(self, "session", None)
+        if session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     @contextmanager
     def _destination_lock(self, path):
@@ -421,9 +438,14 @@ class AliyunDriveDriver(StorageDriver):
                     },
                     timeout=(30, 60),
                 )
-            data = _response_json(response)
-            if response.status_code >= 400 or not data.get("access_token"):
-                raise RuntimeError(_api_error("Aliyun OAuth failed", response, data))
+            try:
+                data = _response_json(response)
+                if response.status_code >= 400 or not data.get("access_token"):
+                    raise RuntimeError(_api_error("Aliyun OAuth failed", response, data))
+            finally:
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
             self.access_token = data["access_token"]
             if data.get("refresh_token"):
                 self.refresh_token = data["refresh_token"]
@@ -467,9 +489,21 @@ class AliyunDriveDriver(StorageDriver):
                     "Aliyun slow API %s: rate_wait=%.2fs request=%.2fs",
                     endpoint, rate_wait, request_duration,
                 )
-        result = _response_json(response)
-        code = str(result.get("code") or "")
-        token_invalid = response.status_code == 401 or code in {
+        try:
+            status_code = response.status_code
+            result = _response_json(response)
+            retry_after_header = response.headers.get("Retry-After", 0) if hasattr(response, "headers") else 0
+            code = str(result.get("code") or "")
+            error_message = (
+                _api_error("Aliyun API request failed", response, result)
+                if status_code >= 400 or code
+                else ""
+            )
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
+        token_invalid = status_code == 401 or code in {
             "AccessTokenInvalid",
             "AccessTokenExpired",
             "I400JD",
@@ -477,17 +511,17 @@ class AliyunDriveDriver(StorageDriver):
         if token_invalid and auth_retry:
             self._refresh_access_token(force=True, invalid_token=request_token)
             return self._request(endpoint, data, method, auth_retry=False, attempt=attempt)
-        if response.status_code == 429 or 500 <= response.status_code < 600:
+        if status_code == 429 or 500 <= status_code < 600:
             if attempt < 3:
                 retry_after = 0
                 try:
-                    retry_after = float(response.headers.get("Retry-After", 0))
+                    retry_after = float(retry_after_header)
                 except (AttributeError, TypeError, ValueError):
                     pass
                 time.sleep(max(retry_after, 2 ** attempt))
                 return self._request(endpoint, data, method, auth_retry, attempt + 1)
-        if response.status_code >= 400 or code:
-            raise AliyunAPIError(_api_error("Aliyun API request failed", response, result), code)
+        if status_code >= 400 or code:
+            raise AliyunAPIError(error_message, code)
         return result
 
     def _ensure_drive(self):
@@ -558,7 +592,7 @@ class AliyunDriveDriver(StorageDriver):
                     "order_direction": "ASC",
                 },
             )
-            files.extend(data.get("items") or [])
+            files.extend(compact_item(item) for item in (data.get("items") or []))
             marker = data.get("next_marker") or ""
             if not marker:
                 return files
@@ -577,7 +611,7 @@ class AliyunDriveDriver(StorageDriver):
                 "query": "parent_file_id = '{}' and name = '{}'".format(parent_id, name),
                 "limit": 100, "marker": marker,
             })
-            matches.extend(item for item in data.get("items", []) if item.get("name") == name)
+            matches.extend(compact_item(item) for item in data.get("items", []) if item.get("name") == name)
             marker = data.get("next_marker") or ""
             if not marker:
                 return matches
@@ -708,40 +742,55 @@ class AliyunDriveDriver(StorageDriver):
             raise IsADirectoryError(path)
         return item, False
 
-    def _get_download_url(self, path, *, use_url_cache=True):
+    def _get_download_url(self, path, *, use_url_cache=True, cancel=None):
         item, from_scan = self._resolve_source_file(path)
         state = self.scan_state.get()
-        if use_url_cache and state is not None and item.get("file_id"):
-            cached_url = state.get_download_url(item["file_id"])
-            if cached_url:
-                return item, cached_url, True
-        self._ensure_drive()
+        file_id = item.get("file_id")
+        inflight = None
+        if state is not None and file_id:
+            allow_cache = use_url_cache
+            while True:
+                check_cancel(cancel)
+                cached_url, event, is_owner = state.begin_download_url(file_id, use_url_cache=allow_cache)
+                if cached_url:
+                    return item, cached_url, True
+                if is_owner:
+                    inflight = event
+                    break
+                while not event.wait(0.2):
+                    check_cancel(cancel)
+                allow_cache = True
         try:
-            data = self._request(
-                "/adrive/v1.0/openFile/getDownloadUrl",
-                {"drive_id": self.drive_id, "file_id": item["file_id"], "expire_sec": 14400},
-            )
-        except AliyunAPIError as exc:
-            if not from_scan or exc.code not in _MISSING_FILE_CODES:
-                raise
-            normalized = normalize_path(path, allow_root=False)
-            if state is not None:
-                state.invalidate(posixpath.dirname(normalized) or '/')
-            item = self._resolve(normalized, allow_root=False)
-            if item.get("type") == "folder":
-                raise IsADirectoryError(path)
-            if state is not None:
-                state.remember_source(normalized, item)
-            data = self._request(
-                "/adrive/v1.0/openFile/getDownloadUrl",
-                {"drive_id": self.drive_id, "file_id": item["file_id"], "expire_sec": 14400},
-            )
-        url = data.get("url")
-        if not url:
-            raise RuntimeError("Aliyun did not return a download URL")
-        if state is not None and item.get("file_id"):
-            state.remember_download_url(item["file_id"], url)
-        return item, url, False
+            self._ensure_drive()
+            try:
+                data = self._request(
+                    "/adrive/v1.0/openFile/getDownloadUrl",
+                    {"drive_id": self.drive_id, "file_id": item["file_id"], "expire_sec": 14400},
+                )
+            except AliyunAPIError as exc:
+                if not from_scan or exc.code not in _MISSING_FILE_CODES:
+                    raise
+                normalized = normalize_path(path, allow_root=False)
+                if state is not None:
+                    state.invalidate(posixpath.dirname(normalized) or '/')
+                item = self._resolve(normalized, allow_root=False)
+                if item.get("type") == "folder":
+                    raise IsADirectoryError(path)
+                if state is not None:
+                    state.remember_source(normalized, item)
+                data = self._request(
+                    "/adrive/v1.0/openFile/getDownloadUrl",
+                    {"drive_id": self.drive_id, "file_id": item["file_id"], "expire_sec": 14400},
+                )
+            url = data.get("url")
+            if not url:
+                raise RuntimeError("Aliyun did not return a download URL")
+            if state is not None and item.get("file_id"):
+                state.remember_download_url(item["file_id"], url)
+            return item, url, False
+        finally:
+            if state is not None and inflight is not None:
+                state.end_download_url(file_id, inflight)
 
     def entry_kind(self, path):
         self._ensure_drive()
@@ -831,14 +880,14 @@ class AliyunDriveDriver(StorageDriver):
             state.remove(path)
 
     def download(self, path, target, progress=None, cancel=None):
-        item, url, from_cache = self._get_download_url(path)
+        item, url, from_cache = self._get_download_url(path, cancel=cancel)
         response = self.session.get(url, stream=True, timeout=(30, 300))
         if from_cache and getattr(response, "status_code", None) in (401, 403, 404):
             response.close()
             state = self.scan_state.get()
             if state is not None and item.get("file_id"):
                 state.forget_download_url(item["file_id"])
-            item, url, _ = self._get_download_url(path, use_url_cache=False)
+            item, url, _ = self._get_download_url(path, use_url_cache=False, cancel=cancel)
             response = self.session.get(url, stream=True, timeout=(30, 300))
         try:
             response.raise_for_status()
@@ -861,7 +910,7 @@ class AliyunDriveDriver(StorageDriver):
 
     def read_range(self, path, offset, length, cancel=None):
         check_cancel(cancel)
-        item, url, from_cache = self._get_download_url(path)
+        item, url, from_cache = self._get_download_url(path, cancel=cancel)
         end = offset + length - 1
         headers = {"Range": "bytes={}-{}".format(offset, end)}
         response = self.session.get(url, headers=headers, stream=True, timeout=(30, 300))
@@ -870,7 +919,7 @@ class AliyunDriveDriver(StorageDriver):
             state = self.scan_state.get()
             if state is not None and item.get("file_id"):
                 state.forget_download_url(item["file_id"])
-            item, url, _ = self._get_download_url(path, use_url_cache=False)
+            item, url, _ = self._get_download_url(path, use_url_cache=False, cancel=cancel)
             response = self.session.get(url, headers=headers, stream=True, timeout=(30, 300))
         try:
             response.raise_for_status()

@@ -10,7 +10,6 @@ import threading
 import time
 import weakref
 from collections import OrderedDict, defaultdict, deque
-from collections.abc import Mapping
 
 from apscheduler.executors.pool import ThreadPoolExecutor as SchedulerThreadPool
 from apscheduler.jobstores.base import JobLookupError
@@ -23,6 +22,7 @@ from common.directoryCache import source_listing
 from common.LNG import G
 from common.fileRetryReason import FileRetryError, renderReason
 from common.fileFingerprint import contentHashes, contentHashesDiffer
+from common.snapshotEntry import SnapshotEntry as _SnapshotEntry
 from service.storage.localAccess import LocalPathError
 from service.storage.drivers.scanState import scanning_child
 from mapper import jobMapper
@@ -43,57 +43,6 @@ MAX_TASK_INFO_FAILURES = 5
 ABORT_DRAIN_SECONDS = 60
 _OTHER_STATUSES = frozenset((3, 4, 5, 6, 8, 9))
 _STATUS_TO_BUCKET = {0: 'wait', 1: 'running', 2: 'success', 7: 'fail', -1: 'other'}
-
-
-class _SnapshotEntry(Mapping):
-    """Compact read-only mapping for source snapshot entries (~3x smaller than dict)."""
-
-    __slots__ = ('path', 'isDir', 'size', 'fingerprint', 'contentHashes')
-
-    def __init__(self, path, isDir, size, fingerprint=None, contentHashes=None):
-        self.path = path
-        self.isDir = isDir
-        self.size = size
-        self.fingerprint = fingerprint
-        self.contentHashes = contentHashes
-
-    def __getitem__(self, key):
-        if key == 'path':
-            return self.path
-        if key == 'isDir':
-            return self.isDir
-        if key == 'size':
-            return self.size
-        if key == 'fingerprint' and self.fingerprint is not None:
-            return self.fingerprint
-        if key == 'contentHashes' and self.contentHashes:
-            return self.contentHashes
-        raise KeyError(key)
-
-    def get(self, key, default=None):
-        if key == 'path':
-            return self.path
-        if key == 'isDir':
-            return self.isDir
-        if key == 'size':
-            return self.size
-        if key == 'fingerprint':
-            return self.fingerprint if self.fingerprint is not None else default
-        if key == 'contentHashes':
-            return self.contentHashes if self.contentHashes else default
-        return default
-
-    def __iter__(self):
-        yield 'path'
-        yield 'isDir'
-        yield 'size'
-        if self.fingerprint is not None:
-            yield 'fingerprint'
-        if self.contentHashes:
-            yield 'contentHashes'
-
-    def __len__(self):
-        return 3 + (self.fingerprint is not None) + bool(self.contentHashes)
 
 
 def _statusBucket(status):
@@ -468,7 +417,12 @@ class JobTask:
 
     def start(self):
         self.syncThread.start()
-        self.submitThread.start()
+        try:
+            self.submitThread.start()
+        except Exception:
+            self.breakFlag = True
+            self._wake()
+            raise
 
     def _flushedState(self):
         state = self.__dict__.get('_flushed')
@@ -626,9 +580,10 @@ class JobTask:
                 memRows.extend(extra)
             else:
                 memRows = []
-                for waitItem in self.waiting:
-                    if _matchesLiveStatus(waitItem.status, status):
-                        memRows.append(waitItem.toView())
+                if status == 1:
+                    for waitItem in self.waiting:
+                        if _matchesLiveStatus(waitItem.status, status):
+                            memRows.append(waitItem.toView())
                 for doItem in self.doing.values():
                     if _matchesLiveStatus(doItem.status, status):
                         memRows.append(doItem.toView(includeRapid=True))
@@ -665,22 +620,45 @@ class JobTask:
         return lock
 
     def _appendFinish(self, item):
+        shouldWake = False
         with self._stateLock():
             if getattr(self, 'finalized', False):
                 return False
             self.finish.append(item)
-            return True
+            count = len(self.finish)
+            if (count >= FINISH_FLUSH_BATCH
+                    and count % FINISH_FLUSH_BATCH == 0
+                    and self._canFlushFinish()):
+                shouldWake = True
+        if shouldWake:
+            self._wake()
+        return True
 
     def completeCopy(self, copyItem):
         """复制线程结束回调：移出进行中队列并记录结果（已被中止流程接管的不重复记录）。"""
+        shouldCheckpoint = False
         with self._stateLock():
             if self.doing.pop(copyItem.doingKey, None) is None:
                 return
             if not getattr(self, 'finalized', False):
                 self.finish.append(copyItem.toRecord())
-                if copyItem.status == 2:
-                    self.checkpointSourceFile(copyItem.srcPath, copyItem.dstPath, copyItem.fileName)
+                shouldCheckpoint = (
+                    copyItem.status == 2
+                    and self.job.get('sourceMode') == 1
+                    and not self._jobRemoved()
+                )
+                if shouldCheckpoint:
+                    self.__dict__['_pendingCheckpoints'] = self.__dict__.get('_pendingCheckpoints', 0) + 1
         self._wake()
+        if shouldCheckpoint:
+            try:
+                self.checkpointSourceFile(copyItem.srcPath, copyItem.dstPath, copyItem.fileName)
+            finally:
+                with self._stateLock():
+                    self.__dict__['_pendingCheckpoints'] = max(
+                        0, self.__dict__.get('_pendingCheckpoints', 1) - 1
+                    )
+                self._wake()
 
     def checkpointSourceFile(self, srcPath, dstPath, fileName):
         """Advance a file only after every configured destination has it."""
@@ -691,29 +669,39 @@ class JobTask:
         entry = self.sourceSnapshot.get(relativePath)
         if entry is None or entry['isDir']:
             return
+        normalizedDst = self.normalizeRoot(dstPath)
+        expected = {self.entryLocation(dst, relativePath)[0] for dst in self.job['dstPath'].split(':')}
         with self._stateLock():
             if getattr(self, 'finalized', False):
                 return
             delivered = self.__dict__.setdefault('deliveredSourceFiles', {}).setdefault(relativePath, set())
-            delivered.add(self.normalizeRoot(dstPath))
-            expected = {self.entryLocation(dst, relativePath)[0] for dst in self.job['dstPath'].split(':')}
+            delivered.add(normalizedDst)
             if delivered != expected:
                 return
-            try:
-                directories = []
-                parent = posixpath.dirname(relativePath)
-                while parent:
-                    directory = self.sourceSnapshot.get(parent)
-                    if directory and directory['isDir']:
-                        directories.append(directory)
-                    parent = posixpath.dirname(parent)
-                jobMapper.checkpointSourceFile(
-                    self.job['id'], entry, self.sourceSnapshotIdentity, directories=directories)
-            except Exception as exc:
-                logging.getLogger().exception(exc)
-                self.copyHook(srcPath, dstPath, fileName, entry['size'], status=7, errMsg=failure_reason(exc))
-            else:
-                self.deliveredSourceFiles.pop(relativePath, None)
+            directories = []
+            parent = posixpath.dirname(relativePath)
+            while parent:
+                directory = self.sourceSnapshot.get(parent)
+                if directory and directory['isDir']:
+                    directories.append(directory)
+                parent = posixpath.dirname(parent)
+            self.__dict__['_pendingCheckpoints'] = self.__dict__.get('_pendingCheckpoints', 0) + 1
+        try:
+            jobMapper.checkpointSourceFile(
+                self.job['id'], entry, self.sourceSnapshotIdentity, directories=directories)
+        except Exception as exc:
+            logging.getLogger().exception(exc)
+            self.copyHook(srcPath, dstPath, fileName, entry['size'], status=7, errMsg=failure_reason(exc))
+        else:
+            with self._stateLock():
+                if self.__dict__.get('deliveredSourceFiles', {}).get(relativePath) == expected:
+                    self.deliveredSourceFiles.pop(relativePath, None)
+        finally:
+            with self._stateLock():
+                self.__dict__['_pendingCheckpoints'] = max(
+                    0, self.__dict__.get('_pendingCheckpoints', 1) - 1
+                )
+            self._wake()
 
     def checkTimeout(self):
         timeout = self.timeoutSeconds = taskTimeoutSeconds()
@@ -732,7 +720,8 @@ class JobTask:
         started = []
         popped = False
         with self._stateLock():
-            if self.scanFinish and not self.doing and not self.waiting:
+            if (self.scanFinish and not self.doing and not self.waiting
+                    and not getattr(self, '_pendingCheckpoints', 0)):
                 return None
             directoryLimits = getattr(self, 'directoryCopyLimits', False)
             engineLimiter = getattr(self, 'copyLimiter', None)
@@ -791,7 +780,7 @@ class JobTask:
             syncThread.join(max(0.0, deadline - time.time()))
         while time.time() < deadline:
             with self._stateLock():
-                if not self.doing:
+                if not self.doing and not getattr(self, '_pendingCheckpoints', 0):
                     return
             time.sleep(0.5)
         with self._stateLock():
@@ -808,13 +797,17 @@ class JobTask:
                 break
             for copyItem in started:
                 copyItem.doByThread()
+            moreFlush = False
             if time.monotonic() >= nextFlushRetryAt:
                 try:
-                    self._flushFinishedBatch()
+                    if self._flushFinishedBatch():
+                        with self._stateLock():
+                            moreFlush = len(self.finish) >= FINISH_FLUSH_BATCH
                 except Exception as exc:
                     nextFlushRetryAt = time.monotonic() + 30.0
                     logging.getLogger().exception(exc)
-            self._waitWake(0.5)
+            if not moreFlush:
+                self._waitWake(0.5)
         if self.breakFlag:
             self._drainAfterBreak()
 
@@ -930,7 +923,7 @@ class JobTask:
             if self.breakFlag or entry['isDir'] or not self.fileSizeAllowed(entry['size']):
                 continue
             srcPath, fileName = self.entryLocation(self.job['srcPath'], entry['path'])
-            matching = moveIndex.get((srcPath, fileName), ())
+            matching = moveIndex.pop((srcPath, fileName), ())
             if any(item['status'] != 2 for item in matching):
                 # At least one target failed: the failed item already explains why; keep the source.
                 continue
@@ -1208,7 +1201,7 @@ class JobTask:
             storedSnapshot = None
             if meta['initialized'] == 1 or storedEntries:
                 self.previousSourceSnapshot = {
-                    item['path']: _SnapshotEntry(
+                    item['path']: item if isinstance(item, _SnapshotEntry) else _SnapshotEntry(
                         item['path'],
                         int(item['isDir']),
                         item['size'],
@@ -1225,13 +1218,18 @@ class JobTask:
             if incremental:
                 if self.scanSourceTree(srcPath, spec, srcPath):
                     self.syncFromSourceSnapshot(self.previousSourceSnapshot or {}, dstPathList)
+            elif len(dstPathList) == 1:
+                self.syncWithHave(
+                    srcPath, dstPathList[0], spec, srcPath, dstPathList[0], True,
+                    lastDst=True,
+                )
             else:
-                lastIndex = len(dstPathList) - 1
-                for index, dstItem in enumerate(dstPathList):
-                    self.syncWithHave(
-                        srcPath, dstItem, spec, srcPath, dstItem, index == 0,
-                        lastDst=index == lastIndex,
-                    )
+                self._syncMultiTarget(
+                    srcPath,
+                    [(dstItem, dstItem, True) for dstItem in dstPathList],
+                    spec,
+                    srcPath,
+                )
         except Exception as e:
             logger = logging.getLogger()
             logger.exception(e)
@@ -1280,7 +1278,7 @@ class JobTask:
             previous = storedEntries
         else:
             previous = {
-                item['path']: _SnapshotEntry(
+                item['path']: item if isinstance(item, _SnapshotEntry) else _SnapshotEntry(
                     item['path'],
                     int(item['isDir']),
                     item['size'],
@@ -1306,27 +1304,38 @@ class JobTask:
             self.protectEmptySource(self.normalizeRoot(self.job['srcPath']), ':'.join(dstPathList))
             return
 
-        for dstRoot in dstPathList:
-            failedDirectoryPrefixes = []
-            if self.job['method'] == 2:
-                # A retained move entry was delivered before an interrupted
-                # source deletion. finalizeMove still verifies both ends.
-                for entry in current.values():
-                    if self.breakFlag:
-                        return
-                    if (not entry['isDir'] and self.fileSizeAllowed(entry['size'])
-                            and not self.sourceEntryChanged(previous.get(entry['path']), entry)):
-                        srcPath, name = self.entryLocation(self.job['srcPath'], entry['path'])
+        if self.job['method'] == 2:
+            # A retained move entry was delivered before an interrupted
+            # source deletion. Interleave targets so backpressure never stalls other mounts.
+            for entry in current.values():
+                if self.breakFlag:
+                    return
+                if (not entry['isDir'] and self.fileSizeAllowed(entry['size'])
+                        and not self.sourceEntryChanged(previous.get(entry['path']), entry)):
+                    srcPath, name = self.entryLocation(self.job['srcPath'], entry['path'])
+                    for dstRoot in dstPathList:
+                        if self.breakFlag:
+                            return
                         dstPath, _ = self.entryLocation(dstRoot, entry['path'])
                         error = self.verifyTargetCopies([dstPath], name, entry)
                         if error is None:
                             self.copyHook(srcPath, dstPath, name, entry['size'], status=2, copyType=2)
                         else:
                             self.copyFile(srcPath, dstPath, name, entry['size'])
+
+        sortedNewDirs = sorted(newDirectories, key=lambda item: (item['path'].count('/'), item['path']))
+        failedByDst = {}
+        for dstRoot in dstPathList:
+            if self.breakFlag:
+                return
+            failedDirectoryPrefixes = []
+            failedByDst[dstRoot] = failedDirectoryPrefixes
             if self.job['method'] == 1:
                 self.deleteSnapshotEntries(dstRoot, removed)
 
-            for entry in sorted(newDirectories, key=lambda item: (item['path'].count('/'), item['path'])):
+            for entry in sortedNewDirs:
+                if self.breakFlag:
+                    return
                 if any(self.pathWithin(entry['path'], prefix) for prefix in failedDirectoryPrefixes):
                     continue
                 dstPath = dstRoot + entry['path'] + '/'
@@ -1341,19 +1350,25 @@ class JobTask:
                     failedDirectoryPrefixes.append(entry['path'])
                 self.copyHook(srcPath, dstPath, None, None, status=status, errMsg=errMsg, isPath=1)
 
-            for entry in changedFiles:
-                parentPath, fileName = self.entryLocation(dstRoot, entry['path'])
-                if any(self.pathWithin(entry['path'], prefix) for prefix in failedDirectoryPrefixes):
+        # Interleave changed files across targets so multi-mount copies stay parallel under backpressure.
+        for entry in changedFiles:
+            if self.breakFlag:
+                return
+            srcPath, fileName = self.entryLocation(self.job['srcPath'], entry['path'])
+            prior = previous.get(entry['path'])
+            # 不扫描目标时只能依据快照推断目标原状态；移动模式不做推断，避免误删源文件
+            canVerify = self.job['method'] != 2 and (
+                prior is None or prior['isDir'] or prior['size'] != entry['size'])
+            for dstRoot in dstPathList:
+                if self.breakFlag:
+                    return
+                if any(self.pathWithin(entry['path'], prefix) for prefix in failedByDst[dstRoot]):
                     continue
                 if (self.job['method'] == 1
                         and previous.get(entry['path'], {}).get('isDir')
                         and not self.removeSnapshotDirectoryConflict(dstRoot, entry['path'], previous)):
                     continue
-                srcPath, _ = self.entryLocation(self.job['srcPath'], entry['path'])
-                prior = previous.get(entry['path'])
-                # 不扫描目标时只能依据快照推断目标原状态；移动模式不做推断，避免误删源文件
-                canVerify = self.job['method'] != 2 and (
-                    prior is None or prior['isDir'] or prior['size'] != entry['size'])
+                parentPath, _ = self.entryLocation(dstRoot, entry['path'])
                 self.copyFile(srcPath, parentPath, fileName, entry['size'], canVerify=canVerify)
 
     def removeSnapshotDirectoryConflict(self, dstRoot, relativePath, previous):
@@ -1647,6 +1662,133 @@ class JobTask:
             if not remaining:
                 parent, name = posixpath.split(dstPath.rstrip('/'))
                 self.delFile(self.normalizeRoot(parent), name + '/', None)
+
+    def _syncMultiTarget(self, srcPath, dstTargets, spec, srcRootPath):
+        """Scan each source directory once and interleave copies across all targets.
+
+        Avoids re-scanning the source tree per target and prevents MAX_WAITING_COPY
+        backpressure from serializing multi-mount transfers behind the first target.
+        """
+        if self.breakFlag or not dstTargets:
+            return
+        try:
+            srcFiles = self.listDir(srcPath, True, spec, srcRootPath)
+        except Exception:
+            return
+        activeTargets = []
+        for index, (dstRootPath, dstPath, hasDir) in enumerate(dstTargets):
+            if self.breakFlag:
+                return
+            if not hasDir:
+                status = 2
+                errMsg = None
+                try:
+                    self.alistClient.mkdir(dstPath, self.job['scanIntervalT'])
+                except Exception as e:
+                    status = 7
+                    errMsg = failure_reason(e)
+                self.copyHook(srcPath, dstPath, None, None, status=status, errMsg=errMsg, isPath=1)
+                if status == 2:
+                    activeTargets.append((dstRootPath, dstPath, None, None))
+                continue
+            isTargetRoot = dstPath == dstRootPath
+            targetDetails = {}
+            try:
+                dstFiles = self.listDir(
+                    dstPath, index == 0, spec, dstRootPath, False,
+                    recordError=not isTargetRoot, detailsOut=targetDetails,
+                )
+            except Exception as e:
+                if not isTargetRoot:
+                    continue
+                dstFiles = self.recoverMissingTargetRoot(
+                    srcPath, dstPath, spec, dstRootPath, index == 0, e, detailsOut=targetDetails,
+                )
+                if dstFiles is None:
+                    continue
+            if self.job['method'] == 1:
+                if (isinstance(self.alistClient, engineService.TaoSyncClient) and self.job.get('useCacheT')
+                        and dstFiles.keys() - srcFiles.keys()):
+                    try:
+                        targetDetails.clear()
+                        dstFiles = self.listDir(
+                            dstPath, index == 0, spec, dstRootPath, False,
+                            recordError=not isTargetRoot, detailsOut=targetDetails, fresh=True,
+                        )
+                    except Exception as e:
+                        if not isTargetRoot:
+                            continue
+                        dstFiles = self.recoverMissingTargetRoot(
+                            srcPath, dstPath, spec, dstRootPath, index == 0, e,
+                            detailsOut=targetDetails,
+                        )
+                        if dstFiles is None:
+                            continue
+                if srcPath == srcRootPath and not srcFiles and dstFiles:
+                    self.protectEmptySource(srcPath, dstPath)
+                    continue
+                for dstKey in dstFiles.keys():
+                    if self.breakFlag:
+                        return
+                    if dstKey not in srcFiles:
+                        if dstKey.endswith('/') and (spec or self.hasFileSizeFilter()):
+                            self.deleteTargetOnlyDir(dstPath + dstKey, spec, dstRootPath, index == 0)
+                        elif dstKey.endswith('/') or self.fileSizeAllowed(dstFiles[dstKey]):
+                            self.delFile(dstPath, dstKey, dstFiles[dstKey])
+            activeTargets.append((dstRootPath, dstPath, dstFiles, targetDetails))
+        if not activeTargets:
+            return
+        subdirs = []
+        previousSnapshot = getattr(self, 'previousSourceSnapshot', None)
+        for key, fileSize in srcFiles.items():
+            if self.breakFlag:
+                return
+            if not key.endswith('/'):
+                relativePath = (srcPath + key)[len(srcRootPath):]
+                try:
+                    if not self.fileSizeAllowed(fileSize):
+                        continue
+                    movePending = (
+                        self.job['method'] == 2 and self.job.get('sourceMode') == 1
+                        and previousSnapshot is not None
+                        and not self.sourceEntryChanged(
+                            previousSnapshot.get(relativePath),
+                            self.sourceSnapshot[relativePath],
+                        )
+                    )
+                    sourceChanged = self.sourceFileChangedSinceSnapshot(srcPath, srcRootPath, key)
+                    sourceEntry = getattr(self, 'sourceSnapshot', {}).get(relativePath, {})
+                    for _dstRootPath, dstPath, dstFiles, targetDetails in activeTargets:
+                        if self.breakFlag:
+                            return
+                        if dstFiles is None:
+                            self.copyFile(srcPath, dstPath, key, fileSize, canVerify=True)
+                        elif ((self.job['method'] == 2 and not movePending)
+                              or sourceChanged
+                              or contentHashesDiffer(sourceEntry, targetDetails.get(key, {}))
+                              or key not in dstFiles or dstFiles[key] != fileSize):
+                            self.copyFile(
+                                srcPath, dstPath, key, fileSize,
+                                canVerify=key not in dstFiles or dstFiles[key] != fileSize,
+                            )
+                        else:
+                            if self.job['method'] == 2:
+                                self.copyHook(srcPath, dstPath, key, fileSize, status=2, copyType=2)
+                            self.checkpointSourceFile(srcPath, dstPath, key)
+                finally:
+                    if previousSnapshot is not None:
+                        previousSnapshot.pop(relativePath, None)
+            else:
+                childTargets = [
+                    (dstRootPath, dstPath + key, dstFiles is not None and key in dstFiles)
+                    for dstRootPath, dstPath, dstFiles, _ in activeTargets
+                ]
+                subdirs.append((key, childTargets))
+        del srcFiles, activeTargets
+        for key, childTargets in subdirs:
+            if self.breakFlag:
+                return
+            self._syncMultiTarget(srcPath + key, childTargets, spec, srcRootPath)
 
     def syncWithHave(self, srcPath, dstPath, spec, srcRootPath, dstRootPath, firstDst, lastDst=True):
         """

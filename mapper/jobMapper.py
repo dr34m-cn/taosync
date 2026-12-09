@@ -9,6 +9,7 @@ import time
 from common import sqlBase
 from common.fileRetryReason import FileRetryError, storedReason
 from common.LNG import G
+from common.snapshotEntry import SnapshotEntry
 
 SOURCE_SNAPSHOT_FIELDS = (
     'alistId', 'srcPath', 'dstPath', 'method', 'exclude', 'minFileSize', 'maxFileSize'
@@ -214,15 +215,13 @@ def getSourceSnapshot(conn, jobId):
         'entryCount': 0,
         'fullScanTime': None,
     }
-    entryRows = conn.execute(
+    cursor = conn.execute(
         "select path, isDir, size, fingerprint from job_source_snapshot "
-        "where jobId=? order by path", (jobId,)).fetchall()
-    entries = []
-    for path, isDir, size, fingerprint in entryRows:
-        entry = {'path': path, 'isDir': isDir, 'size': size}
-        if fingerprint is not None:
-            entry['fingerprint'] = fingerprint
-        entries.append(entry)
+        "where jobId=? order by path", (jobId,))
+    entries = [
+        SnapshotEntry(path, int(isDir), size, fingerprint)
+        for path, isDir, size, fingerprint in cursor
+    ]
     conn.commit()
     return {'meta': meta, 'entries': entries}
 
@@ -425,6 +424,35 @@ def getJobTaskCountByAll(taskId):
     return sqlBase.fetch_first_val("select count(id) from job_task_item where taskId=?", (taskId,))
 
 
+def getJobTaskStatusCounts(taskId):
+    """Aggregate all status counts in one covering-index query instead of six table scans."""
+    counts = {
+        'waitNum': 0,
+        'runningNum': 0,
+        'successNum': 0,
+        'failNum': 0,
+        'otherNum': 0,
+        'allNum': 0,
+    }
+    for status, total in sqlBase.fetchall(
+        "select status, count(*) from job_task_item where taskId=? group by status",
+        (taskId,),
+    ):
+        total = int(total or 0)
+        counts['allNum'] += total
+        if status == 0:
+            counts['waitNum'] += total
+        elif status == 1:
+            counts['runningNum'] += total
+        elif status == 2:
+            counts['successNum'] += total
+        elif status == 7:
+            counts['failNum'] += total
+        else:
+            counts['otherNum'] += total
+    return counts
+
+
 def getJobTaskById(taskId):
     rst = sqlBase.fetchall_to_table("select * from job_task where id=?", (taskId,))
     if rst:
@@ -543,18 +571,6 @@ def getFlushedTaskItemsByStatus(taskId, status, offset=None, limit=None):
         sql += " limit ? offset ?"
         params.extend([int(limit), max(0, int(offset or 0))])
     return sqlBase.fetchall_to_table(sql, tuple(params))
-
-
-def countFlushedTaskItemsByStatus(taskId, status):
-    if status == -1:
-        return sqlBase.fetch_first_val(
-            "select count(id) from job_task_item where taskId=? and status in (3, 4, 5, 6, 8, 9)",
-            (taskId,),
-        )
-    return sqlBase.fetch_first_val(
-        "select count(id) from job_task_item where taskId=? and status=?",
-        (taskId, status),
-    )
 
 
 @sqlBase.connect_sql

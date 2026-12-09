@@ -1,5 +1,6 @@
 import asyncio
 import configparser
+import gc
 import hashlib
 import io
 import json
@@ -333,6 +334,7 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
         except tk.TclError:
             self.skipTest('Tk display is unavailable in headless environment')
         root.withdraw()
+        var = sw = fired = None
         try:
             var = tk.BooleanVar(value=False)
             fired = []
@@ -363,7 +365,11 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
             self.assertEqual(sw.cget('bg'), windowsDesktopApp.DARK_THEME['surface'])
             sw.destroy()
         finally:
+            sw = var = fired = None
+            gc.collect()
             root.destroy()
+            root = None
+            gc.collect()
 
     def test_window_title_version_arch_badge_and_config_top_action_bar(self):
         import tkinter as tk
@@ -429,10 +435,15 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
         finally:
             if app is not None:
                 root_logger.removeHandler(app.log_handler)
+            app = None
+            btn = None
+            gc.collect()
             try:
                 root.destroy()
             except Exception:
                 pass
+            root = None
+            gc.collect()
 
     def test_backend_runner_reports_db_ready_accurately_on_error(self):
         # Failure during onStart.init -> db_ready must be False.
@@ -616,10 +627,14 @@ class WindowsDesktopHelpersTest(unittest.TestCase):
         finally:
             if app is not None:
                 root_logger.removeHandler(app.log_handler)
+            app = None
+            gc.collect()
             try:
                 root.destroy()
             except Exception:
                 pass
+            root = None
+            gc.collect()
 
 
 class WindowsDesktopUpdateAndBuildTest(unittest.TestCase):

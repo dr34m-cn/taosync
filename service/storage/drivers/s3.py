@@ -376,6 +376,12 @@ class S3Driver(StorageDriver):
             except Exception:
                 pass
 
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
     def _address(self, key):
         bucket = _uri(self.bucket, "")
         if self.path_style:

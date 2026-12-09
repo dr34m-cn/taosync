@@ -161,14 +161,7 @@ def getTaskList(req):
 
 
 def getCuTaskNum(taskId):
-    return {
-        'waitNum': jobMapper.getJobTaskCountByStatus(taskId, 0),
-        'runningNum': jobMapper.getJobTaskCountByStatus(taskId, 1),
-        'successNum': jobMapper.getJobTaskCountByStatus(taskId, 2),
-        'failNum': jobMapper.getJobTaskCountByStatus(taskId, 7),
-        'otherNum': jobMapper.getJobTaskCountByOther(taskId),
-        'allNum': jobMapper.getJobTaskCountByAll(taskId)
-    }
+    return jobMapper.getJobTaskStatusCounts(taskId)
 
 
 def removeTask(taskId):

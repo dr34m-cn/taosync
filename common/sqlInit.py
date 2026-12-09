@@ -379,6 +379,8 @@ def init_sql(conn):
     for table, indexSql in (
             ('job_task_item', "create index if not exists idx_job_task_item_task "
                               "on job_task_item(taskId)"),
+            ('job_task_item', "create index if not exists idx_job_task_item_task_status "
+                              "on job_task_item(taskId, status)"),
             ('job_task', "create index if not exists idx_job_task_job "
                          "on job_task(jobId, createTime)"),
     ):
