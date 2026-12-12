@@ -510,6 +510,7 @@ class JobTaskMemoryAndPaginationTest(unittest.TestCase):
         retry.waiting = deque()
         retry.doing = {}
         retry.finish = []
+        retry.pendingSize = 0
         retry.pending = deque([
             {'id': idx, 'srcPath': '/src/', 'dstPath': '/dst/', 'fileName': f'r{idx}.bin',
              'fileSize': 10, 'type': 0, 'createTime': 1000 + idx}
@@ -528,8 +529,139 @@ class JobTaskMemoryAndPaginationTest(unittest.TestCase):
 
         retry._releaseRunMemory()
         self.assertEqual(len(retry.pending), 0)
+        self.assertEqual(retry.pendingSize, 0)
         self.assertEqual(len(retry.moved), 0)
         self.assertIsNone(retry.item)
+
+    def test_file_retry_current_uses_incremental_pending_size(self):
+        class NoIterDeque(deque):
+            def __iter__(self):
+                raise AssertionError('pending queue must not be scanned for progress')
+
+        retry = fileRetry.FileRetryTask.__new__(fileRetry.FileRetryTask)
+        retry.__dict__.update(_bare_task().__dict__)
+        retry.pending = deque()
+        retry.pendingSize = 0
+        retry.enqueue([
+            {'id': 1, 'type': 0, 'fileSize': 12},
+            {'id': 2, 'type': 1, 'fileSize': 99},
+            {'id': 3, 'type': 2, 'fileSize': 8},
+        ])
+        self.assertEqual(retry.pendingSize, 20)
+        retry.pending = NoIterDeque(retry.pending)
+
+        with mock.patch.object(fileRetry.FileRetryTask, '_pendingItemSize',
+                               side_effect=AssertionError('progress recalculated pending size')):
+            current = retry.getCurrent()
+
+        self.assertEqual(current['num']['wait'], 3)
+        self.assertEqual(current['size']['wait'], 20)
+
+    def test_file_retry_releases_persisted_item_records_into_summary(self):
+        retry = fileRetry.FileRetryTask.__new__(fileRetry.FileRetryTask)
+        retry.__dict__.update(_bare_task().__dict__)
+        retry.itemStart = 0
+        retry.finish = [
+            {'status': 2, 'fileSize': 10, 'type': 0, 'isPath': 0, 'rapidUpload': True},
+            {'status': 7, 'fileSize': 20, 'type': 0, 'isPath': 0, 'rapidUpload': False},
+        ]
+
+        retry._releasePersistedItemRecords(list(retry.finish))
+
+        self.assertEqual(retry.finish, [])
+        self.assertEqual(retry._buildTaskSummary(), {
+            'successNum': 1, 'failNum': 1, 'otherNum': 0,
+            'sumSize': 10, 'statsFiles': 1, 'statsBytes': 10,
+        })
+        self.assertEqual(retry._flushed['rapidUploadBytes'], 10)
+        self.assertFalse(retry._allOperationsSuccessful())
+
+    def test_copy_thread_start_failure_releases_all_reserved_permits(self):
+        task = _bare_task(scanFinish=True)
+
+        class Limiter:
+            def __init__(self):
+                self.releases = 0
+
+            def release(self):
+                self.releases += 1
+
+        items = []
+        limiters = []
+        for index in range(2):
+            item = jobClient.CopyItem('/src/', '/dst/', f'f{index}.bin', 10, 0, task)
+            item.doingKey = index + 1
+            item.copyLimiter = Limiter()
+            task.doing[item.doingKey] = item
+            items.append(item)
+            limiters.append(item.copyLimiter)
+        task._submitReady = mock.Mock(return_value=items)
+
+        with mock.patch.object(jobClient.CopyItem, 'doByThread',
+                               side_effect=RuntimeError('thread start failed')) as start_worker, \
+                mock.patch.object(jobClient, 'taskTimeoutSeconds', return_value=0), \
+                mock.patch.object(task, '_waitWake'):
+            task.runTransfers()
+
+        self.assertEqual(task.doing, {})
+        self.assertTrue(task.breakFlag)
+        self.assertEqual([row['status'] for row in task.finish], [7, 7])
+        self.assertEqual([limiter.releases for limiter in limiters], [1, 1])
+        self.assertEqual(start_worker.call_count, 1)
+
+    def test_taosync_directory_details_are_reused_without_normalization_copy(self):
+        raw_details = {
+            'file.bin': {
+                'isDir': 0, 'size': 12, 'fingerprint': 'local:version',
+                'contentHashes': {'sha1': 'a' * 40},
+                'modified_at': 123,
+            },
+            'folder/': {'isDir': 1, 'size': None, 'fingerprint': None},
+        }
+        client = object.__new__(engineService.TaoSyncClient)
+        client.fileListDetailApi = lambda *_args: raw_details
+        task = _bare_task()
+        task.alistClient = client
+
+        entries, details = task.readDirectory('/src/', entryView=True)
+
+        self.assertIs(details, raw_details)
+        self.assertIsInstance(entries, jobClient._DirectoryEntryView)
+        self.assertEqual(entries, {'file.bin': 12, 'folder/': {}})
+        self.assertEqual(entries.keys() - {'folder/'}, {'file.bin'})
+        self.assertEqual(list(entries.items()), [('file.bin', 12), ('folder/', {})])
+        source_entries, source_details = task.readDirectory('/src/')
+        self.assertIs(type(source_entries), dict)
+        self.assertIs(source_details, raw_details)
+        self.assertEqual(source_entries, dict(entries.items()))
+        self.assertEqual(details, {
+            'file.bin': {
+                'isDir': 0, 'size': 12, 'fingerprint': 'local:version',
+                'contentHashes': {'sha1': 'a' * 40}, 'modified_at': 123,
+            },
+            'folder/': {'isDir': 1, 'size': None, 'fingerprint': None},
+        })
+
+    def test_taosync_source_listing_compacts_details_after_snapshotting(self):
+        raw_details = {
+            'file.bin': {
+                'isDir': 0, 'size': 12, 'fingerprint': 'local:version',
+                'contentHashes': {'sha1': 'a' * 40},
+            },
+            'folder/': {'isDir': 1, 'size': None, 'fingerprint': None},
+        }
+        client = object.__new__(engineService.TaoSyncClient)
+        client.fileListDetailApi = lambda *_args: raw_details
+        task = _bare_task()
+        task.alistClient = client
+
+        entries = task.listDir('/src/', True, None, '/src/')
+
+        self.assertIsInstance(entries, jobClient._DirectoryEntryView)
+        self.assertEqual(list(entries.items()), [('file.bin', 12), ('folder/', {})])
+        self.assertEqual(raw_details, {'file.bin': 12, 'folder/': None})
+        self.assertEqual(task.sourceSnapshot['file.bin'].get('fingerprint'), 'local:version')
+        self.assertEqual(task.sourceSnapshot['file.bin'].get('contentHashes'), {'sha1': 'a' * 40})
 
 
 class AlistClientSessionPoolingTest(unittest.TestCase):

@@ -10,6 +10,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict, defaultdict, deque
+from collections.abc import Mapping
 
 from apscheduler.executors.pool import ThreadPoolExecutor as SchedulerThreadPool
 from apscheduler.jobstores.base import JobLookupError
@@ -43,6 +44,29 @@ MAX_TASK_INFO_FAILURES = 5
 ABORT_DRAIN_SECONDS = 60
 _OTHER_STATUSES = frozenset((3, 4, 5, 6, 8, 9))
 _STATUS_TO_BUCKET = {0: 'wait', 1: 'running', 2: 'success', 7: 'fail', -1: 'other'}
+
+
+class _DirectoryEntryView(Mapping):
+    """Expose the legacy name-to-size listing over detailed metadata."""
+
+    __slots__ = ('details',)
+
+    def __init__(self, details):
+        self.details = details
+
+    def __getitem__(self, name):
+        detail = self.details[name]
+        if detail is None:
+            return {}
+        if not isinstance(detail, dict):
+            return detail
+        return {} if detail['isDir'] else detail['size']
+
+    def __iter__(self):
+        return iter(self.details)
+
+    def __len__(self):
+        return len(self.details)
 
 
 def _statusBucket(status):
@@ -795,8 +819,13 @@ class JobTask:
             started = self._submitReady()
             if started is None:
                 break
-            for copyItem in started:
-                copyItem.doByThread()
+            for index, copyItem in enumerate(started):
+                try:
+                    copyItem.doByThread()
+                except Exception as exc:
+                    logging.getLogger().exception(exc)
+                    self._failUnstartedCopies(started[index:], exc)
+                    break
             moreFlush = False
             if time.monotonic() >= nextFlushRetryAt:
                 try:
@@ -810,6 +839,25 @@ class JobTask:
                 self._waitWake(0.5)
         if self.breakFlag:
             self._drainAfterBreak()
+
+    def _failUnstartedCopies(self, copyItems, error):
+        """Record items whose worker could not start and return their permits."""
+        errMsg = failure_reason(error)
+        limiters = []
+        with self._stateLock():
+            for copyItem in copyItems:
+                if copyItem.doingKey not in self.doing:
+                    continue
+                self.doing.pop(copyItem.doingKey)
+                limiter = copyItem.copyLimiter
+                copyItem.copyLimiter = None
+                if limiter is not None:
+                    limiters.append(limiter)
+                self.finish.append(copyItem.toRecord(status=7, errMsg=errMsg))
+            self.breakFlag = True
+        for limiter in limiters:
+            limiter.release()
+        self._wake()
 
     def taskSubmit(self):
         """
@@ -1524,7 +1572,8 @@ class JobTask:
             errMsg = failure_reason(e)
         self.delHook(path, fileName, None if isPath else size, status, errMsg, isPath, createTime)
 
-    def listDir(self, path, firstDst, spec, rootPath, isSrc=True, recordError=True, detailsOut=None, *, fresh=False):
+    def listDir(self, path, firstDst, spec, rootPath, isSrc=True, recordError=True, detailsOut=None,
+                *, returnDetails=False, fresh=False):
         """
         列出目录
         self.job['useCacheT']: 扫描目标目录时，是否使用缓存，0-不使用，1-使用
@@ -1551,13 +1600,19 @@ class JobTask:
         token = scanning_child.set(path != rootPath and self.job['method'] != 1)
         try:
             entries, details = self.readDirectory(
-                path, useCache, scanInterval, spec, rootPath
+                path, useCache, scanInterval, spec, rootPath,
+                entryView=(isinstance(self.alistClient, engineService.TaoSyncClient)
+                           and ((isSrc and firstDst) or (returnDetails and not isSrc))),
             )
-            if detailsOut is not None:
+            if detailsOut is not None and not returnDetails:
                 detailsOut.update(details)
             if isSrc and firstDst:
                 self.recordSourceEntries(path, rootPath, entries, details)
-            return entries
+                if (not returnDetails
+                        and isinstance(self.alistClient, engineService.TaoSyncClient)):
+                    for name, detail in details.items():
+                        details[name] = None if detail['isDir'] else detail['size']
+            return (entries, details) if returnDetails else entries
         except Exception as e:
             if isSrc and firstDst:
                 self.sourceScanAttempted = True
@@ -1577,10 +1632,18 @@ class JobTask:
             scanning_child.reset(token)
             source_listing.reset(sourceToken)
 
-    def readDirectory(self, path, useCache=0, scanInterval=0, spec=None, rootPath=None):
+    def readDirectory(self, path, useCache=0, scanInterval=0, spec=None, rootPath=None, *, entryView=False):
         detailApi = getattr(self.alistClient, 'fileListDetailApi', None)
         if callable(detailApi):
             rawDetails = detailApi(path, useCache, scanInterval, spec, rootPath)
+            if isinstance(self.alistClient, engineService.TaoSyncClient) and isinstance(rawDetails, dict):
+                # Target comparisons need both maps concurrently, so expose sizes
+                # through the detail map. Source details can be released after snapshotting.
+                entries = (_DirectoryEntryView(rawDetails) if entryView else {
+                    name: {} if detail['isDir'] else detail['size']
+                    for name, detail in rawDetails.items()
+                })
+                return entries, rawDetails
             details = {}
             entries = {}
             for name, rawDetail in rawDetails.items():
@@ -1694,10 +1757,14 @@ class JobTask:
             isTargetRoot = dstPath == dstRootPath
             targetDetails = {}
             try:
-                dstFiles = self.listDir(
+                targetListing = self.listDir(
                     dstPath, index == 0, spec, dstRootPath, False,
-                    recordError=not isTargetRoot, detailsOut=targetDetails,
+                    recordError=not isTargetRoot, detailsOut=targetDetails, returnDetails=True,
                 )
+                if isinstance(targetListing, tuple) and len(targetListing) == 2:
+                    dstFiles, targetDetails = targetListing
+                else:
+                    dstFiles = targetListing
             except Exception as e:
                 if not isTargetRoot:
                     continue
@@ -1711,10 +1778,15 @@ class JobTask:
                         and dstFiles.keys() - srcFiles.keys()):
                     try:
                         targetDetails.clear()
-                        dstFiles = self.listDir(
+                        targetListing = self.listDir(
                             dstPath, index == 0, spec, dstRootPath, False,
-                            recordError=not isTargetRoot, detailsOut=targetDetails, fresh=True,
+                            recordError=not isTargetRoot, detailsOut=targetDetails,
+                            returnDetails=True, fresh=True,
                         )
+                        if isinstance(targetListing, tuple) and len(targetListing) == 2:
+                            dstFiles, targetDetails = targetListing
+                        else:
+                            dstFiles = targetListing
                     except Exception as e:
                         if not isTargetRoot:
                             continue
@@ -1811,8 +1883,14 @@ class JobTask:
         isTargetRoot = dstPath == dstRootPath
         targetDetails = {}
         try:
-            dstFiles = self.listDir(dstPath, firstDst, spec, dstRootPath, False, recordError=not isTargetRoot,
-                                    detailsOut=targetDetails)
+            targetListing = self.listDir(
+                dstPath, firstDst, spec, dstRootPath, False, recordError=not isTargetRoot,
+                detailsOut=targetDetails, returnDetails=True,
+            )
+            if isinstance(targetListing, tuple) and len(targetListing) == 2:
+                dstFiles, targetDetails = targetListing
+            else:
+                dstFiles = targetListing
         except Exception as e:
             if not isTargetRoot:
                 return
@@ -1824,8 +1902,15 @@ class JobTask:
                     and dstFiles.keys() - srcFiles.keys()):
                 try:
                     targetDetails.clear()
-                    dstFiles = self.listDir(dstPath, firstDst, spec, dstRootPath, False,
-                                            recordError=not isTargetRoot, detailsOut=targetDetails, fresh=True)
+                    targetListing = self.listDir(
+                        dstPath, firstDst, spec, dstRootPath, False,
+                        recordError=not isTargetRoot, detailsOut=targetDetails,
+                        returnDetails=True, fresh=True,
+                    )
+                    if isinstance(targetListing, tuple) and len(targetListing) == 2:
+                        dstFiles, targetDetails = targetListing
+                    else:
+                        dstFiles = targetListing
                 except Exception as e:
                     if not isTargetRoot:
                         return

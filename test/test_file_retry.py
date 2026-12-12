@@ -91,6 +91,40 @@ class FileRetrySafetyTest(EngineTestBase):
             self.assertEqual(client.fileDetail('/S/', 'one')['size'], 1)
             request.assert_called_once_with('/api/fs/get', data={'path': '/S/one'})
 
+    def test_bulk_retry_compacts_each_persisted_result(self):
+        job = self._job()
+        source_task = jobMapper.addJobTask({'jobId': job, 'runTime': 1})
+        jobMapper.updateJobTaskStatus(source_task, 3)
+        names = [f'file-{index:02d}.bin' for index in range(20)]
+        jobMapper.addJobTaskItemMany([
+            dict(taskId=source_task, srcPath='/S/', dstPath='/D/', fileName=name,
+                 fileSize=1, isPath=0, type=0, alistTaskId=None, status=7,
+                 errMsg='original')
+            for name in names
+        ])
+        for name in names:
+            write(self.src, name, b'x')
+
+        observed = []
+        original_compact = jobService.FileRetryTask._releasePersistedItemRecords
+
+        def track_compaction(worker, records):
+            original_compact(worker, records)
+            observed.append((len(worker.finish), len(worker.pending)))
+
+        with mock.patch.object(jobService.FileRetryTask, '_releasePersistedItemRecords',
+                               new=track_compaction):
+            run = jobService.retryFiles(source_task)
+            self.assertEqual(run['count'], len(names))
+            self._wait(jobService.getJobClientById(job))
+
+        retry_rows = jobMapper.getJobTaskItemList({'taskId': run['id']})
+        self.assertEqual(len(retry_rows), len(names))
+        self.assertTrue(all(row['status'] == 2 for row in retry_rows))
+        self.assertEqual(len(observed), len(names))
+        self.assertTrue(all(finish_count == 0 for finish_count, _ in observed))
+        self.assertEqual(jobMapper.getJobTaskById(run['id'])['status'], 2)
+
     def test_append_single_then_bulk_to_same_run_and_keep_individual_results(self):
         job = self._job()
         task, one = self.failed_item(job, 0)

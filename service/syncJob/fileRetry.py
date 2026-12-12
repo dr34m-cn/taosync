@@ -24,12 +24,20 @@ class FileRetryTask(JobTask):
         self.job = dict(self.job, scanIntervalT=0)
         self.admissionLock = admissionLock
         self.pending = deque()
+        self.pendingSize = 0
         self.item = None
+        self.processedItems = 0
         self.moved = set()
 
     def enqueue(self, items):
         with self.stateLock:
-            self.pending.extend(items)
+            for item in items:
+                self.pending.append(item)
+                self.pendingSize += self._pendingItemSize(item)
+
+    @staticmethod
+    def _pendingItemSize(item):
+        return 0 if item['type'] == 1 else (item['fileSize'] or 0)
 
     def start(self):
         self.submitThread.start()
@@ -38,9 +46,8 @@ class FileRetryTask(JobTask):
         with self.stateLock:
             state = super().getCurrent()
             pendingCount = len(self.pending)
-            pendingSize = sum((item['fileSize'] or 0) for item in self.pending if item['type'] != 1)
             state['num']['wait'] += pendingCount
-            state['size']['wait'] += pendingSize
+            state['size']['wait'] += self.pendingSize
         state.update(fileRetry=True, scanFinish=True)
         return state
 
@@ -79,6 +86,7 @@ class FileRetryTask(JobTask):
                         return
                     with self.stateLock:
                         self.item = self.pending.popleft()
+                        self.pendingSize -= self._pendingItemSize(self.item)
                         self.itemStart = len(self.finish)
                 self.runItem()
         except Exception as exc:
@@ -97,6 +105,7 @@ class FileRetryTask(JobTask):
     def _releaseRunMemory(self):
         with self.stateLock:
             self.pending.clear()
+            self.pendingSize = 0
             self.item = None
         self.moved.clear()
         super()._releaseRunMemory()
@@ -125,11 +134,26 @@ class FileRetryTask(JobTask):
         if status == 2 and self.item['type'] == 2:
             self.moved.add(self.moveKey())
         jobMapper.saveFileRetryResult(self.taskId, self.item['id'], status, error)
+        self._releasePersistedItemRecords(records)
         # Preserve a task-level reason for a wholly failed run.
-        if self.itemStart == 0:
+        if self.processedItems == 0:
             self.fatalError = self.itemError
         elif self.itemError is None:
             self.fatalError = None
+        self.processedItems += 1
+
+    def _releasePersistedItemRecords(self, records):
+        if not records:
+            return
+        with self.stateLock:
+            start = self.itemStart
+            end = start + len(records)
+            if end != len(self.finish):
+                return
+            state = self._flushedState()
+            for record in records:
+                self._accumulateRecord(state, record)
+            del self.finish[start:end]
 
     def moveKey(self):
         return self.item['taskId'], self.item['srcPath'], self.item['fileName']
