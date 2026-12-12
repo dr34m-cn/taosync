@@ -479,6 +479,65 @@ engine:
   testS3Connection: 测试连接
   s3ConnectionTested: 连接已测试
   s3TestSuccess: 对象存储连接测试成功
+  webdavProvider: 服务商预设
+  webdavUrl: WebDAV 地址
+  webdavUrlPlaceholder: 请输入以 http:// 或 https:// 开头的 WebDAV 地址
+  webdavUrlRule: 请输入以 http:// 或 https:// 开头的有效 WebDAV 地址（不含账号密码或查询参数）
+  webdavPasswordReenterRule: WebDAV 地址、用户名或 TLS 校验策略已变更，请重新输入密码
+  webdavRootPlaceholder: 远端根目录，留空表示 WebDAV 根路径
+  webdavUsernamePlaceholder: 留空表示匿名访问
+  webdavPasswordPlaceholder: 请输入密码或应用专用密码（匿名可留空）
+  webdavVerifyTls: 校验 TLS 证书
+  webdavVerifyTlsHint: 默认开启以验证 HTTPS 证书有效性；连接局域网或 NAS 的自签名 HTTPS 证书时可关闭此项。
+  testWebDavConnection: 测试连接
+  webdavConnectionTested: 连接已测试
+  webdavTestSuccess: WebDAV 连接测试成功
+  webdavGuideTitle: "{provider}接入说明"
+  webdavGuideUrl: 服务地址
+  webdavGuideCredentials: 账号与密码
+  webdavGuideTips: 使用提示
+  webdavProviders:
+    other: 通用 / 自建 WebDAV
+    jianguoyun: 坚果云
+    nextcloud: Nextcloud
+    owncloud: ownCloud
+    synology: 群晖 Synology
+    alist: AList / OpenList
+    koofr: Koofr
+    infinicloud: InfiniCLOUD (TeraCLOUD)
+  webdavGuides:
+    other:
+      url: "填写标准 RFC 4918 WebDAV 服务地址（支持 http:// 与 https:// 及自定义路径），例如 https://dav.example.com/dav/ 或 http://192.168.1.10:8080/webdav/（适用于 Apache、Nginx、Caddy、rclone、dufs、飞牛、绿联、极空间等）。"
+      credentials: "支持 HTTP Basic 与 Digest 认证；若服务端允许匿名访问，用户名和密码均可留空。"
+      tips: "填写完地址和凭据后可先点击「测试连接」，并通过根目录右侧按钮在线浏览或新建同步子目录；使用局域网自签名 HTTPS 证书时可关闭「校验 TLS 证书」。"
+    jianguoyun:
+      url: "固定使用坚果云官方地址 https://dav.jianguoyun.com/dav/（已自动预设）。"
+      credentials: "用户名填写坚果云登录邮箱；密码必须使用应用专用密码：登录坚果云网页版 →「账户信息 → 安全选项 → 第三方应用管理 → 添加应用」生成，切勿填写账号登录密码。"
+      tips: "坚果云不支持直接在 /dav/ 根目录上传文件，请通过根目录选择器进入或新建子文件夹（如 /TaoSync）作为根目录；同时建议将并行复制数设为 2–3 以避免触发频率限制。"
+    nextcloud:
+      url: "登录 Nextcloud 网页端，在「文件」页面左下角点击「文件设置」复制 WebDAV 地址，通常格式为 https://<域名>/remote.php/dav/files/<用户名>/。"
+      credentials: "建议使用应用密码：进入「个人设置 → 安全 → 设备与会话」创建新的应用密码；若开启两步验证（2FA），则必须使用应用密码。"
+      tips: "可将根目录设为已有或新建的专用同步文件夹；如为内网自签名 HTTPS 部署，请关闭「校验 TLS 证书」。"
+    owncloud:
+      url: "登录 ownCloud 网页端，在左下角「设置」中复制 WebDAV 地址，通常为 https://<域名>/remote.php/dav/files/<用户名>/ 或 https://<域名>/remote.php/webdav/。"
+      credentials: "填写 ownCloud 用户名与密码（若启用了两步验证或应用令牌，请使用生成的应用密码）。"
+      tips: "连接测试通过后可直接点击根目录右侧按钮浏览并选择目标文件夹。"
+    synology:
+      url: "在群晖 DSM「套件中心」安装并启用「WebDAV Server」，填写 http://<NAS IP>:5005 或 https://<NAS IP>:5006（若修改了端口或反代路径请按实际地址填写）。"
+      credentials: "填写拥有对应共享文件夹读写权限的 DSM 用户名与密码，并确认在「控制面板 → 应用程序权限」中已授予该用户 WebDAV Server 使用权限。"
+      tips: "使用局域网 IP + HTTPS（5006 端口）自签名证书时，请关闭「校验 TLS 证书」；点击根目录浏览按钮即可直接选择共享文件夹。"
+    alist:
+      url: "填写 AList / OpenList 的 WebDAV 端点地址，通常在基础地址后追加 /dav/，例如 http://127.0.0.1:5244/dav/ 或 https://alist.example.com/dav/。"
+      credentials: "填写 AList / OpenList 账号与密码，并确保在后台「用户」设置中勾选了 WebDAV 读取与管理权限。"
+      tips: "若挂载的网盘开启了 302 重定向下载，内置 WebDAV 驱动会自动安全跟随重定向并剥离认证头；可通过根目录选择器定位到具体挂载目录。"
+    koofr:
+      url: "固定使用 Koofr 官方 WebDAV 地址 https://app.koofr.net/dav/Koofr（已自动预设）。"
+      credentials: "用户名填写 Koofr 注册邮箱；密码必须在网页端「Preferences → Password → App passwords」生成应用专用密码，不可直接使用登录密码。"
+      tips: "配置完成后点击「测试连接」验证连通性，并可在根目录中选择或新建同步子目录。"
+    infinicloud:
+      url: "登录 InfiniCLOUD（原 TeraCLOUD）My Page，勾选开启「Apps Connection」，复制页面显示的 WebDAV 地址，通常格式为 https://<节点>.teracloud.jp/dav/。"
+      credentials: "用户名填写 User ID，密码填写「Apps Connection」区域生成的 Apps Password（应用密码）。"
+      tips: "跨境访问延迟较高时可适当调大连接超时时间（如 60–120 秒）。"
   s3ProviderRule: 请选择对象存储服务商
   s3EndpointRule: 请输入以 http:// 或 https:// 开头的有效接入点域名或 IP（不含路径和参数，请勿填入密钥或存储桶名）
   s3RegionRule: 请输入有效的区域（Region）
@@ -610,6 +669,7 @@ engine:
     smb: SMB
     ftp: FTP
     sftp: SFTP（SSH）
+    webdav: WebDAV
     aliyun: 阿里云盘
     s3: 对象存储（S3）
   driveTypes:

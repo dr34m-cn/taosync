@@ -707,7 +707,7 @@ export function createDemoEngine({
           ]);
         }
         if ("types" in mergedParams) {
-          return ok(["local", "smb", "ftp", "sftp", "aliyun", "s3", "crypt"]);
+          return ok(["local", "smb", "ftp", "sftp", "webdav", "aliyun", "s3", "crypt"]);
         }
         const engineId = Number(mergedParams.engineId);
         return ok(clone(state.mounts.filter((m) => m.engineId === engineId)));
@@ -765,7 +765,33 @@ export function createDemoEngine({
             endpoint,
           });
         }
+        if (action === "webdavTest") {
+          const cfg = body.config && typeof body.config === "object" ? body.config : {};
+          const matchedMount = body.mountId != null ? state.mounts.find((m) => m.id === Number(body.mountId)) : null;
+          const rawRoot = String(cfg.root_path ?? "").trim();
+          const rootPath = rawRoot
+            ? normalizeNoTrailingSlash(rawRoot)
+            : normalizeNoTrailingSlash(matchedMount?.config?.root_path || "/");
+          const url =
+            String(cfg.url ?? "").trim().replace(/\/+$/, "") ||
+            matchedMount?.config?.url ||
+            "https://cloud.demo.taosync.local/remote.php/dav/files/demo";
+          return ok({
+            rootPath,
+            url,
+          });
+        }
         if (action === "remoteBrowse" || action === "sftpBrowse") {
+          if (body.driverType === "webdav") {
+            return ok({
+              path: body.path || "/",
+              directories: [
+                { name: "TaoSync", path: "/TaoSync" },
+                { name: "Documents", path: "/Documents" },
+                { name: "Notes", path: "/Notes" },
+              ],
+            });
+          }
           return ok({
             path: body.path || "/",
             directories: [

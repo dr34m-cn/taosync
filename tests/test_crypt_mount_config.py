@@ -195,7 +195,7 @@ class CryptMountConfigTests(unittest.TestCase):
 
     def test_configuration_browsers_cannot_receive_crypt_keys(self):
         mount = self.crypt()
-        for browse in (storage.testSftp, storage.browseSftp, storage.testS3, storage.discoverSmbShares, storage.browseAliyun):
+        for browse in (storage.testSftp, storage.browseSftp, storage.testS3, storage.testWebDav, storage.discoverSmbShares, storage.browseAliyun):
             for request in ({"mountId": mount}, {"config": {"encryption_key": self.passphrase}}):
                 with self.subTest(browse=browse.__name__), patch.object(storage, "createDriver") as create, \
                         patch.object(storage.discoveryService, "list_smb_shares") as discover:
@@ -210,6 +210,7 @@ class CryptMountConfigTests(unittest.TestCase):
             "smb": ({"server": "fixture", "share": "volume"}, {"share": "other"}),
             "sftp": ({"host": "fixture"}, {"username": "other"}),
             "ftp": ({"host": "fixture"}, {"port": 2100}),
+            "webdav": ({"url": "https://dav.example.test/dav"}, {"url": "https://other.example.test/dav"}),
         }
         for kind, (settings, delta) in fixtures.items():
             with self.subTest(driver=kind):
@@ -219,7 +220,8 @@ class CryptMountConfigTests(unittest.TestCase):
                 client.getDriver.return_value.list.return_value = []
                 with patch.object(engineService, "getClientById", return_value=client):
                     self.crypt(kind + "-vault", target_mount_id=base, target_path="/")
-                for move in (delta, {"root_path": "/other"}, {"host": "other"}):
+                moves = (delta, {"root_path": "/other"}) if kind == "webdav" else (delta, {"root_path": "/other"}, {"host": "other"})
+                for move in moves:
                     with self.assertRaisesRegex(ValueError, "referenced"):
                         storage.updateMount({"id": base, "config": {**move, "password": "other"}})
                 storage.updateMount({"id": base, "config": {"password": "replaced"}})

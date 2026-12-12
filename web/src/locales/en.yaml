@@ -479,6 +479,65 @@ engine:
   testS3Connection: Test Connection
   s3ConnectionTested: Connection tested
   s3TestSuccess: Object storage connection test succeeded
+  webdavProvider: Provider Preset
+  webdavUrl: WebDAV URL
+  webdavUrlPlaceholder: Enter a WebDAV URL starting with http:// or https://
+  webdavUrlRule: Enter a valid http:// or https:// WebDAV URL without embedded credentials or query parameters
+  webdavPasswordReenterRule: Re-enter the password after changing the WebDAV URL, username, or TLS verification setting
+  webdavRootPlaceholder: Remote root path; leave blank for the WebDAV base root
+  webdavUsernamePlaceholder: Leave blank for anonymous access
+  webdavPasswordPlaceholder: Enter password or app password (optional if anonymous)
+  webdavVerifyTls: Verify TLS Certificate
+  webdavVerifyTlsHint: Enabled by default to verify HTTPS certificates. Disable if connecting to a LAN or NAS server with a self-signed certificate.
+  testWebDavConnection: Test Connection
+  webdavConnectionTested: Connection tested
+  webdavTestSuccess: WebDAV connection test succeeded
+  webdavGuideTitle: "{provider} setup guide"
+  webdavGuideUrl: Server URL
+  webdavGuideCredentials: Credentials
+  webdavGuideTips: Tips
+  webdavProviders:
+    other: Generic / Self-Hosted WebDAV
+    jianguoyun: Jianguoyun (Nutstore)
+    nextcloud: Nextcloud
+    owncloud: ownCloud
+    synology: Synology NAS
+    alist: AList / OpenList
+    koofr: Koofr
+    infinicloud: InfiniCLOUD (TeraCLOUD)
+  webdavGuides:
+    other:
+      url: "Enter a standard RFC 4918 WebDAV URL (http:// or https://, including any base path), e.g. https://dav.example.com/dav/ or http://192.168.1.10:8080/webdav/ (works with Apache, Nginx, Caddy, rclone, dufs, fnOS, UGREEN, ZSpace, etc.)."
+      credentials: "Supports both HTTP Basic and Digest authentication. Leave username and password blank if the server allows anonymous access."
+      tips: "Click Test Connection to verify reachability, then use the folder picker beside Root Path to browse or create a subfolder. Disable Verify TLS Certificate for self-signed LAN HTTPS servers."
+    jianguoyun:
+      url: "Use the official Jianguoyun WebDAV endpoint https://dav.jianguoyun.com/dav/ (pre-filled automatically)."
+      credentials: "Use your Jianguoyun email as Username and an App Password as Password: in the Jianguoyun web console, go to Account Info → Security → Third-Party Applications to generate one (do not use your login password)."
+      tips: "Jianguoyun does not allow uploading files directly inside /dav/. Use the folder picker to select or create a subfolder (such as /TaoSync), and keep concurrency at 2–3 to avoid rate limits."
+    nextcloud:
+      url: "Open Nextcloud Files, click Files settings at the bottom-left, and copy the WebDAV URL—typically https://<domain>/remote.php/dav/files/<username>/."
+      credentials: "Using an App Password is recommended (Personal Settings → Security → Devices & sessions). An App Password is required if 2FA is enabled."
+      tips: "You can pick or create a dedicated subfolder as Root Path. If running on a LAN with a self-signed certificate, disable Verify TLS Certificate."
+    owncloud:
+      url: "Open ownCloud Files, click Settings at the bottom-left, and copy the WebDAV URL—typically https://<domain>/remote.php/dav/files/<username>/ or https://<domain>/remote.php/webdav/."
+      credentials: "Enter your ownCloud username and password (or an app password if 2FA/app tokens are enabled)."
+      tips: "After testing the connection, use the folder picker beside Root Path to browse and choose the target directory."
+    synology:
+      url: "Install and enable WebDAV Server from DSM Package Center, then enter http://<NAS IP>:5005 or https://<NAS IP>:5006 (adjust port or path if customized)."
+      credentials: "Enter a DSM username and password with read/write access to the target shared folders, and verify WebDAV Server permission under Control Panel → Application Privileges."
+      tips: "When connecting over HTTPS (port 5006) with a self-signed LAN certificate, turn off Verify TLS Certificate. Use the folder picker to select a shared folder directly."
+    alist:
+      url: "Append /dav/ to your AList or OpenList base address, e.g. http://127.0.0.1:5244/dav/ or https://alist.example.com/dav/."
+      credentials: "Enter your AList / OpenList username and password, and ensure WebDAV read and manage permissions are granted for that user."
+      tips: "If a mounted drive uses 302 download redirects, the built-in WebDAV driver follows them safely while stripping auth headers. Use the folder picker to pick a specific mounted directory."
+    koofr:
+      url: "Use Koofr's official WebDAV endpoint https://app.koofr.net/dav/Koofr (pre-filled automatically)."
+      credentials: "Use your Koofr account email as Username, and generate an App Password in Preferences → Password → App passwords (do not use your main account password)."
+      tips: "Click Test Connection to verify access, then browse or create your sync folder using the Root Path picker."
+    infinicloud:
+      url: "Sign in to InfiniCLOUD (TeraCLOUD) My Page, enable Apps Connection, and copy the displayed WebDAV URL, typically https://<server>.teracloud.jp/dav/."
+      credentials: "Enter your User ID as Username and the generated Apps Password from the Apps Connection section as Password."
+      tips: "If latency is high, increase Connection Timeout (for example to 60–120 seconds)."
   s3ProviderRule: Select an object storage provider
   s3EndpointRule: Enter a valid http:// or https:// endpoint domain or IP without path or query (do not paste a key or bucket name)
   s3RegionRule: Enter a valid region
@@ -610,6 +669,7 @@ engine:
     smb: SMB
     ftp: FTP
     sftp: SFTP (SSH)
+    webdav: WebDAV
     aliyun: Aliyun Drive
     s3: Object Storage (S3)
   driveTypes:

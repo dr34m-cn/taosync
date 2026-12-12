@@ -421,6 +421,65 @@ def testS3(data):
         driver.close()
 
 
+def _webdavCredentialIdentity(config):
+    """Endpoint/user/TLS policy a stored WebDAV password authenticates against."""
+    from service.storage.drivers.webdav import url_identity
+
+    verify_tls = True if config.get("verify_tls") is None else bool(config.get("verify_tls"))
+    return (
+        url_identity(config),
+        str(config.get("username") or "").strip(),
+        verify_tls,
+    )
+
+
+def _prepareWebDavConfig(rawConfig, old=None):
+    oldConfig = dict((old or {}).get("config") or {})
+    config = {**oldConfig, **dict(rawConfig)}
+    sameIdentity = old is not None and _webdavCredentialIdentity(config) == _webdavCredentialIdentity(oldConfig)
+    password = str(rawConfig.get("password") or "")
+    if not password and old is not None:
+        if sameIdentity:
+            password = str(oldConfig.get("password") or "")
+        elif oldConfig.get("password"):
+            if str(config.get("username") or "").strip():
+                raise ValueError(t("webdav_password_required_on_change", get_context_lang()))
+            password = ""
+    config["password"] = password
+    return config
+
+
+def _webdavRequestConfig(data):
+    engineId = int(data["engineId"])
+    _requireTaoSync(engineId)
+    rawConfig = data.get("config")
+    if rawConfig is None:
+        rawConfig = {}
+    if not isinstance(rawConfig, dict):
+        raise ValueError("storage configuration must be an object")
+
+    old = None
+    mountId = data.get("mountId")
+    if mountId not in (None, ""):
+        old = storageMapper.getMountById(int(mountId))
+        if int(old["engineId"]) != engineId:
+            raise ValueError("storage directory does not belong to the selected engine")
+        if old["driverType"] != "webdav":
+            raise ValueError(t("picker_mount_type_mismatch", get_context_lang()))
+
+    mountConfig.checkDriverFields("webdav", rawConfig)
+    return _prepareWebDavConfig(rawConfig, old=old)
+
+
+def testWebDav(data):
+    """Probe WebDAV endpoint, credentials and root access without persisting a mount."""
+    driver = createDriver("webdav", _webdavRequestConfig(data))
+    try:
+        return driver.probe()
+    finally:
+        driver.close()
+
+
 def _folderName(name):
     if (not isinstance(name, str) or not name.strip() or name in ('.', '..')
             or '/' in name or '\\' in name or any(ord(c) < 32 or ord(c) == 127 for c in name)):
@@ -556,7 +615,7 @@ def discoverSmbShares(data):
 
 def remoteFolder(data, create=False):
     kind = data.get('driverType')
-    if kind not in ('smb', 'ftp', 'sftp', 's3'):
+    if kind not in ('smb', 'ftp', 'sftp', 's3', 'webdav'):
         raise ValueError(t('picker_mount_type_mismatch', get_context_lang()))
     parent = data.get('path')
     if not isinstance(parent, str) or not parent.startswith('/') or normalize_path(parent) != parent:
@@ -566,6 +625,8 @@ def remoteFolder(data, create=False):
         config = _sftpRequestConfig(data)
     elif kind == 's3':
         config = _s3RequestConfig(data)
+    elif kind == 'webdav':
+        config = _webdavRequestConfig(data)
     else:
         config = _networkRequestConfig(data, kind)
     driver = createDriver(kind, config)
@@ -587,7 +648,7 @@ def remoteFolder(data, create=False):
             raise ValueError(t('picker_smb_share_unavailable', get_context_lang())) from exc
         raise
     finally:
-        if kind in ('smb', 's3'):
+        if kind in ('smb', 's3', 'webdav'):
             driver.close()
 
 
@@ -613,6 +674,8 @@ def addMount(data):
         config = _prepareAliyunConfig(raw_config)
     elif driverType == "s3":
         config = _prepareS3Config(raw_config)
+    elif driverType == "webdav":
+        config = _prepareWebDavConfig(raw_config)
     else:
         config = dict(raw_config)
     mount = {
@@ -670,6 +733,8 @@ def updateMount(data):
         config = _prepareAliyunConfig(raw_config, old=old)
     elif driverType == "s3":
         config = _prepareS3Config(raw_config, old=old)
+    elif driverType == "webdav":
+        config = _prepareWebDavConfig(raw_config, old=old)
     else:
         config = {**old["config"], **dict(raw_config)}
         identityChanged = _networkIdentity(driverType, config) != _networkIdentity(

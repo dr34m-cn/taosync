@@ -66,7 +66,7 @@ test("demo engine returns rich localized read-only datasets", () => {
   assert.equal(enginesRes.code, 200);
   assert.equal(enginesRes.data.length, 2);
   assert.equal(enginesRes.data[0].engineType, "taosync");
-  assert.equal(enginesRes.data[0].directoryCount, 6);
+  assert.equal(enginesRes.data[0].directoryCount, 7);
 
   const mountsRes = engine.handleRequest({
     method: "get",
@@ -74,13 +74,25 @@ test("demo engine returns rich localized read-only datasets", () => {
     params: { engineId: 1 },
   });
   assert.equal(mountsRes.code, 200);
-  assert.equal(mountsRes.data.length, 6);
+  assert.equal(mountsRes.data.length, 7);
   const aliyunMount = mountsRes.data.find((m) => m.driverType === "aliyun");
   assert.equal(aliyunMount.secretState.refresh_token, true);
   assert.equal(aliyunMount.secretState.refresh_proof, true);
   const s3Mount = mountsRes.data.find((m) => m.driverType === "s3");
   assert.equal(s3Mount.config.provider, "r2");
   assert.equal(s3Mount.config.force_path_style, true);
+  const webdavMount = mountsRes.data.find((m) => m.driverType === "webdav");
+  assert.equal(webdavMount.config.provider, "nextcloud");
+  assert.equal(webdavMount.config.verify_tls, true);
+  assert.equal(webdavMount.secretState.password, true);
+
+  const typesRes = engine.handleRequest({
+    method: "get",
+    url: "/storage",
+    params: { types: 1 },
+  });
+  assert.equal(typesRes.code, 200);
+  assert.ok(typesRes.data.includes("webdav"));
 
   const localBrowseRes = engine.handleRequest({
     method: "get",
@@ -502,4 +514,37 @@ test("demo engine simulates successful sftpTest and s3Test connection probes", (
   assert.equal(s3Res.code, 200);
   assert.equal(s3Res.data.rootPath, "/backup");
   assert.equal(s3Res.data.endpoint, "https://demo-account.r2.cloudflarestorage.com");
+
+  const webdavRes = engine.handleRequest({
+    method: "post",
+    url: "/storage",
+    data: {
+      action: "webdavTest",
+      engineId: 1,
+      mountId: 107,
+      config: {
+        provider: "nextcloud",
+        url: "https://cloud.demo.taosync.local/remote.php/dav/files/demo/",
+        root_path: "/TaoSync/",
+      },
+    },
+  });
+  assert.equal(webdavRes.code, 200);
+  assert.equal(webdavRes.data.rootPath, "/TaoSync");
+  assert.equal(webdavRes.data.url, "https://cloud.demo.taosync.local/remote.php/dav/files/demo");
+
+  const webdavBrowse = engine.handleRequest({
+    method: "post",
+    url: "/storage",
+    data: {
+      action: "remoteBrowse",
+      driverType: "webdav",
+      engineId: 1,
+      mountId: 107,
+      path: "/",
+      config: { root_path: "/" },
+    },
+  });
+  assert.equal(webdavBrowse.code, 200);
+  assert.ok(webdavBrowse.data.directories.some((dir) => dir.path === "/TaoSync"));
 });

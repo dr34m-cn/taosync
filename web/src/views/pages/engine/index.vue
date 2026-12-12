@@ -18,6 +18,7 @@ import {
   storageFolder,
   storageS3Test,
   storageSftpTest,
+  storageWebDavTest,
   storagePut,
 } from "@/api/job";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -50,6 +51,13 @@ import {
   isValidS3Region,
   s3CredentialIdentity,
 } from "@/utils/s3Providers";
+import {
+  WEBDAV_PROVIDERS,
+  applyWebDavProviderDefaults,
+  getWebDavProvider,
+  isValidWebDavUrl,
+  webdavCredentialIdentity,
+} from "@/utils/webdavProviders";
 
 const { t } = useI18n();
 const alistList = ref([]);
@@ -96,6 +104,10 @@ const s3TestLoading = ref(false);
 const s3TestSignature = ref("");
 const s3OriginalCredentialIdentity = ref("");
 const s3GuideActive = ref(["guide"]);
+const webdavTestLoading = ref(false);
+const webdavTestSignature = ref("");
+const webdavOriginalCredentialIdentity = ref("");
+const webdavGuideActive = ref(["guide"]);
 const folderPicker = ref();
 const folderBrowseBase = ref("/");
 const aliyunAuthLoading = ref(false);
@@ -114,8 +126,9 @@ let smbShareDiscoverRequestId = 0;
 let sftpTestRequestId = 0;
 let sftpApplyingTestResult = false;
 let s3TestRequestId = 0;
+let webdavTestRequestId = 0;
 
-const driverTypes = ["local", "smb", "ftp", "sftp", "aliyun", "s3", "crypt"];
+const driverTypes = ["local", "smb", "ftp", "sftp", "webdav", "aliyun", "s3", "crypt"];
 const driverConfigKeys = {
   crypt: ["target_mount_id", "target_path", "encryption_key", "encrypt_dir_names"],
   local: ["root_path"],
@@ -158,6 +171,15 @@ const driverConfigKeys = {
     "secret_access_key",
     "root_path",
     "force_path_style",
+  ],
+  webdav: [
+    "provider",
+    "url",
+    "root_path",
+    "username",
+    "password",
+    "verify_tls",
+    "timeout",
   ],
 };
 
@@ -227,6 +249,15 @@ const driverDefaults = (driverType) => {
       root_path: "/",
       force_path_style: false,
     },
+    webdav: {
+      provider: "other",
+      url: "",
+      root_path: "/",
+      username: "",
+      password: "",
+      verify_tls: true,
+      timeout: 60,
+    },
   };
   return { ...defaults[driverType] };
 };
@@ -279,7 +310,28 @@ const s3BucketValidator = (_rule, value, callback) => {
   callback(new Error(t("engine.s3BucketRule")));
 };
 
+const webdavUrlValidator = (_rule, value, callback) => {
+  if (isValidWebDavUrl(value)) {
+    callback();
+    return;
+  }
+  callback(new Error(t("engine.webdavUrlRule")));
+};
+
 const currentS3Provider = computed(() => getS3Provider(mountData.value?.config?.provider));
+const currentWebDavProvider = computed(() => getWebDavProvider(mountData.value?.config?.provider));
+
+const hasUsableStoredWebDavPassword = () =>
+  mountEditFlag.value &&
+  Boolean(webdavOriginalCredentialIdentity.value) &&
+  webdavOriginalCredentialIdentity.value === webdavCredentialIdentity(mountData.value?.config) &&
+  Boolean(mountData.value?.secretState?.password);
+
+const needsWebDavPasswordReentry = () =>
+  mountEditFlag.value &&
+  Boolean(mountData.value?.secretState?.password) &&
+  !hasUsableStoredWebDavPassword() &&
+  Boolean(String(mountData.value?.config?.username || "").trim());
 
 const hasUsableStoredS3Secret = () =>
   mountEditFlag.value &&
@@ -357,7 +409,7 @@ watch(
 
 const configuredRemoteRoot = computed(() => {
   const { driverType, config } = mountData.value || {};
-  if (!['smb', 'ftp', 'sftp', 's3'].includes(driverType)) return '/';
+  if (!['smb', 'ftp', 'sftp', 's3', 'webdav'].includes(driverType)) return '/';
   return normalizeRemoteRoot(config?.root_path);
 });
 
@@ -372,7 +424,7 @@ const folderRoot = computed(() => {
 
 const remotePickerToolbar = computed(() => {
   const { driverType, config } = mountData.value || {};
-  if (!['smb', 'ftp', 'sftp', 's3'].includes(driverType)) return null;
+  if (!['smb', 'ftp', 'sftp', 's3', 'webdav'].includes(driverType)) return null;
   const scope = remoteRootScope(driverType, config);
   if (folderBrowseBase.value !== '/') {
     const currentLabel = formatRemoteRootLabel(driverType, scope, folderBrowseBase.value);
@@ -408,6 +460,7 @@ const folderReady = computed(() => {
   if (driverType === 'crypt') return !!cryptTarget.value && !cryptLocked.value;
   if (driverType === 'sftp') return sftpTestReady.value && !sftpTestLoading.value;
   if (driverType === 's3') return s3TestReady.value && !s3TestLoading.value;
+  if (driverType === 'webdav') return webdavTestReady.value && !webdavTestLoading.value;
   return ['ftp', 'smb'].includes(driverType) && !!config.host?.trim() && Number.isInteger(config.port)
     && config.port > 0 && config.port <= 65535 && (driverType !== 'smb' || !!config.share?.trim());
 });
@@ -538,6 +591,15 @@ const mountRules = computed(() => {
       rules["config.secret_access_key"] = [requiredRule("engine.s3SecretKeyRule")];
     }
   }
+  if (driverType === "webdav") {
+    rules["config.url"] = [
+      requiredRule("engine.webdavUrlRule"),
+      { validator: webdavUrlValidator, trigger: "blur" },
+    ];
+    if (needsWebDavPasswordReentry()) {
+      rules["config.password"] = [requiredRule("engine.webdavPasswordReenterRule")];
+    }
+  }
   return rules;
 });
 
@@ -650,6 +712,38 @@ const s3TestSucceeded = computed(
   () => Boolean(s3TestSignature.value) && s3TestSignature.value === s3ConnectionSignature.value
 );
 
+const webdavConnectionSignature = computed(() => {
+  if (mountData.value?.driverType !== "webdav") return "";
+  const config = mountData.value.config || {};
+  const passwordValue = String(config.password || "");
+  const password = passwordValue ? ["input", passwordValue] : hasUsableStoredWebDavPassword() ? ["stored"] : ["empty"];
+  return JSON.stringify({
+    url: String(config.url || "").trim(),
+    rootPath: normalizeRemoteRoot(config.root_path),
+    username: String(config.username || "").trim(),
+    password,
+    verifyTls: config.verify_tls === undefined || config.verify_tls === null ? true : Boolean(config.verify_tls),
+    timeout: config.timeout ?? "",
+  });
+});
+
+const webdavTestReady = computed(() => {
+  if (mountData.value?.driverType !== "webdav") return false;
+  const config = mountData.value.config || {};
+  const timeout = Number(config.timeout);
+  if (!isValidWebDavUrl(config.url) || !Number.isFinite(timeout) || timeout < 1 || timeout > 300) {
+    return false;
+  }
+  if (needsWebDavPasswordReentry() && !String(config.password || "")) {
+    return false;
+  }
+  return true;
+});
+
+const webdavTestSucceeded = computed(
+  () => Boolean(webdavTestSignature.value) && webdavTestSignature.value === webdavConnectionSignature.value
+);
+
 const resetAliyunAuth = ({ keepStatus = false } = {}) => {
   if (aliyunAuthPollTimer) {
     window.clearTimeout(aliyunAuthPollTimer);
@@ -753,6 +847,12 @@ const cancelActiveS3Test = () => {
   s3TestLoading.value = false;
 };
 
+const cancelActiveWebDavTest = () => {
+  if (!webdavTestLoading.value) return;
+  webdavTestRequestId += 1;
+  webdavTestLoading.value = false;
+};
+
 watch(
   sftpConnectionSignature,
   (signature, previousSignature) => {
@@ -780,6 +880,16 @@ watch(
     if (signature === previousSignature) return;
     cancelActiveS3Test();
     s3TestSignature.value = "";
+  },
+  { flush: "sync" }
+);
+
+watch(
+  webdavConnectionSignature,
+  (signature, previousSignature) => {
+    if (signature === previousSignature) return;
+    cancelActiveWebDavTest();
+    webdavTestSignature.value = "";
   },
   { flush: "sync" }
 );
@@ -938,12 +1048,21 @@ const resetS3Test = () => {
   s3OriginalCredentialIdentity.value = "";
 };
 
+const resetWebDavTest = () => {
+  webdavTestRequestId += 1;
+  webdavTestLoading.value = false;
+  webdavTestSignature.value = "";
+  webdavOriginalCredentialIdentity.value = "";
+};
+
 const addMount = () => {
   resetSftpTest();
   resetS3Test();
+  resetWebDavTest();
   resetAliyunAuth();
   setFolderBrowseBase("/");
   s3GuideActive.value = ["guide"];
+  webdavGuideActive.value = ["guide"];
   mountEditFlag.value = false;
   privateKeyVisible.value = false;
   mountData.value = {
@@ -960,9 +1079,11 @@ const addMount = () => {
 const editMount = (mount) => {
   resetSftpTest();
   resetS3Test();
+  resetWebDavTest();
   resetAliyunAuth();
   setFolderBrowseBase("/");
   s3GuideActive.value = [];
+  webdavGuideActive.value = [];
   mountEditFlag.value = true;
   privateKeyVisible.value = false;
   mountData.value = {
@@ -986,6 +1107,12 @@ const editMount = (mount) => {
         provider: getS3Provider(mount.config?.provider).id,
         secret_access_key: "",
       } : {}),
+      ...(mount.driverType === "webdav" ? {
+        provider: getWebDavProvider(mount.config?.provider).id,
+        password: "",
+        verify_tls: mount.config?.verify_tls ?? true,
+        timeout: mount.config?.timeout ?? 60,
+      } : {}),
     },
   };
   if (mount.driverType === "aliyun") {
@@ -997,6 +1124,9 @@ const editMount = (mount) => {
   if (mount.driverType === "s3") {
     s3OriginalCredentialIdentity.value = s3CredentialIdentity(mountData.value.config);
   }
+  if (mount.driverType === "webdav") {
+    webdavOriginalCredentialIdentity.value = webdavCredentialIdentity(mountData.value.config);
+  }
   mountShow.value = true;
 };
 
@@ -1004,6 +1134,7 @@ const handleDriverChange = (driverType) => {
   if (mountEditFlag.value) return;
   resetSftpTest();
   resetS3Test();
+  resetWebDavTest();
   resetAliyunAuth();
   setFolderBrowseBase("/");
   localBrowseShow.value = false;
@@ -1011,6 +1142,7 @@ const handleDriverChange = (driverType) => {
   smbShareDiscoverShow.value = false;
   privateKeyVisible.value = false;
   s3GuideActive.value = driverType === "s3" ? ["guide"] : [];
+  webdavGuideActive.value = driverType === "webdav" ? ["guide"] : [];
   mountData.value.config = driverDefaults(driverType);
   nextTick(() => mountFormRef.value?.clearValidate());
 };
@@ -1025,6 +1157,14 @@ const handleS3ProviderChange = (nextProvider) => {
   );
 };
 
+const handleWebDavProviderChange = (nextProvider) => {
+  if (mountData.value?.driverType !== "webdav") return;
+  const previousProvider = mountData.value.config.provider;
+  mountData.value.config = applyWebDavProviderDefaults(mountData.value.config, nextProvider, previousProvider);
+  if (!mountEditFlag.value) webdavGuideActive.value = ["guide"];
+  nextTick(() => mountFormRef.value?.clearValidate(["config.url", "config.password"]));
+};
+
 const handleSftpAuthChange = () => {
   resetSftpTest();
   privateKeyVisible.value = false;
@@ -1034,6 +1174,7 @@ const handleSftpAuthChange = () => {
 const closeMount = () => {
   resetSftpTest();
   resetS3Test();
+  resetWebDavTest();
   resetAliyunAuth();
   setFolderBrowseBase("/");
   localBrowseShow.value = false;
@@ -1166,6 +1307,42 @@ const testS3Connection = async () => {
     }
   } finally {
     if (requestId === s3TestRequestId) s3TestLoading.value = false;
+  }
+};
+
+const testWebDavConnection = async () => {
+  if (!webdavTestReady.value || webdavTestLoading.value) return false;
+  try {
+    await mountFormRef.value?.validateField([
+      "config.url",
+      ...(needsWebDavPasswordReentry() ? ["config.password"] : []),
+    ]);
+  } catch {
+    return false;
+  }
+
+  const requestId = ++webdavTestRequestId;
+  const requestSignature = webdavConnectionSignature.value;
+  const payload = {
+    action: "webdavTest",
+    engineId: mountData.value.engineId,
+    ...(mountEditFlag.value ? { mountId: mountData.value.id } : {}),
+    config: pickDriverConfig("webdav", mountData.value.config),
+  };
+  webdavTestLoading.value = true;
+  try {
+    await storageWebDavTest(payload);
+    if (requestId !== webdavTestRequestId || requestSignature !== webdavConnectionSignature.value) return false;
+    webdavTestSignature.value = webdavConnectionSignature.value;
+    ElMessage.success(t("engine.webdavTestSuccess"));
+    return true;
+  } catch {
+    if (requestId === webdavTestRequestId) {
+      webdavTestSignature.value = "";
+      return false;
+    }
+  } finally {
+    if (requestId === webdavTestRequestId) webdavTestLoading.value = false;
   }
 };
 
@@ -1384,6 +1561,13 @@ const mountSummary = (mount) => {
     const provider = getS3Provider(config.provider).id;
     const root = normalizeRemoteRoot(config.root_path);
     return `${t(`engine.s3Providers.${provider}`)} · ${config.bucket || "-"}${root === "/" ? "" : root}`;
+  }
+  if (mount.driverType === "webdav") {
+    const provider = getWebDavProvider(config.provider).id;
+    const base = String(config.url || "-").replace(/\/+$/, "");
+    const root = normalizeRemoteRoot(config.root_path);
+    const location = `${base}${root === "/" ? "" : root}`;
+    return provider === "other" ? location : `${t(`engine.webdavProviders.${provider}`)} · ${location}`;
   }
   return "-";
 };
@@ -2065,6 +2249,119 @@ onBeforeUnmount(() => {
                   {{ $t("engine.testS3Connection") }}
                 </el-button>
                 <el-tag v-if="s3TestSucceeded" type="success" effect="plain">{{ $t("engine.s3ConnectionTested") }}</el-tag>
+              </div>
+            </el-form-item>
+          </template>
+
+          <template v-else-if="mountData.driverType === 'webdav'">
+            <el-form-item class="form-span-2" prop="config.provider" :label="$t('engine.webdavProvider')">
+              <el-select
+                :model-value="mountData.config.provider"
+                @update:model-value="handleWebDavProviderChange"
+              >
+                <el-option
+                  v-for="item in WEBDAV_PROVIDERS"
+                  :key="item.id"
+                  :label="$t(`engine.webdavProviders.${item.id}`)"
+                  :value="item.id"
+                />
+              </el-select>
+            </el-form-item>
+
+            <div class="form-span-2 s3-guide-wrap">
+              <el-collapse v-model="webdavGuideActive" class="s3-guide-collapse">
+                <el-collapse-item name="guide">
+                  <template #title>
+                    <span class="s3-guide-title">
+                      {{ $t("engine.webdavGuideTitle", { provider: $t(`engine.webdavProviders.${currentWebDavProvider.id}`) }) }}
+                    </span>
+                  </template>
+                  <dl class="s3-guide-list">
+                    <div class="s3-guide-row">
+                      <dt>{{ $t("engine.webdavGuideUrl") }}</dt>
+                      <dd>{{ $t(`engine.webdavGuides.${currentWebDavProvider.id}.url`) }}</dd>
+                    </div>
+                    <div class="s3-guide-row">
+                      <dt>{{ $t("engine.webdavGuideCredentials") }}</dt>
+                      <dd>{{ $t(`engine.webdavGuides.${currentWebDavProvider.id}.credentials`) }}</dd>
+                    </div>
+                    <div class="s3-guide-row">
+                      <dt>{{ $t("engine.webdavGuideTips") }}</dt>
+                      <dd>{{ $t(`engine.webdavGuides.${currentWebDavProvider.id}.tips`) }}</dd>
+                    </div>
+                  </dl>
+                </el-collapse-item>
+              </el-collapse>
+            </div>
+
+            <el-form-item class="form-span-2" prop="config.url" :label="$t('engine.webdavUrl')">
+              <el-input
+                v-model="mountData.config.url"
+                autocomplete="off"
+                :placeholder="currentWebDavProvider.urlPlaceholder || $t('engine.webdavUrlPlaceholder')"
+              />
+            </el-form-item>
+            <el-form-item prop="config.root_path" :label="$t('engine.rootPath')">
+              <el-input
+                v-model="mountData.config.root_path"
+                autocomplete="off"
+                :placeholder="$t('engine.webdavRootPlaceholder')"
+              >
+                <template #append>
+                  <el-button
+                    :icon="Search"
+                    :disabled="!folderReady"
+                    :title="$t('pathSelect.title')"
+                    :aria-label="$t('pathSelect.title')"
+                    @click="openFolderPicker"
+                  />
+                </template>
+              </el-input>
+            </el-form-item>
+            <el-form-item prop="config.timeout" :label="$t('engine.connectionTimeout')">
+              <el-input-number v-model="mountData.config.timeout" :min="1" :max="300" :precision="0" :value-on-clear="60" :controls="false" />
+            </el-form-item>
+            <el-form-item prop="config.username" :label="$t('engine.username')">
+              <el-input
+                v-model="mountData.config.username"
+                autocomplete="username"
+                :placeholder="currentWebDavProvider.usernamePlaceholder || $t('engine.webdavUsernamePlaceholder')"
+              />
+            </el-form-item>
+            <el-form-item prop="config.password" :label="$t('engine.password')">
+              <el-input
+                v-model="mountData.config.password"
+                show-password
+                autocomplete="new-password"
+                :placeholder="
+                  hasUsableStoredWebDavPassword()
+                    ? $t('engine.secretPlaceholderEdit')
+                    : $t('engine.webdavPasswordPlaceholder')
+                "
+              />
+            </el-form-item>
+            <el-form-item prop="config.verify_tls" :label="$t('engine.webdavVerifyTls')">
+              <template #label>
+                {{ $t("engine.webdavVerifyTls") }}
+                <el-tooltip :content="$t('engine.webdavVerifyTlsHint')" placement="top">
+                  <el-button link :icon="QuestionFilled" :aria-label="$t('engine.webdavVerifyTlsHint')" />
+                </el-tooltip>
+              </template>
+              <el-switch v-model="mountData.config.verify_tls" :aria-label="$t('engine.webdavVerifyTls')" />
+            </el-form-item>
+            <el-form-item class="sftp-test-form-item s3-test-form-item">
+              <div class="sftp-test-actions">
+                <el-button
+                  type="primary"
+                  plain
+                  :icon="Connection"
+                  :loading="webdavTestLoading"
+                  :disabled="!webdavTestReady"
+                  @click="testWebDavConnection"
+                >
+                  {{ $t("engine.testWebDavConnection") }}
+                </el-button>
+                <el-tag v-if="webdavTestSucceeded" type="success" effect="plain">{{ $t("engine.webdavConnectionTested") }}</el-tag>
               </div>
             </el-form-item>
           </template>

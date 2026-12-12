@@ -170,6 +170,8 @@ class Storage(BaseHandler):
             return storageService.browseSftp(req)
         if action == 's3Test':
             return storageService.testS3(req)
+        if action == 'webdavTest':
+            return storageService.testWebDav(req)
         if action in ('aliyunBrowse', 'aliyunMkdir'):
             return storageService.browseAliyun(req, create=action == 'aliyunMkdir')
         if action in ('remoteBrowse', 'remoteMkdir'):

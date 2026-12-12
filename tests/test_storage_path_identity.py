@@ -109,6 +109,22 @@ class StoragePathIdentityTest(unittest.TestCase):
         self.assertTrue(mount_paths_overlap(mounts, "/A/data", "/B/data"))
         self.assertFalse(mount_paths_overlap(mounts, "/A/data", "/C/data"))
 
+    def test_webdav_aliases_normalize_origin_base_path_and_user(self):
+        mounts = [
+            mount("W1", "webdav", {
+                "url": "https://DAV.EXAMPLE.:443/dav/", "username": "alice", "root_path": "/Archive",
+            }),
+            mount("W2", "webdav", {
+                "url": "https://dav.example/dav/Archive", "username": "alice", "root_path": "/",
+            }),
+            mount("W3", "webdav", {
+                "url": "https://dav.example/dav/Archive", "username": "bob", "root_path": "/",
+            }),
+        ]
+
+        self.assertTrue(mount_paths_overlap(mounts, "/W1/2026/item", "/W2/2026"))
+        self.assertFalse(mount_paths_overlap(mounts, "/W1/2026/item", "/W3/2026"))
+
     def test_taosync_client_allows_case_distinct_sftp_paths(self):
         client = TaoSyncClient.__new__(TaoSyncClient)
         client.mounts = {

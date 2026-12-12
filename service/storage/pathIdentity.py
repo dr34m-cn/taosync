@@ -113,6 +113,21 @@ def _s3_descriptor(config, relative):
     return ("s3", endpoint, bucket), path
 
 
+def _webdav_descriptor(config, relative):
+    from service.storage.drivers.webdav import normalize_root, origin_and_base_path
+
+    resolved = origin_and_base_path(config)
+    if resolved is None:
+        return None
+    origin, base_path = resolved
+    username = str(config.get("username") or "").strip()
+    root = normalize_root(config.get("root_path"))
+    path = posixpath.normpath(
+        posixpath.join("/", base_path.lstrip("/"), root.lstrip("/"), normalize_path(relative).lstrip("/"))
+    )
+    return ("webdav", origin, username), path
+
+
 def _api_identity(value):
     value = str(value or "https://openapi.alipan.com").strip().rstrip("/")
     parsed = urlsplit(value)
@@ -216,12 +231,14 @@ def alias_path(source, path, other):
         if count:
             rel[-count:] = parts[-count:]
         return '/' + '/'.join(rel)
-    if kind not in ('smb', 'sftp', 'ftp', 's3'):
+    if kind not in ('smb', 'sftp', 'ftp', 's3', 'webdav'):
         return None
     if kind == 'smb':
         descriptor = _smb_descriptor
     elif kind == 's3':
         descriptor = _s3_descriptor
+    elif kind == 'webdav':
+        descriptor = _webdav_descriptor
     else:
         descriptor = lambda cfg, rel: _remote_descriptor(kind, cfg, rel)
     left, right = descriptor(a, path), descriptor(b, '/')
@@ -290,6 +307,9 @@ def mount_paths_overlap(mounts, first_path, second_path):
     elif first_type == "s3":
         first = _s3_descriptor(first_config, first_relative)
         second = _s3_descriptor(second_config, second_relative)
+    elif first_type == "webdav":
+        first = _webdav_descriptor(first_config, first_relative)
+        second = _webdav_descriptor(second_config, second_relative)
     elif first_type == "aliyun":
         return _aliyun_paths_overlap(
             first_config, first_relative, second_config, second_relative

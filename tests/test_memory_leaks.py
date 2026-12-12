@@ -848,6 +848,14 @@ class BuiltinEngineLeakFixesTest(unittest.TestCase):
         self.addCleanup(aliyun.close)
         self.assertEqual(tuple(aliyun.session.cookies.get_policy().allowed_domains()), ())
 
+        from service.storage.drivers.webdav import WebDavDriver
+
+        webdav_driver = WebDavDriver({'url': 'https://dav.example.test/dav'})
+        self.addCleanup(webdav_driver.close)
+        webdav_session = webdav_driver._session()
+        self.assertEqual(tuple(webdav_session.cookies.get_policy().allowed_domains()), ())
+        webdav_driver.close = mock.Mock(wraps=webdav_driver.close)
+
         s3_driver = mock.Mock(spec=['close'])
         smb_driver = mock.Mock(spec=['close'])
         legacy_driver = SimpleNamespace(session=mock.Mock())
@@ -860,6 +868,7 @@ class BuiltinEngineLeakFixesTest(unittest.TestCase):
             'crypt': {'driver': crypt_driver},
             's3': {'driver': s3_driver},
             'smb': {'driver': smb_driver},
+            'webdav': {'driver': webdav_driver},
             'legacy': {'driver': legacy_driver},
         }
         client.close()
@@ -867,6 +876,7 @@ class BuiltinEngineLeakFixesTest(unittest.TestCase):
         aliyun.session.close.assert_called_once()
         s3_driver.close.assert_called_once()
         smb_driver.close.assert_called_once()
+        webdav_driver.close.assert_called_once()
         legacy_driver.session.close.assert_called_once()
 
     def test_scan_state_unrelated_directory_write_does_not_discard_concurrent_listing(self):

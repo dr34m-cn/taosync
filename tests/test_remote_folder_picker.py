@@ -16,10 +16,11 @@ class FolderPickerTest(unittest.TestCase):
         self.client = self.enterContext(patch('service.engine.engineService.getClientById')).return_value
 
     def test_each_network_picker_lists_and_creates_under_configured_root(self):
-        for kind in ('smb', 'ftp', 'sftp'):
+        for kind in ('smb', 'ftp', 'sftp', 'webdav'):
             with self.subTest(kind=kind):
                 req = dict(engineId=1, driverType=kind, path='/parent', config=dict(
-                    root_path='/base', share='Share', host='server', username='person', password='test'))
+                    root_path='/base', share='Share', host='server', url='https://dav.example.test/dav',
+                    username='person', password='test'))
                 self.driver.list_filtered.return_value = [dict(name='child', is_dir=True)]
                 self.assertEqual(storage.remoteFolder(req), {'directories': [{'path': '/parent/child', 'name': 'child'}]})
                 self.assertEqual(self.create.call_args.args[1]['root_path'], '/base')
@@ -30,7 +31,7 @@ class FolderPickerTest(unittest.TestCase):
                 self.assertEqual(self.client._listingChange.call_args.args[1:], ('/parent/new', 'directory'))
                 with self.assertRaises(FileExistsError):
                     storage.remoteFolder(dict(req, name='child'), create=True)
-        self.assertEqual(self.driver.close.call_count, 3)
+        self.assertEqual(self.driver.close.call_count, 6)
 
     def test_invalid_parent_or_child_is_rejected_before_connect(self):
         req = dict(engineId=1, driverType='ftp', path='/', config={})
@@ -79,6 +80,7 @@ class FolderPickerTest(unittest.TestCase):
             ('smb', dict(share='Share', host='server', port=445, username='person', password='secret')),
             ('ftp', dict(host='server', port=21, username='person', password='secret', tls=False)),
             ('sftp', dict(host='server', port=22, username='person', auth_type='password', password='secret')),
+            ('webdav', dict(url='https://dav.example.test/dav', username='person', password='secret', verify_tls=True)),
         ):
             with self.subTest(kind=kind):
                 old = dict(engineId=1, driverType=kind, config=dict(root_path='/photos/2026', **extra))

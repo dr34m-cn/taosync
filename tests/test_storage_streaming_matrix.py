@@ -27,12 +27,14 @@ from service.storage.drivers.ftp import FtpDriver
 from service.storage.drivers.local import LocalDriver
 from service.storage.drivers.sftp import SftpDriver
 from service.storage.drivers.smb import SmbDriver
+from service.storage.drivers.webdav import WebDavDriver
 
 # unittest discovery adds tests/ to sys.path. Reuse the protocol fixtures from
 # the driver suites rather than replacing upload(), download() or stream_transfer().
 from test_aliyun_transfer import make_driver as make_aliyun
 from test_sftp_driver import _FakeSftp, _config as sftp_config
 from test_smb_driver import _Client as MemorySmb
+from test_webdav_driver import LoopbackWebDavServer
 
 
 class MemoryFtp:
@@ -151,8 +153,20 @@ class StorageStreamingMatrixTests(unittest.TestCase):
         crypt = CryptDriver(local, '/vault', 'matrix fixture', True)
         crypt.upload('/source', io.BytesIO(payload), len(payload))
 
+        dav_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (dav_root / 'source').write_bytes(payload)
+        dav_server = self.enterContext(LoopbackWebDavServer(dav_root, base_path='/dav'))
+        webdav = WebDavDriver({'url': dav_server.url, 'username': 'alice', 'password': 'secret-password'})
+        self.addCleanup(webdav.close)
+
         def take_local():
             path = root / 'destination'
+            data = path.read_bytes()
+            path.unlink()
+            return data
+
+        def take_webdav():
+            path = dav_root / 'destination'
             data = path.read_bytes()
             path.unlink()
             return data
@@ -171,6 +185,7 @@ class StorageStreamingMatrixTests(unittest.TestCase):
             (sftp, lambda: sftp_peer.nodes.pop('/srv/destination')['data']),
             (smb, lambda: smb_peer.written.pop(r'\\server\share\destination')),
             (cloud.driver, lambda: cloud.files.pop('destination')),
+            (webdav, take_webdav),
             (crypt, take_crypt),
         ]
 

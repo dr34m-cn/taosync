@@ -104,5 +104,13 @@ def backingLocation(driverType, config, runtime=False):
             str(config.get("bucket") or "").strip(),
             normalize_root(config.get("root_path")),
         )
+    if driverType == "webdav":
+        from service.storage.drivers.webdav import normalize_root, url_identity
+
+        return (
+            url_identity(config),
+            normalize_root(config.get("root_path")),
+            str(config.get("username") or "").strip(),
+        )
     # Future regular drivers can be targets before their identity fields are known.
     return config

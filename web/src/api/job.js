@@ -148,6 +148,15 @@ export function storageS3Test(data) {
   });
 }
 
+export function storageWebDavTest(data) {
+  return request({
+    url: "/storage",
+    headers: { isMask: false },
+    method: "post",
+    data,
+  });
+}
+
 export function storageFolder(data) {
   return request({ url: '/storage', method: 'post', headers: { isMask: false }, data });
 }

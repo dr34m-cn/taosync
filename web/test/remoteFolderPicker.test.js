@@ -24,6 +24,7 @@ test("formatRemoteRootLabel prefixes SMB share and S3 bucket and keeps FTP/SFTP 
   assert.equal(formatRemoteRootLabel("ftp", "", "/"), "/");
   assert.equal(formatRemoteRootLabel("ftp", "", "/incoming/"), "/incoming");
   assert.equal(formatRemoteRootLabel("sftp", "", "/srv/data"), "/srv/data");
+  assert.equal(formatRemoteRootLabel("webdav", "", "/TaoSync/"), "/TaoSync");
 });
 
 test("joinRemotePath resolves selections from either server root or a custom base", () => {

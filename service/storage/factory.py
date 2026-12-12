@@ -4,6 +4,7 @@ from service.storage.drivers.local import LocalDriver
 from service.storage.drivers.s3 import S3Driver
 from service.storage.drivers.sftp import SftpDriver
 from service.storage.drivers.smb import SmbDriver
+from service.storage.drivers.webdav import WebDavDriver
 
 
 DRIVER_TYPES = {
@@ -11,6 +12,7 @@ DRIVER_TYPES = {
     "smb": SmbDriver,
     "ftp": FtpDriver,
     "sftp": SftpDriver,
+    "webdav": WebDavDriver,
     "aliyun": AliyunDriveDriver,
     "s3": S3Driver,
 }
@@ -20,6 +22,7 @@ SECRET_FIELDS = {
     "smb": {"password"},
     "ftp": {"password"},
     "sftp": {"password", "private_key", "private_key_passphrase"},
+    "webdav": {"password"},
     "aliyun": {"client_secret", "refresh_token", "refresh_proof", "access_token"},
     "s3": {"secret_access_key"},
 }

@@ -239,11 +239,30 @@ export function createInitialDemoState({
       secretState: { encryption_key: true },
       createTime: nowSec - 24 * DAY,
     },
+    {
+      id: 107,
+      engineId: 1,
+      name: "Nextcloud-DAV",
+      driverType: "webdav",
+      copyConcurrency: 4,
+      cacheDays: 14,
+      config: {
+        provider: "nextcloud",
+        url: "https://cloud.demo.taosync.local/remote.php/dav/files/demo",
+        root_path: "/TaoSync",
+        username: "demo",
+        password: "",
+        verify_tls: true,
+        timeout: 60,
+      },
+      secretState: { password: true },
+      createTime: nowSec - 16 * DAY,
+    },
   ];
 
   const directoryTree = {
     1: {
-      "/": ["NAS-Photos", "Home-SMB", "AliyunDrive", "Cloudflare-R2", "Prod-SFTP", "Encrypted-Vault"],
+      "/": ["NAS-Photos", "Home-SMB", "AliyunDrive", "Cloudflare-R2", "Prod-SFTP", "Encrypted-Vault", "Nextcloud-DAV"],
       "/NAS-Photos/": ["2026", "WorkDocs", "Archive2024", "RAW-Originals", "Videos", "Finance", "Notes", "ServerDumps"],
       "/NAS-Photos/2026/": ["Spring-Trip", "Family-Day", "Studio-Shots"],
       "/NAS-Photos/WorkDocs/": ["Architecture", "Proposals", "Design-Assets", "Repos"],
@@ -255,6 +274,7 @@ export function createInitialDemoState({
       "/Cloudflare-R2/": ["prod-daily", "prod-configs", "prod-logs", "weekly-cold", "raw-archive", "travel", "work-docs", "media-meta", "temp-sync", "vault", "legacy-2024"],
       "/Prod-SFTP/": ["daily", "weekly", "configs", "db-dumps", "logs", "metrics", "git-bundles"],
       "/Encrypted-Vault/": ["WorkDocs", "Finance", "Keys", "Photos", "ProdDR"],
+      "/Nextcloud-DAV/": ["Documents", "Notes", "Shared-Archive"],
     },
     2: {
       "/": ["QuarkDrive", "BaiduNetdisk", "OneDrive"],
