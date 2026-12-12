@@ -125,6 +125,39 @@ class FileRetrySafetyTest(EngineTestBase):
         self.assertTrue(all(finish_count == 0 for finish_count, _ in observed))
         self.assertEqual(jobMapper.getJobTaskById(run['id'])['status'], 2)
 
+    def test_retry_worker_start_failure_reports_failed_status_not_manual_abort(self):
+        job = self._job()
+        task, item = self.failed_item(job, 0)
+        write(self.src, 'one', b'1')
+
+        with mock.patch.object(jobService.jobClient.CopyItem, 'doByThread',
+                               side_effect=RuntimeError('cannot start worker')):
+            run = jobService.retryFile(task, item)['id']
+            self._wait(jobService.getJobClientById(job))
+
+        row, = jobService.getTaskDetails({'taskId': task})
+        self.assertEqual(row['retry']['status'], 6)
+        self.assertEqual(row['retry']['errMsg'], 'cannot start worker')
+        retry_task = jobMapper.getJobTaskById(run)
+        self.assertEqual(retry_task['status'], 6)
+        self.assertEqual(retry_task['errMsg'], 'cannot start worker')
+
+    def test_bulk_retry_fatal_error_tracks_processed_items_after_compaction(self):
+        job = self._job()
+        source_task = jobMapper.addJobTask({'jobId': job, 'runTime': 1})
+        jobMapper.updateJobTaskStatus(source_task, 3)
+        jobMapper.addJobTaskItemMany([
+            dict(taskId=source_task, srcPath='/S/', dstPath='/D/', fileName=name,
+                 fileSize=1, isPath=0, type=0, alistTaskId=None, status=7,
+                 errMsg='original')
+            for name in ('missing-1', 'missing-2')
+        ])
+        run = jobService.retryFiles(source_task)
+        self._wait(jobService.getJobClientById(job))
+        retry_task = jobMapper.getJobTaskById(run['id'])
+        self.assertEqual(retry_task['status'], 6)
+        self.assertTrue(retry_task['retryReason'])
+
     def test_append_single_then_bulk_to_same_run_and_keep_individual_results(self):
         job = self._job()
         task, one = self.failed_item(job, 0)

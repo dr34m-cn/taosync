@@ -29,6 +29,12 @@ _ITEM_KEYS = (
     'crc64_hash',
 )
 _PARENT_KEYS = ('file_id', 'parent_file_id', 'name', 'file_name', 'type', 'updated_at')
+_PARENT_KEY_INDICES = tuple((key, _ITEM_KEYS.index(key)) for key in _PARENT_KEYS)
+_ABSENT = object()
+_IDX_FILE_ID = 0
+_IDX_NAME = 2
+_IDX_TYPE = 4
+_IDX_UPDATED_AT = 7
 
 
 def compact_item(item):
@@ -36,12 +42,46 @@ def compact_item(item):
     return {key: item[key] for key in _ITEM_KEYS if key in item}
 
 
+def _pack_item(item, name=None):
+    if isinstance(item, tuple):
+        if name is None or item[_IDX_NAME] == name:
+            return item
+        return item[:_IDX_NAME] + (name,) + item[_IDX_NAME + 1:]
+    if name is None:
+        return tuple(item.get(key, _ABSENT) for key in _ITEM_KEYS)
+    return tuple(
+        name if index == _IDX_NAME else item.get(key, _ABSENT)
+        for index, key in enumerate(_ITEM_KEYS)
+    )
+
+
+def _unpack_item(packed):
+    return {
+        key: value
+        for key, value in zip(_ITEM_KEYS, packed)
+        if value is not _ABSENT
+    }
+
+
 def _compact_parent(parent):
     return {key: parent[key] for key in _PARENT_KEYS if key in parent}
 
 
+def _compact_parent_from_packed(packed):
+    return {
+        key: packed[index]
+        for key, index in _PARENT_KEY_INDICES
+        if packed[index] is not _ABSENT
+    }
+
+
+def _packed_updated_at(packed):
+    value = packed[_IDX_UPDATED_AT]
+    return '' if (value is _ABSENT or not value) else value
+
+
 def _entry_count(listing):
-    return sum(len(group) for group in listing[1].values())
+    return listing[2]
 
 
 class ScanState:
@@ -118,7 +158,14 @@ class ScanState:
             if value is None:
                 return None
             self.directories.move_to_end(path)
-            return dict(value[0]), [dict(item) for group in value[1].values() for item in group]
+            items = []
+            for entry in value[1].values():
+                if isinstance(entry, list):
+                    for item in entry:
+                        items.append(_unpack_item(item))
+                else:
+                    items.append(_unpack_item(entry))
+            return dict(value[0]), items
 
     def lookup(self, path, name):
         with self.lock:
@@ -126,7 +173,12 @@ class ScanState:
             if value is None:
                 return None
             self.directories.move_to_end(path)
-            return dict(value[0]), [dict(item) for item in value[1].get(name, [])]
+            entry = value[1].get(name)
+            if entry is None:
+                return dict(value[0]), []
+            if isinstance(entry, list):
+                return dict(value[0]), [_unpack_item(item) for item in entry]
+            return dict(value[0]), [_unpack_item(entry)]
 
     def get_observed(self, path):
         with self.lock:
@@ -143,7 +195,7 @@ class ScanState:
                 return False
             self._drop_listing(self.observed, path)
             self._drop_listing(self.directories, path)
-            promoted = (_compact_parent(parent), current[1])
+            promoted = [_compact_parent(parent), current[1], current[2]]
             self.directories[path] = promoted
             self.directories.move_to_end(path)
             self._item_count += _entry_count(promoted)
@@ -162,20 +214,22 @@ class ScanState:
                 if listing is not None:
                     self.observed.move_to_end(parent_path)
             if listing is not None:
-                matches = listing[1].get(name)
-                if matches:
-                    newest = sorted(matches, key=lambda item: item.get('updated_at') or '')[-1]
-                    return dict(newest)
+                matched = listing[1].get(name)
+                if matched is not None:
+                    if isinstance(matched, list):
+                        newest = sorted(matched, key=_packed_updated_at)[-1]
+                        return _unpack_item(newest)
+                    return _unpack_item(matched)
             resolved = self.resolved_items.get(path)
             if resolved is not None:
                 self.resolved_items.move_to_end(path)
-                return dict(resolved)
+                return _unpack_item(resolved)
             return None
 
     def remember_source(self, path, item, revision=None):
         with self.lock:
             if not self._is_stale(path, revision, is_file=True):
-                self.resolved_items[path] = compact_item(item)
+                self.resolved_items[path] = _pack_item(item)
                 self.resolved_items.move_to_end(path)
                 while len(self.resolved_items) > _MAX_RESOLVED_ITEMS:
                     self.resolved_items.popitem(last=False)
@@ -248,11 +302,21 @@ class ScanState:
             if not self._is_stale(path, revision):
                 by_name = {}
                 for item in entries:
-                    by_name.setdefault(item['name'], []).append(compact_item(item))
-                folders = {
-                    name: _compact_parent(group[0]) for name, group in by_name.items()
-                    if len(group) == 1 and group[0].get('type') == 'folder' and group[0].get('file_id')
-                }
+                    name = item['name']
+                    packed = _pack_item(item)
+                    existing = by_name.get(name)
+                    if existing is None:
+                        by_name[name] = packed
+                    elif isinstance(existing, list):
+                        existing.append(packed)
+                    else:
+                        by_name[name] = [existing, packed]
+                folders = {}
+                for name, entry in by_name.items():
+                    if not isinstance(entry, list) and entry[_IDX_TYPE] == 'folder':
+                        fid = entry[_IDX_FILE_ID]
+                        if fid is not _ABSENT and fid:
+                            folders[name] = _compact_parent_from_packed(entry)
                 if folders:
                     self.child_folders[path] = folders
                     self.child_folders.move_to_end(path)
@@ -260,18 +324,20 @@ class ScanState:
                         self.child_folders.popitem(last=False)
                 else:
                     self.child_folders.pop(path, None)
-                for key in list(self.resolved_items):
-                    if (posixpath.dirname(key) or '/') == path:
-                        del self.resolved_items[key]
+                if self.resolved_items:
+                    for key in list(self.resolved_items):
+                        if (posixpath.dirname(key) or '/') == path:
+                            del self.resolved_items[key]
                 # An ID observed in a parent listing may still work after an external move.
                 # It is a traversal hint, not proof of the destination path for uploads.
                 self._drop_listing(self.directories, path)
                 self._drop_listing(self.observed, path)
                 target = self.directories if path_resolved else self.observed
-                entry = (_compact_parent(parent), by_name)
+                count = len(entries)
+                entry = [_compact_parent(parent), by_name, count]
                 target[path] = entry
                 target.move_to_end(path)
-                self._item_count += _entry_count(entry)
+                self._item_count += count
                 self._trim_listings(target, path)
 
     def put(self, path, item):
@@ -283,27 +349,41 @@ class ScanState:
                 children.pop(name, None)
                 if not children:
                     self.child_folders.pop(parent_path, None)
-            entry_item = compact_item(item)
-            entry_item['name'] = name
-            new_id = entry_item.get('file_id')
+            packed = _pack_item(item, name=name)
+            new_id = packed[_IDX_FILE_ID]
+            if new_id is _ABSENT:
+                new_id = None
             touched_cache = None
             for cache in (self.directories, self.observed):
                 value = cache.get(parent_path)
                 if value is not None:
-                    old_group = value[1].get(name, ())
-                    for old in old_group:
-                        old_id = old.get('file_id')
-                        if old_id and old_id != new_id:
+                    old = value[1].get(name)
+                    if old is None:
+                        old_len = 0
+                    elif isinstance(old, list):
+                        old_len = len(old)
+                        for old_item in old:
+                            old_id = old_item[_IDX_FILE_ID]
+                            if old_id is not _ABSENT and old_id and old_id != new_id:
+                                self.download_urls.pop(old_id, None)
+                    else:
+                        old_len = 1
+                        old_id = old[_IDX_FILE_ID]
+                        if old_id is not _ABSENT and old_id and old_id != new_id:
                             self.download_urls.pop(old_id, None)
-                    self._item_count = max(0, self._item_count - len(old_group)) + 1
-                    value[1][name] = [dict(entry_item)]
+                    delta = 1 - old_len
+                    value[1][name] = packed
+                    value[2] = max(0, value[2] + delta)
+                    self._item_count = max(0, self._item_count + delta)
                     cache.move_to_end(parent_path)
                     touched_cache = cache
             if touched_cache is not None and self._item_count > _MAX_DIRECTORY_ITEMS:
                 self._trim_listings(touched_cache, parent_path)
             removed = self.resolved_items.pop(path, None)
-            if removed and removed.get('file_id') and removed.get('file_id') != new_id:
-                self.download_urls.pop(removed['file_id'], None)
+            if removed is not None:
+                rem_id = removed[_IDX_FILE_ID]
+                if rem_id is not _ABSENT and rem_id and rem_id != new_id:
+                    self.download_urls.pop(rem_id, None)
             self.revision += 1
             self._track_mutation(self._dir_writes, parent_path, self.revision)
 
@@ -314,19 +394,27 @@ class ScanState:
             for cache in (self.directories, self.observed):
                 for key in list(cache):
                     if key == path or key.startswith(prefix):
-                        _, by_name = self._drop_listing(cache, key)
-                        for group in by_name.values():
-                            for item in group:
-                                if item.get('file_id'):
-                                    self.download_urls.pop(item['file_id'], None)
+                        _, by_name, _ = self._drop_listing(cache, key)
+                        if self.download_urls:
+                            for entry in by_name.values():
+                                if isinstance(entry, list):
+                                    for item in entry:
+                                        fid = item[_IDX_FILE_ID]
+                                        if fid is not _ABSENT and fid:
+                                            self.download_urls.pop(fid, None)
+                                else:
+                                    fid = entry[_IDX_FILE_ID]
+                                    if fid is not _ABSENT and fid:
+                                        self.download_urls.pop(fid, None)
             for key in list(self.child_folders):
                 if key == path or key.startswith(prefix):
                     del self.child_folders[key]
             for key in list(self.resolved_items):
                 if key == path or key.startswith(prefix):
                     removed = self.resolved_items.pop(key)
-                    if removed.get('file_id'):
-                        self.download_urls.pop(removed['file_id'], None)
+                    fid = removed[_IDX_FILE_ID]
+                    if fid is not _ABSENT and fid:
+                        self.download_urls.pop(fid, None)
             self.revision += 1
             self._track_mutation(self._invalidations, path, self.revision)
             if path != '/':
@@ -340,9 +428,19 @@ class ScanState:
             for cache in (self.directories, self.observed):
                 value = cache.get(parent_path)
                 if value is not None:
-                    removed_group = value[1].pop(name, ())
-                    self._item_count = max(0, self._item_count - len(removed_group))
-                    for removed in removed_group:
-                        if removed.get('file_id'):
-                            self.download_urls.pop(removed['file_id'], None)
+                    removed = value[1].pop(name, None)
+                    if removed is not None:
+                        if isinstance(removed, list):
+                            removed_len = len(removed)
+                            for item in removed:
+                                fid = item[_IDX_FILE_ID]
+                                if fid is not _ABSENT and fid:
+                                    self.download_urls.pop(fid, None)
+                        else:
+                            removed_len = 1
+                            fid = removed[_IDX_FILE_ID]
+                            if fid is not _ABSENT and fid:
+                                self.download_urls.pop(fid, None)
+                        value[2] = max(0, value[2] - removed_len)
+                        self._item_count = max(0, self._item_count - removed_len)
             self.invalidate(path)

@@ -111,18 +111,19 @@ class DirectoryCache:
             old = known.pop(path, None)
             if old:
                 self._known_dir_count[mid] -= len(old)
-            fold_counts = {}
-            for item in entries:
-                cf = item['name'].casefold()
-                fold_counts[cf] = fold_counts.get(cf, 0) + 1
-            safe_dirs = {
-                item['name']
-                for item in entries
-                if item.get('is_dir') and fold_counts.get(item['name'].casefold()) == 1
-            }
-            if safe_dirs and self._known_dir_count[mid] + len(safe_dirs) <= self._MAX_INDEX_DIRS:
-                known[path] = safe_dirs
-                self._known_dir_count[mid] += len(safe_dirs)
+            if any(item.get('is_dir') for item in entries):
+                fold_counts = {}
+                for item in entries:
+                    cf = item['name'].casefold()
+                    fold_counts[cf] = fold_counts.get(cf, 0) + 1
+                safe_dirs = {
+                    item['name']
+                    for item in entries
+                    if item.get('is_dir') and fold_counts.get(item['name'].casefold()) == 1
+                }
+                if safe_dirs and self._known_dir_count[mid] + len(safe_dirs) <= self._MAX_INDEX_DIRS:
+                    known[path] = safe_dirs
+                    self._known_dir_count[mid] += len(safe_dirs)
 
     def _index_add_dir(self, mid, parent, name):
         paths = self._cached_paths.get(mid)
@@ -309,14 +310,17 @@ class DirectoryCache:
         return self._run(mount, action)
 
     def record(self, mount, path, entries, strict, revision, identity=None):
+        if mount.get('cacheDays', 30) == 0:
+            return
         path = _norm(path)
+        payload = json.dumps(entries, ensure_ascii=False)
         def action(conn, days):
             fresh = self.revision == revision if isinstance(revision, int) else (bool(revision) and not revision[2])
             if fresh:
                 mid = mount['id']
                 self._ensure_mount_index(conn, mid)
                 conn.execute('insert or replace into storage_directory_cache values(?,?,?,?,?,?,?,?)',
-                             (mid, path, time.time(), strict, 1, json.dumps(entries, ensure_ascii=False),
+                             (mid, path, time.time(), strict, 1, payload,
                               *(identity or (None, None))))
                 self._index_add_path(mid, path, entries)
         self._run(mount, action)

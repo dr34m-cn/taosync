@@ -60,8 +60,11 @@ class _PrefixReader:
         return data
 
 
+_SHA1_RE = re.compile(r"[0-9a-fA-F]{40}")
+
+
 def _sha1(value):
-    return value.upper() if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{40}", value) else None
+    return value.upper() if isinstance(value, str) and len(value) == 40 and _SHA1_RE.fullmatch(value) else None
 
 
 def _upload_times(metadata):
@@ -550,14 +553,18 @@ class AliyunDriveDriver(StorageDriver):
         with self.list_condition:
             batches = self.list_batches.setdefault(parent_id, [])
             if not batches or batches[-1]["started"]:
-                batches.append({"started": False, "result": Future()})
+                batches.append({"started": False, "waiters": 0, "result": Future()})
             batch = batches[-1]
+            counted_waiter = False
             while True:
                 if batch["result"].done():
                     return [dict(item) for item in batch["result"].result()]
                 if batches[0] is batch and not batch["started"]:
                     batch["started"] = True
                     break
+                if not counted_waiter:
+                    batch["waiters"] += 1
+                    counted_waiter = True
                 self.list_condition.wait()
         try:
             result = self._fetch_list_id(parent_id)
@@ -567,8 +574,9 @@ class AliyunDriveDriver(StorageDriver):
             raise
         else:
             with self.list_condition:
+                has_waiters = batch["waiters"] > 0
                 batch["result"].set_result(result)
-            return [dict(item) for item in result]
+            return [dict(item) for item in result] if has_waiters else result
         finally:
             with self.list_condition:
                 batches.pop(0)
@@ -667,7 +675,11 @@ class AliyunDriveDriver(StorageDriver):
         collector = cloud_listing.get()
         if collector is not None:
             collector['identity'] = (self.cache_scope(), parent['file_id'])
-        result = [self._entry(item, details) for item in entries]
+        result = []
+        for index in range(len(entries)):
+            item = entries[index]
+            entries[index] = None
+            result.append(self._entry(item, details))
         result.sort(key=lambda x: (not x["is_dir"], x["name"].casefold()))
         return result
 
@@ -1464,7 +1476,16 @@ class AliyunDriveDriver(StorageDriver):
 
 def _response_json(response):
     try:
-        data = response.json()
+        if isinstance(response, requests.Response):
+            raw = response.content
+            if not raw:
+                return {}
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                data = response.json()
+        else:
+            data = response.json()
         return data if isinstance(data, dict) else {}
     except ValueError:
         return {}

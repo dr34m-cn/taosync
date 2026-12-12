@@ -110,6 +110,14 @@ class LocalBoundary:
         if any(path.is_relative_to(root) or (subtree and root.is_relative_to(path)) for root in self.roots):
             raise denied()
 
+    def blocked_child_names(self, directory):
+        """Return normalized direct child names under directory matching any protected root."""
+        blocked = set()
+        for root in self.roots:
+            if root != directory and root.parent == directory:
+                blocked.add(os.path.normcase(root.name))
+        return blocked
+
     def check_directory(self, info):
         if (info.st_dev, info.st_ino) in self.identities:
             raise denied()

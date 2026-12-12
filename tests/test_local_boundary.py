@@ -96,3 +96,48 @@ class LocalBoundaryTest(unittest.TestCase):
             boundary.check(protected)
         with self.assertRaises(localAccess.LocalPathError):
             boundary.check(protected / 'test.db')
+
+    def test_blocked_child_names_and_open_stream_enforce_boundary_and_size_checks(self):
+        self.assertEqual(self.driver.boundary.blocked_child_names(self.private.parent),
+                         {os.path.normcase(self.private.name)})
+        self.assertEqual(self.driver.boundary.blocked_child_names(self.public), set())
+        sample = self.public / 'sample.bin'
+        sample.write_bytes(b'hello-world')
+        with self.assertRaises(localAccess.LocalPathError):
+            self.driver.open_stream('/install/TaoSync/test.db')
+        stream = self.driver.open_stream('/public/sample.bin')
+        try:
+            self.assertEqual(stream.read(0), b'')
+            self.assertEqual(stream.read(5), b'hello')
+            self.assertEqual(stream.read(0), b'')
+            self.assertEqual(stream.read(100), b'-world')
+            self.assertEqual(stream.read(0), b'')
+            self.assertEqual(stream.read(100), b'')
+        finally:
+            stream.close()
+
+        grow = self.public / 'grow.bin'
+        grow.write_bytes(b'1234567890')
+        stream = self.driver.open_stream('/public/grow.bin')
+        try:
+            self.assertEqual(stream.read(4), b'1234')
+            with open(grow, 'ab') as fp:
+                fp.write(b'EXTRA')
+            with self.assertRaises(IOError):
+                while stream.read(4):
+                    pass
+        finally:
+            stream.close()
+
+        shrink = self.public / 'shrink.bin'
+        shrink.write_bytes(b'A' * (64 * 1024))
+        stream = self.driver.open_stream('/public/shrink.bin')
+        try:
+            self.assertEqual(len(stream.read(4096)), 4096)
+            with open(shrink, 'r+b') as fp:
+                fp.truncate(8192)
+            with self.assertRaises(IOError):
+                while stream.read(4096):
+                    pass
+        finally:
+            stream.close()

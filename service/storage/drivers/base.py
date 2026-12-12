@@ -137,6 +137,18 @@ class _SourceReader:
         self.remaining = None
         self.pipe = None
         self.producer = None
+        self._direct = None
+
+    def _can_stream_directly(self):
+        open_stream = getattr(self.driver, 'open_stream', None)
+        expected = getattr(type(self.driver), '_direct_stream_download', None)
+        return (
+            callable(open_stream)
+            and isinstance(expected, tuple)
+            and len(expected) == 1
+            and 'download' not in getattr(self.driver, '__dict__', {})
+            and getattr(type(self.driver), 'download', None) is expected[0]
+        )
 
     def read_range(self, offset, length):
         check_cancel(self.cancel)
@@ -144,28 +156,31 @@ class _SourceReader:
 
     def read(self, size=-1):
         check_cancel(self.cancel)
-        if self.pipe is None:
-            read_fd, write_fd = os.pipe()
-            self.pipe = os.fdopen(read_fd, "rb", buffering=0)
+        if self._direct is None and self.pipe is None:
+            if self._can_stream_directly():
+                self._direct = self.driver.open_stream(self.path, cancel=self.cancel)
+            else:
+                read_fd, write_fd = os.pipe()
+                self.pipe = os.fdopen(read_fd, "rb", buffering=0)
 
-            def produce():
-                # Publish the error before closing the pipe (waking the EOF reader).
-                with os.fdopen(write_fd, "wb", buffering=0) as target:
-                    try:
-                        self.driver.download(self.path, target, None, self.cancel)
-                    except BaseException as exc:
-                        self.errors.append(exc)
-                        self.cancel.internal.set()
+                def produce():
+                    # Publish the error before closing the pipe (waking the EOF reader).
+                    with os.fdopen(write_fd, "wb", buffering=0) as target:
+                        try:
+                            self.driver.download(self.path, target, None, self.cancel)
+                        except BaseException as exc:
+                            self.errors.append(exc)
+                            self.cancel.internal.set()
 
-            ctx = contextvars.copy_context()
-            self.producer = threading.Thread(
-                target=ctx.run, args=(produce,), name="taosync-transfer-source", daemon=True
-            )
-            self.producer.start()
-        data = self.pipe.read(size)
+                ctx = contextvars.copy_context()
+                self.producer = threading.Thread(
+                    target=ctx.run, args=(produce,), name="taosync-transfer-source", daemon=True
+                )
+                self.producer.start()
+        data = self._direct.read(size) if self._direct is not None else self.pipe.read(size)
         if self.remaining is not None and size != 0:
             self.remaining -= len(data)
-            if self.remaining == 0 and self.pipe.read(1):
+            if self.remaining == 0 and (self._direct.read(1) if self._direct is not None else self.pipe.read(1)):
                 raise IOError('source exceeded the expected plaintext size')
             if self.errors:
                 raise self.errors[0]
@@ -174,6 +189,9 @@ class _SourceReader:
         return data
 
     def close(self):
+        if self._direct is not None:
+            self._direct.close()
+            self._direct = None
         if self.pipe is not None:
             self.pipe.close()
 

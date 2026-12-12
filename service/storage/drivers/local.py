@@ -1,7 +1,7 @@
 import errno
 import os
 import stat
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path, PureWindowsPath
 
 from common.fileFingerprint import fileFingerprint
@@ -53,12 +53,11 @@ class LocalDriver(StorageDriver):
 
     def list(self, path, details=False):
         target = self._resolve(path)
+        blocked = self.boundary.blocked_child_names(target)
         result = []
         with self.boundary.directory(target) as fd, os.scandir(target if fd is None else fd) as entries:
             for entry in entries:
-                try:
-                    self.boundary.check(target / entry.name)
-                except ValueError:
+                if blocked and os.path.normcase(entry.name) in blocked:
                     continue
                 try:
                     info = entry.stat(follow_symlinks=False)
@@ -155,7 +154,7 @@ class LocalDriver(StorageDriver):
             size = os.fstat(fp.fileno()).st_size
             while True:
                 check_cancel(cancel)
-                chunk = fp.read(1024 * 1024)
+                chunk = fp.read(min(1024 * 1024, max(1, size - done + 1)))
                 if not chunk:
                     break
                 target.write(chunk)
@@ -166,6 +165,10 @@ class LocalDriver(StorageDriver):
             raise IOError("local file changed during download")
         if progress and size == 0:
             progress(1.0)
+
+    def open_stream(self, path, cancel=None):
+        """Open a boundary-verified direct reader for stream_transfer without an OS pipe."""
+        return _LocalFileStream(self, path, cancel)
 
     def read_range(self, path, offset, length, cancel=None):
         check_cancel(cancel)
@@ -212,16 +215,18 @@ class LocalDriver(StorageDriver):
     @staticmethod
     def _transfer(source, output, size, progress, cancel):
         done = 0
+        expected = int(size) if size is not None else None
         while True:
             check_cancel(cancel)
-            chunk = source.read(1024 * 1024)
+            read_size = 1024 * 1024 if expected is None else min(1024 * 1024, max(1, expected - done + 1))
+            chunk = source.read(read_size)
             if not chunk:
                 break
             output.write(chunk)
             done += len(chunk)
             if progress:
                 progress(done / size if size else 1.0)
-        if size is not None and done != int(size):
+        if expected is not None and done != expected:
             raise IOError("source stream ended before the expected file size")
         check_cancel(cancel)
         if progress and size == 0:
@@ -236,3 +241,45 @@ class LocalDriver(StorageDriver):
                 self._transfer(src, dst, info.st_size if size is None else size, progress, cancel)
                 dst.flush()
                 copy_file_stat(dst.fileno(), info)
+
+
+LocalDriver._direct_stream_download = (LocalDriver.download,)
+
+
+class _LocalFileStream:
+    __slots__ = ('_stack', '_fp', '_size', '_cancel', '_done', '_eof')
+
+    def __init__(self, driver, path, cancel):
+        source = driver._resolve(path, allow_root=False)
+        self._stack = ExitStack()
+        try:
+            parent = self._stack.enter_context(driver.boundary.directory(source.parent))
+            self._fp = self._stack.enter_context(open_regular(source, parent))
+            self._size = os.fstat(self._fp.fileno()).st_size
+        except BaseException:
+            self._stack.close()
+            raise
+        self._cancel = cancel
+        self._done = 0
+        self._eof = False
+
+    def read(self, size=-1):
+        check_cancel(self._cancel)
+        if size == 0 or self._eof:
+            return b""
+        if size is None or size < 0:
+            chunk = self._fp.read()
+        else:
+            chunk = self._fp.read(min(size, max(1, self._size - self._done + 1)))
+        if not chunk:
+            self._eof = True
+            if self._done != self._size:
+                raise IOError("local file changed during download")
+            return b""
+        self._done += len(chunk)
+        if self._done > self._size:
+            raise IOError("local file changed during download")
+        return chunk
+
+    def close(self):
+        self._stack.close()

@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import requests
+
 from common import config as app_config, sqlBase, sqlInit
 from common.snapshotEntry import SnapshotEntry
 from mapper import jobMapper
@@ -18,7 +20,7 @@ from service.alist.alistClient import AlistClient
 from service.engine import engineService
 from service.engine.taosyncClient import TaoSyncClient
 from service.storage.drivers import scanState
-from service.storage.drivers.aliyun import AliyunDriveDriver
+from service.storage.drivers.aliyun import AliyunDriveDriver, _response_json
 from service.syncJob import fileRetry, jobClient, jobService, taskService
 
 
@@ -600,14 +602,37 @@ class JobTaskMemoryAndPaginationTest(unittest.TestCase):
         with mock.patch.object(jobClient.CopyItem, 'doByThread',
                                side_effect=RuntimeError('thread start failed')) as start_worker, \
                 mock.patch.object(jobClient, 'taskTimeoutSeconds', return_value=0), \
-                mock.patch.object(task, '_waitWake'):
+                mock.patch.object(task, '_waitWake') as wait_wake, \
+                mock.patch.object(jobClient.taskService, 'updateJobTaskStatus') as update_status:
             task.runTransfers()
+            task.updateTaskStatus()
 
         self.assertEqual(task.doing, {})
         self.assertTrue(task.breakFlag)
+        self.assertTrue(task.internalAbort)
+        self.assertEqual(task.fatalError, 'thread start failed')
         self.assertEqual([row['status'] for row in task.finish], [7, 7])
         self.assertEqual([limiter.releases for limiter in limiters], [1, 1])
         self.assertEqual(start_worker.call_count, 1)
+        wait_wake.assert_not_called()
+        update_status.assert_called_once()
+        self.assertEqual(update_status.call_args[0][1], 6)
+        self.assertEqual(update_status.call_args[0][2], 'thread start failed')
+
+    def test_manual_abort_is_not_overwritten_by_unstarted_copy_cleanup(self):
+        task = _bare_task(scanFinish=True)
+        task.breakFlag = True
+        item = jobClient.CopyItem('/src/', '/dst/', 'f0.bin', 10, 0, task)
+        item.doingKey = 1
+        task.doing[1] = item
+
+        with mock.patch.object(jobClient.taskService, 'updateJobTaskStatus') as update_status:
+            task._failUnstartedCopies([item], RuntimeError('thread start failed'))
+            task.updateTaskStatus()
+
+        self.assertFalse(getattr(task, 'internalAbort', False))
+        self.assertEqual(update_status.call_args[0][1], 7)
+        self.assertIsNone(update_status.call_args[0][2])
 
     def test_taosync_directory_details_are_reused_without_normalization_copy(self):
         raw_details = {
@@ -627,9 +652,19 @@ class JobTaskMemoryAndPaginationTest(unittest.TestCase):
 
         self.assertIs(details, raw_details)
         self.assertIsInstance(entries, jobClient._DirectoryEntryView)
+        self.assertIs(type(entries.keys()), type({}.keys()))
         self.assertEqual(entries, {'file.bin': 12, 'folder/': {}})
         self.assertEqual(entries.keys() - {'folder/'}, {'file.bin'})
         self.assertEqual(list(entries.items()), [('file.bin', 12), ('folder/', {})])
+        self.assertEqual(len(entries.items()), 2)
+        self.assertIn(('file.bin', 12), entries.items())
+        self.assertEqual(entries.get('file.bin'), 12)
+        self.assertEqual(entries.get('folder/'), {})
+        self.assertEqual(entries.get('missing.bin', -1), -1)
+        with mock.patch.object(jobClient._DirectoryEntryView, '__getitem__',
+                               side_effect=AssertionError('membership check must not call __getitem__')):
+            self.assertIn('file.bin', entries)
+            self.assertNotIn('missing.bin', entries)
         source_entries, source_details = task.readDirectory('/src/')
         self.assertIs(type(source_entries), dict)
         self.assertIs(source_details, raw_details)
@@ -662,6 +697,20 @@ class JobTaskMemoryAndPaginationTest(unittest.TestCase):
         self.assertEqual(raw_details, {'file.bin': 12, 'folder/': None})
         self.assertEqual(task.sourceSnapshot['file.bin'].get('fingerprint'), 'local:version')
         self.assertEqual(task.sourceSnapshot['file.bin'].get('contentHashes'), {'sha1': 'a' * 40})
+
+    def test_list_dir_does_not_mutate_details_when_read_directory_returns_plain_dict(self):
+        raw_details = {
+            'file.bin': {'isDir': 0, 'size': 12, 'fingerprint': 'fp'},
+        }
+        client = object.__new__(engineService.TaoSyncClient)
+        task = _bare_task()
+        task.alistClient = client
+        task.readDirectory = mock.Mock(return_value=({'file.bin': 12}, raw_details))
+
+        entries = task.listDir('/src/', True, None, '/src/')
+
+        self.assertEqual(entries, {'file.bin': 12})
+        self.assertEqual(raw_details, {'file.bin': {'isDir': 0, 'size': 12, 'fingerprint': 'fp'}})
 
 
 class AlistClientSessionPoolingTest(unittest.TestCase):
@@ -964,6 +1013,205 @@ class BuiltinEngineLeakFixesTest(unittest.TestCase):
         self.assertEqual({r[1] for r in results}, {'https://oss.example.test/fid-99'})
         self.assertEqual(sorted(r[2] for r in results), [False, True])
         self.assertEqual(state._inflight_urls, {})
+
+    def test_sqlbase_connection_scope_reuses_and_closes_connection(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        db_cfg = {'db': {'dbname': str(Path(tmp) / 'pool.db')}, 'server': {'password': 'test'}}
+        self.enterContext(mock.patch.object(sqlBase, 'getConfig', return_value=db_cfg))
+        self.enterContext(mock.patch.object(sqlInit, 'getConfig', return_value=db_cfg))
+        sqlInit.init_sql()
+
+        seen_conns = []
+
+        @sqlBase.connect_sql
+        def probe(conn):
+            seen_conns.append(id(conn))
+            return conn.execute('select 1').fetchone()[0]
+
+        with sqlBase.connection_scope():
+            self.assertEqual(probe(), 1)
+            self.assertEqual(probe(), 1)
+            self.assertEqual(len(set(seen_conns)), 1)
+            self.assertIsNotNone(sqlBase._POOLED_CONN)
+        self.assertIsNone(sqlBase._POOLED_CONN)
+        self.assertEqual(sqlBase._POOL_DEPTH, 0)
+
+    def test_scan_state_handles_duplicate_names_and_packed_storage(self):
+        state = scanState.ScanState()
+        state.record('/dup', {'file_id': 'p1'}, [
+            {'name': 'same.bin', 'type': 'file', 'file_id': 'old', 'size': 1, 'updated_at': '2026-01-01T00:00:00Z'},
+            {'name': 'same.bin', 'type': 'file', 'file_id': 'new', 'size': 2, 'updated_at': '2026-02-01T00:00:00Z'},
+            {'name': 'only.bin', 'type': 'file', 'file_id': 'one', 'size': 3},
+        ])
+        self.assertEqual(state._item_count, 3)
+        self.assertEqual(state.lookup_source('/dup/same.bin')['file_id'], 'new')
+        self.assertEqual(len(state.lookup('/dup', 'same.bin')[1]), 2)
+        self.assertEqual(len(state.lookup('/dup', 'only.bin')[1]), 1)
+        state.put('/dup/same.bin', {'file_id': 'replaced', 'type': 'file', 'size': 4})
+        self.assertEqual(state._item_count, 2)
+        self.assertEqual(state.lookup_source('/dup/same.bin')['file_id'], 'replaced')
+        state.remove('/dup/same.bin')
+        self.assertEqual(state._item_count, 1)
+
+    def test_copy_item_direct_taosync_copy_respects_mocks_and_pool_cleanup(self):
+        client = object.__new__(engineService.TaoSyncClient)
+        task = _bare_task()
+        task.alistClient = client
+        item = jobClient.CopyItem('/src/', '/dst/', 'a.bin', 5, 0, task)
+        self.assertTrue(item._canDirectTaoSyncCopy())
+
+        with mock.patch.object(engineService.TaoSyncClient, 'copyFile', return_value='tid'):
+            self.assertFalse(item._canDirectTaoSyncCopy())
+
+        with mock.patch.object(client, 'copyFile', return_value='tid'):
+            self.assertFalse(item._canDirectTaoSyncCopy())
+
+        ran = threading.Event()
+        task._submitCopyWorker(ran.set)
+        self.assertTrue(ran.wait(5))
+        self.assertIn('_copyExecutor', task.__dict__)
+        task._releaseRunMemory()
+        self.assertNotIn('_copyExecutor', task.__dict__)
+
+    def test_sqlbase_connection_scope_rolls_back_uncommitted_isolates_nested_and_recovers_errors(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        db_cfg = {'db': {'dbname': str(Path(tmp) / 'edge.db')}, 'server': {'password': 'test'}}
+        self.enterContext(mock.patch.object(sqlBase, 'getConfig', return_value=db_cfg))
+        self.enterContext(mock.patch.object(sqlInit, 'getConfig', return_value=db_cfg))
+        sqlInit.init_sql()
+        sqlBase.execute_update('create table _edge_tmp (id integer primary key, v text)')
+
+        @sqlBase.connect_sql
+        def early_return_after_begin(conn):
+            conn.execute('begin immediate')
+            conn.execute("insert into _edge_tmp (v) values ('uncommitted')")
+            return 'early'
+
+        @sqlBase.connect_sql
+        def commit_row(conn, value):
+            conn.execute('insert into _edge_tmp (v) values (?)', (value,))
+            conn.commit()
+
+        @sqlBase.connect_sql
+        def inner_fail(conn):
+            conn.execute("insert into _edge_tmp (v) values ('inner_fail')")
+            raise RuntimeError('inner boom')
+
+        @sqlBase.connect_sql
+        def outer_nested(conn):
+            outer_id = id(conn)
+            first = conn.execute('select v from _edge_tmp').fetchone()
+            with self.assertRaises(RuntimeError):
+                inner_fail()
+            conn.execute("insert into _edge_tmp (v) values ('outer_ok')")
+            conn.commit()
+            return outer_id, first
+
+        @sqlBase.connect_sql
+        def break_conn(conn):
+            conn.close()
+            conn.execute('select 1')
+
+        with sqlBase.connection_scope():
+            self.assertEqual(early_return_after_begin(), 'early')
+            commit_row('committed')
+            self.assertEqual(sqlBase.fetchall('select v from _edge_tmp'), [('committed',)])
+
+            _, first = outer_nested()
+            self.assertEqual(first, ('committed',))
+            self.assertEqual(
+                sqlBase.fetchall('select v from _edge_tmp order by id'),
+                [('committed',), ('outer_ok',)],
+            )
+
+            with self.assertRaises(sqlite3.ProgrammingError):
+                break_conn()
+            self.assertIsNone(sqlBase._POOLED_CONN)
+            self.assertEqual(sqlBase.fetch_first_val('select count(*) from _edge_tmp'), 2)
+
+        self.assertIsNone(sqlBase._POOLED_CONN)
+        self.assertEqual(sqlBase._POOL_DEPTH, 0)
+        self.assertEqual(sqlBase._POOLED_IN_USE, 0)
+
+    def test_copy_worker_limit_tracks_live_limiters_and_submit_race_preserves_started_item(self):
+        client = object.__new__(engineService.TaoSyncClient)
+        client.mounts = {
+            'src': {'id': 10, 'copyConcurrency': 2},
+            'dst': {'id': 20, 'copyConcurrency': 2},
+        }
+        task = _bare_task()
+        task.alistClient = client
+        task.directoryCopyLimits = True
+
+        live_limiter = engineService.CopyLimiter(9)
+        with mock.patch.dict(engineService.copyLimiters, {('mount', 20): live_limiter}, clear=False):
+            # Must reflect live limiter (9 + 2 = 11), not stale mount['copyConcurrency'] (2 + 2 = 4).
+            self.assertEqual(task._copyWorkerLimit(), 11)
+            # Dynamic mid-run increase must retire the smaller executor and expand workers.
+            task._submitCopyWorker(lambda: None)
+            self.assertEqual(task.__dict__['_copyExecutorLimit'], 11)
+            live_limiter.limit = 16
+            task.doing = {idx: object() for idx in range(12)}
+            task._submitCopyWorker(lambda: None)
+            self.assertEqual(task.__dict__['_copyExecutorLimit'], 18)
+            self.assertEqual(len(task.__dict__.get('_retiredCopyExecutors') or []), 1)
+            task.doing.clear()
+            task._releaseRunMemory()
+            self.assertNotIn('_copyExecutor', task.__dict__)
+            self.assertNotIn('_retiredCopyExecutors', task.__dict__)
+
+        # If a pool worker already started an item before submit() raised, _failUnstartedCopies
+        # must leave it in task.doing and not double-release its copyLimiter permit.
+        limiter = engineService.CopyLimiter(2)
+        self.assertTrue(limiter.tryAcquire())
+        self.assertTrue(limiter.tryAcquire())
+        started_item = jobClient.CopyItem('/src/', '/dst/', 'started.bin', 10, 0, task)
+        started_item.doingKey = 1
+        started_item.copyLimiter = limiter
+        started_item.started = True
+        pending_item = jobClient.CopyItem('/src/', '/dst/', 'pending.bin', 10, 0, task)
+        pending_item.doingKey = 2
+        pending_item.copyLimiter = limiter
+        task.doing = {1: started_item, 2: pending_item}
+
+        task._failUnstartedCopies([started_item, pending_item], RuntimeError("can't start new thread"))
+        self.assertIn(1, task.doing)
+        self.assertNotIn(2, task.doing)
+        self.assertEqual(limiter.active, 1)
+        self.assertIs(started_item.copyLimiter, limiter)
+        self.assertIsNone(pending_item.copyLimiter)
+        self.assertTrue(task.internalAbort)
+        self.assertEqual(task.fatalError, "can't start new thread")
+
+    def test_aliyun_response_json_handles_bom_and_non_utf8_encoding(self):
+        def make_resp(raw_bytes, encoding='utf-8'):
+            resp = requests.Response()
+            resp.status_code = 200
+            resp._content = raw_bytes
+            resp.encoding = encoding
+            return resp
+
+        self.assertEqual(_response_json(make_resp(b'{"items": []}')), {'items': []})
+        self.assertEqual(_response_json(make_resp(b'')), {})
+        self.assertEqual(_response_json(make_resp(b'[1, 2]')), {})
+        self.assertEqual(
+            _response_json(make_resp(b'\xef\xbb\xbf{"code": "Invalid"}')),
+            {'code': 'Invalid'},
+        )
+        gbk_bytes = '{"code": "ProxyErr", "message": "代理错误"}'.encode('gbk')
+        self.assertEqual(
+            _response_json(make_resp(gbk_bytes, encoding='gbk')),
+            {'code': 'ProxyErr', 'message': '代理错误'},
+        )
+
+    def test_taosync_file_list_detail_handles_non_list_entries(self):
+        client = object.__new__(engineService.TaoSyncClient)
+        client.mounts = {'src': {'id': 1, 'name': 'src', 'driverType': 'local'}}
+        tuple_entries = ({'name': 'a.txt', 'is_dir': False, 'size': 7, 'fingerprint': 'fp'},)
+        with mock.patch.object(client, '_entries', return_value=tuple_entries):
+            result = client.fileListDetailApi('/src/')
+        self.assertEqual(result['a.txt']['size'], 7)
+        self.assertEqual(tuple_entries[0]['name'], 'a.txt')
 
 
 if __name__ == '__main__':

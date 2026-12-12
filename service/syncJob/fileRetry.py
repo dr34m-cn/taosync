@@ -2,11 +2,13 @@ import itertools
 import logging
 import posixpath
 import threading
+from contextlib import ExitStack
 from collections import deque
 
 from pathspec import PathSpec
 from pathspec.patterns.gitwildmatch import GitWildMatchPattern
 
+from common import sqlBase
 from common.fileRetryReason import FileRetryError
 from mapper import jobMapper
 from service.syncJob.jobClient import JobTask, validateJobPaths, virtualPathsOverlap
@@ -75,13 +77,19 @@ class FileRetryTask(JobTask):
         return base + queued
 
     def taskSubmit(self):
+        scope = ExitStack()
         try:
+            scope.enter_context(sqlBase.connection_scope())
             while True:
                 # Admission and the empty-queue transition must agree on who owns the run.
                 with self.admissionLock:
                     if self.breakFlag or not self.pending:
                         if not self._jobRemoved():
                             self.updateTaskStatus()
+                        else:
+                            jobMapper.deleteJobTaskByTaskId(self.taskId)
+                        scope.close()
+                        self._releaseRunMemory()
                         self.jobClient.finishRun(self)
                         return
                     with self.stateLock:
@@ -95,11 +103,14 @@ class FileRetryTask(JobTask):
                 try:
                     if not self._jobRemoved():
                         jobMapper.updateJobTaskStatus(self.taskId, 6, str(exc))
+                    else:
+                        jobMapper.deleteJobTaskByTaskId(self.taskId)
                 finally:
+                    scope.close()
+                    self._releaseRunMemory()
                     self.jobClient.finishRun(self)
         finally:
-            if self._jobRemoved():
-                jobMapper.deleteJobTaskByTaskId(self.taskId)
+            scope.close()
             self._releaseRunMemory()
 
     def _releaseRunMemory(self):
@@ -125,10 +136,21 @@ class FileRetryTask(JobTask):
             self.finalizeMove(records)
             records = self.finish[self.itemStart:]
         failure = next((row for row in records if row['status'] != 2), None)
-        status = 7 if self.breakFlag else 6 if self.itemError else 3 if failure else 2
+        internalAbort = getattr(self, 'internalAbort', False)
+        status = (
+            6 if internalAbort
+            else 7 if self.breakFlag
+            else 6 if self.itemError
+            else 3 if failure
+            else 2
+        )
         if self.timedOut:
             status = 5
-        error = self.itemError or (failure and failure['errMsg'])
+        error = (
+            (getattr(self, 'fatalError', None) if internalAbort else None)
+            or self.itemError
+            or (failure and failure['errMsg'])
+        )
         if records:
             jobMapper.addJobTaskItemMany(records)
         if status == 2 and self.item['type'] == 2:
@@ -136,10 +158,11 @@ class FileRetryTask(JobTask):
         jobMapper.saveFileRetryResult(self.taskId, self.item['id'], status, error)
         self._releasePersistedItemRecords(records)
         # Preserve a task-level reason for a wholly failed run.
-        if self.processedItems == 0:
-            self.fatalError = self.itemError
-        elif self.itemError is None:
-            self.fatalError = None
+        if not internalAbort:
+            if self.processedItems == 0:
+                self.fatalError = self.itemError
+            elif self.itemError is None:
+                self.fatalError = None
         self.processedItems += 1
 
     def _releasePersistedItemRecords(self, records):

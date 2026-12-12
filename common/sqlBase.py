@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import functools
 import logging
 import sqlite3
@@ -10,16 +11,97 @@ from common.config import getConfig
 RUN_FLAG = False
 # 串行化所有数据库访问（可重入，允许已持锁的代码再次调用数据库函数）
 DB_LOCK = threading.RLock()
+_POOL_DEPTH = 0
+_POOLED_IN_USE = 0
+_POOLED_CONN = None
+_POOLED_DB = None
+
+
+def _open_connection(dbname, *, shared=False):
+    conn = sqlite3.connect(dbname, timeout=30, check_same_thread=not shared) if shared else sqlite3.connect(dbname, timeout=30)
+    try:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()
+        if isinstance(mode, (tuple, list)) and mode and isinstance(mode[0], str) and mode[0].lower() == "wal":
+            conn.execute("PRAGMA synchronous=NORMAL")
+    except (sqlite3.Error, AttributeError, TypeError):
+        pass
+    return conn
+
+
+def _close_pooled_locked():
+    global _POOLED_CONN, _POOLED_DB
+    conn = _POOLED_CONN
+    _POOLED_CONN = None
+    _POOLED_DB = None
+    if conn is not None:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
+
+@contextmanager
+def connection_scope():
+    """Reuse one serialized SQLite connection across a sync/retry run, closing it on exit."""
+    global _POOL_DEPTH
+    with DB_LOCK:
+        _POOL_DEPTH += 1
+    try:
+        yield
+    finally:
+        with DB_LOCK:
+            _POOL_DEPTH = max(0, _POOL_DEPTH - 1)
+            if _POOL_DEPTH == 0 and _POOLED_IN_USE == 0:
+                _close_pooled_locked()
 
 
 def connect_sql(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
+        global _POOLED_CONN, _POOLED_DB, _POOLED_IN_USE
         with DB_LOCK:
+            cfg = getConfig()
+            dbname = cfg['db']['dbname']
+            reuse = _POOL_DEPTH > 0 and dbname != ':memory:'
+            if reuse and _POOLED_IN_USE == 0:
+                if _POOLED_CONN is not None and _POOLED_DB != dbname:
+                    _close_pooled_locked()
+                if _POOLED_CONN is None:
+                    _POOLED_CONN = _open_connection(dbname, shared=True)
+                    _POOLED_DB = dbname
+                conn = _POOLED_CONN
+                _POOLED_IN_USE += 1
+                try:
+                    return func(conn, *args, **kwargs)
+                except sqlite3.Error:
+                    if conn is _POOLED_CONN:
+                        try:
+                            if getattr(conn, 'in_transaction', False):
+                                conn.rollback()
+                        except sqlite3.Error:
+                            pass
+                        _close_pooled_locked()
+                    raise
+                except Exception:
+                    if conn is _POOLED_CONN and getattr(conn, 'in_transaction', False):
+                        try:
+                            conn.rollback()
+                        except sqlite3.Error:
+                            _close_pooled_locked()
+                    raise
+                finally:
+                    _POOLED_IN_USE = max(0, _POOLED_IN_USE - 1)
+                    if _POOLED_IN_USE == 0:
+                        if conn is _POOLED_CONN and getattr(conn, 'in_transaction', False):
+                            try:
+                                conn.rollback()
+                            except sqlite3.Error:
+                                _close_pooled_locked()
+                        if _POOL_DEPTH == 0:
+                            _close_pooled_locked()
             conn = None
             try:
-                cfg = getConfig()
-                conn = sqlite3.connect(cfg['db']['dbname'], timeout=30)
+                conn = _open_connection(dbname)
                 return func(conn, *args, **kwargs)
             finally:
                 if conn:
@@ -31,28 +113,33 @@ def connect_sql(func):
 @connect_sql
 def fetchall(conn, query, params=()):
     cursor = conn.cursor()
-    cursor.execute(query, params)
-    rst = cursor.fetchall()
-    cursor.close()
-    return rst
+    try:
+        cursor.execute(query, params)
+        return cursor.fetchall()
+    finally:
+        cursor.close()
 
 
 @connect_sql
 def fetch_first_val(conn, query, params=()):
     cursor = conn.cursor()
-    cursor.execute(query, params)
-    rst = cursor.fetchone()
-    cursor.close()
-    return rst[0]
+    try:
+        cursor.execute(query, params)
+        rst = cursor.fetchone()
+        return rst[0]
+    finally:
+        cursor.close()
 
 
 @connect_sql
 def fetchall_to_table(conn, query, params=()):
     cursor = conn.cursor()
-    cursor.execute(query, params)
-    rst = cursor.fetchall()
-    columns = [column[0] for column in cursor.description]
-    cursor.close()
+    try:
+        cursor.execute(query, params)
+        rst = cursor.fetchall()
+        columns = [column[0] for column in cursor.description]
+    finally:
+        cursor.close()
     results = []
     for row in rst:
         results.append(dict(zip(columns, row)))
@@ -97,17 +184,21 @@ def execute_insert(conn, query, params=()):
 @connect_sql
 def execute_manny(conn, query, params=()):
     cursor = conn.cursor()
-    cursor.executemany(query, params)
-    conn.commit()
-    cursor.close()
+    try:
+        cursor.executemany(query, params)
+        conn.commit()
+    finally:
+        cursor.close()
 
 
 @connect_sql
 def execute_update(conn, query, params=()):
     cursor = conn.cursor()
-    cursor.execute(query, params)
-    conn.commit()
-    cursor.close()
+    try:
+        cursor.execute(query, params)
+        conn.commit()
+    finally:
+        cursor.close()
 
 
 def check_and_add_sql(sql, params, data):

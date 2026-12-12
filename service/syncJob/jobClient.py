@@ -9,8 +9,9 @@ import posixpath
 import threading
 import time
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict, defaultdict, deque
-from collections.abc import Mapping
+from collections.abc import ItemsView, Mapping
 
 from apscheduler.executors.pool import ThreadPoolExecutor as SchedulerThreadPool
 from apscheduler.jobstores.base import JobLookupError
@@ -18,12 +19,15 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from pathspec import PathSpec
 from pathspec.patterns.gitwildmatch import GitWildMatchPattern
 
+from common import sqlBase
 from common.config import getConfig
 from common.directoryCache import source_listing
 from common.LNG import G
 from common.fileRetryReason import FileRetryError, renderReason
 from common.fileFingerprint import contentHashes, contentHashesDiffer
 from common.snapshotEntry import SnapshotEntry as _SnapshotEntry
+from service.storage.backupCipher import BackupNamespaceError
+from service.storage.drivers.base import RAPID_UPLOAD, TransferCancelled
 from service.storage.localAccess import LocalPathError
 from service.storage.drivers.scanState import scanning_child
 from mapper import jobMapper
@@ -44,6 +48,18 @@ MAX_TASK_INFO_FAILURES = 5
 ABORT_DRAIN_SECONDS = 60
 _OTHER_STATUSES = frozenset((3, 4, 5, 6, 8, 9))
 _STATUS_TO_BUCKET = {0: 'wait', 1: 'running', 2: 'success', 7: 'fail', -1: 'other'}
+_MISSING = object()
+
+
+class _DirectoryEntryItemsView(ItemsView):
+    def __iter__(self):
+        for name, detail in self._mapping.details.items():
+            if detail is None:
+                yield name, {}
+            elif isinstance(detail, dict):
+                yield name, ({} if detail['isDir'] else detail['size'])
+            else:
+                yield name, detail
 
 
 class _DirectoryEntryView(Mapping):
@@ -62,11 +78,30 @@ class _DirectoryEntryView(Mapping):
             return detail
         return {} if detail['isDir'] else detail['size']
 
+    def __contains__(self, name):
+        return name in self.details
+
     def __iter__(self):
         return iter(self.details)
 
     def __len__(self):
         return len(self.details)
+
+    def get(self, name, default=None):
+        detail = self.details.get(name, _MISSING)
+        if detail is _MISSING:
+            return default
+        if detail is None:
+            return {}
+        if not isinstance(detail, dict):
+            return detail
+        return {} if detail['isDir'] else detail['size']
+
+    def keys(self):
+        return self.details.keys()
+
+    def items(self):
+        return _DirectoryEntryItemsView(self)
 
 
 def _statusBucket(status):
@@ -183,12 +218,28 @@ def validateJobPaths(source, destinations, overlaps):
         raise FileRetryError('destination_paths_overlap')
 
 
+class _BreakFlagCancel:
+    __slots__ = ('jobTask', 'event')
+
+    def __init__(self, jobTask):
+        self.jobTask = jobTask
+        self.event = jobTask._cancelEvent()
+
+    def is_set(self):
+        return bool(self.jobTask.breakFlag) or self.event.is_set()
+
+    def wait(self, timeout=None):
+        if self.jobTask.breakFlag:
+            return True
+        return self.event.wait(timeout)
+
+
 class CopyItem:
     __slots__ = (
         'jobTask', 'alistClient', 'taskId', 'srcPath', 'dstPath', 'fileName',
         'fileSize', 'copyType', 'alistTaskId', 'status', 'progress',
         'rapidUpload', 'errMsg', 'createTime', 'doingKey', 'canVerify',
-        'copyLimiter',
+        'copyLimiter', 'started',
     )
 
     def __init__(self, srcPath, dstPath, fileName, fileSize, method, jobTask, canVerify=False):
@@ -210,39 +261,94 @@ class CopyItem:
         # 已知目标处原本没有同大小文件：引擎报错时可通过检查目标确认是否实际送达
         self.canVerify = canVerify
         self.copyLimiter = None
+        self.started = False
 
     def doByThread(self):
+        submit = getattr(self.jobTask, '_submitCopyWorker', None)
+        if callable(submit):
+            submit(self.doIt)
+            return
         doThread = threading.Thread(target=self.doIt)
         doThread.start()
 
     def doIt(self):
         try:
+            with self.jobTask._stateLock():
+                if self.doingKey is not None and self.doingKey not in self.jobTask.doing:
+                    return
+                self.started = True
             self._doIt()
         finally:
-            limiter = getattr(self, 'copyLimiter', None)
-            if limiter is not None:
+            with self.jobTask._stateLock():
+                limiter = getattr(self, 'copyLimiter', None)
                 self.copyLimiter = None
+            if limiter is not None:
                 limiter.release()
                 self.jobTask._wake()
 
-    def _doIt(self):
+    def _canDirectTaoSyncCopy(self):
+        client = self.alistClient
+        if not isinstance(client, engineService.TaoSyncClient):
+            return False
+        defaults = getattr(engineService.TaoSyncClient, '_DEFAULT_ASYNC_COPY_METHODS', None)
+        if not defaults:
+            return False
+        clientType = type(client)
+        for name, expected in defaults.items():
+            if name in client.__dict__ or getattr(clientType, name, None) is not expected:
+                return False
+        return True
+
+    def _doDirectTaoSyncCopy(self):
+        def onProgress(value):
+            if value >= 1:
+                return
+            self.progress = round(max(0.0, min(1.0, float(value))) * 100, 2)
+
         try:
-            if self.jobTask.breakFlag:
-                self.status = 4
-            else:
-                self.alistTaskId = self.alistClient.copyFile(self.srcPath, self.dstPath, self.fileName)
-        except Exception as e:
-            self.errMsg = failure_reason(e)
+            result = self.alistClient.copyFileDirect(
+                self.srcPath, self.dstPath, self.fileName,
+                progress=onProgress,
+                cancel=_BreakFlagCancel(self.jobTask),
+            )
+        except TransferCancelled:
+            self.status = 4
+            self.errMsg = 'transfer cancelled'
+        except (LocalPathError, BackupNamespaceError) as exc:
             self.status = 7
+            self.errMsg = LocalPathError(*exc.args)
+        except Exception as exc:
+            self.status = 7
+            self.errMsg = failure_reason(exc) or None
         else:
-            if self.status == 4:
-                pass
-            elif self.alistTaskId is None:
-                self.status = 2
-            elif self.status != 4:
-                self.checkAndGetStatus()
-                if self.status == 7 and self.canVerify and not self.jobTask.breakFlag and not isinstance(self.errMsg, LocalPathError):
-                    self.verifyDelivered()
+            self.rapidUpload = result == RAPID_UPLOAD
+            self.progress = 100.0
+            self.status = 2
+            return
+        if self.status == 7 and self.canVerify and not self.jobTask.breakFlag and not isinstance(self.errMsg, LocalPathError):
+            self.verifyDelivered()
+
+    def _doIt(self):
+        if self.jobTask.breakFlag:
+            self.status = 4
+        elif self._canDirectTaoSyncCopy():
+            self.status = 1
+            self._doDirectTaoSyncCopy()
+        else:
+            try:
+                self.alistTaskId = self.alistClient.copyFile(self.srcPath, self.dstPath, self.fileName)
+            except Exception as e:
+                self.errMsg = failure_reason(e)
+                self.status = 7
+            else:
+                if self.status == 4:
+                    pass
+                elif self.alistTaskId is None:
+                    self.status = 2
+                elif self.status != 4:
+                    self.checkAndGetStatus()
+                    if self.status == 7 and self.canVerify and not self.jobTask.breakFlag and not isinstance(self.errMsg, LocalPathError):
+                        self.verifyDelivered()
         self.endIt()
 
     def verifyDelivered(self):
@@ -428,6 +534,8 @@ class JobTask:
         self.firstSync = None
         # 手动中止标识
         self.breakFlag = False
+        # 内部异常导致的中止（如工作线程启动失败），区别于用户手动中止
+        self.internalAbort = False
         # A complete source-tree view, keyed by normalized relative path.
         self.sourceSnapshot = {}
         self.sourceScanAttempted = False
@@ -661,6 +769,7 @@ class JobTask:
     def completeCopy(self, copyItem):
         """复制线程结束回调：移出进行中队列并记录结果（已被中止流程接管的不重复记录）。"""
         shouldCheckpoint = False
+        limiter = None
         with self._stateLock():
             if self.doing.pop(copyItem.doingKey, None) is None:
                 return
@@ -673,6 +782,10 @@ class JobTask:
                 )
                 if shouldCheckpoint:
                     self.__dict__['_pendingCheckpoints'] = self.__dict__.get('_pendingCheckpoints', 0) + 1
+                    limiter = getattr(copyItem, 'copyLimiter', None)
+                    copyItem.copyLimiter = None
+        if limiter is not None:
+            limiter.release()
         self._wake()
         if shouldCheckpoint:
             try:
@@ -703,11 +816,14 @@ class JobTask:
             if delivered != expected:
                 return
             directories = []
+            checkpointedDirs = self.__dict__.setdefault('_checkpointedDirs', set())
             parent = posixpath.dirname(relativePath)
             while parent:
                 directory = self.sourceSnapshot.get(parent)
                 if directory and directory['isDir']:
-                    directories.append(directory)
+                    dirKey = (directory['path'], directory.get('fingerprint'))
+                    if dirKey not in checkpointedDirs:
+                        directories.append(directory)
                 parent = posixpath.dirname(parent)
             self.__dict__['_pendingCheckpoints'] = self.__dict__.get('_pendingCheckpoints', 0) + 1
         try:
@@ -718,6 +834,10 @@ class JobTask:
             self.copyHook(srcPath, dstPath, fileName, entry['size'], status=7, errMsg=failure_reason(exc))
         else:
             with self._stateLock():
+                if directories:
+                    checkpointedDirs = self.__dict__.setdefault('_checkpointedDirs', set())
+                    for directory in directories:
+                        checkpointedDirs.add((directory['path'], directory.get('fingerprint')))
                 if self.__dict__.get('deliveredSourceFiles', {}).get(relativePath) == expected:
                     self.deliveredSourceFiles.pop(relativePath, None)
         finally:
@@ -826,6 +946,8 @@ class JobTask:
                     logging.getLogger().exception(exc)
                     self._failUnstartedCopies(started[index:], exc)
                     break
+            if self.breakFlag:
+                break
             moreFlush = False
             if time.monotonic() >= nextFlushRetryAt:
                 try:
@@ -845,8 +967,9 @@ class JobTask:
         errMsg = failure_reason(error)
         limiters = []
         with self._stateLock():
+            wasAborted = self.breakFlag
             for copyItem in copyItems:
-                if copyItem.doingKey not in self.doing:
+                if copyItem.doingKey not in self.doing or getattr(copyItem, 'started', False):
                     continue
                 self.doing.pop(copyItem.doingKey)
                 limiter = copyItem.copyLimiter
@@ -854,10 +977,54 @@ class JobTask:
                 if limiter is not None:
                     limiters.append(limiter)
                 self.finish.append(copyItem.toRecord(status=7, errMsg=errMsg))
+            if not wasAborted:
+                if getattr(self, 'fatalError', None) is None:
+                    self.fatalError = errMsg
+                self.internalAbort = True
             self.breakFlag = True
         for limiter in limiters:
             limiter.release()
         self._wake()
+
+    def _copyWorkerLimit(self):
+        if getattr(self, 'directoryCopyLimits', False):
+            mounts = getattr(getattr(self, 'alistClient', None), 'mounts', None)
+            if isinstance(mounts, dict) and mounts:
+                limiters = getattr(engineService, 'copyLimiters', {})
+                total = 0
+                for m in mounts.values():
+                    limiter = limiters.get(('mount', m.get('id'))) if isinstance(m, dict) else None
+                    limit = getattr(limiter, 'limit', None)
+                    if limit is None and isinstance(m, dict):
+                        limit = m.get('copyConcurrency')
+                    total += max(1, int(limit or MAX_ACTIVE_COPY))
+                return max(MAX_ACTIVE_COPY, min(total, 128))
+            return 32
+        limiter = getattr(self, 'copyLimiter', None)
+        if limiter is not None:
+            return max(MAX_ACTIVE_COPY, min(int(getattr(limiter, 'limit', MAX_ACTIVE_COPY)), 128))
+        return MAX_ACTIVE_COPY
+
+    def _submitCopyWorker(self, fn):
+        retired = None
+        with self._stateLock():
+            executor = self.__dict__.get('_copyExecutor')
+            currentLimit = self.__dict__.get('_copyExecutorLimit', 0)
+            if executor is None or len(self.doing) > currentLimit:
+                desired = self._copyWorkerLimit()
+                if executor is None or desired > currentLimit:
+                    if executor is not None:
+                        retired = executor
+                        self.__dict__.setdefault('_retiredCopyExecutors', []).append(executor)
+                    executor = ThreadPoolExecutor(
+                        max_workers=desired,
+                        thread_name_prefix='taosync-copy',
+                    )
+                    self.__dict__['_copyExecutor'] = executor
+                    self.__dict__['_copyExecutorLimit'] = desired
+        if retired is not None:
+            retired.shutdown(wait=False)
+        executor.submit(fn)
 
     def taskSubmit(self):
         """
@@ -865,32 +1032,35 @@ class JobTask:
         :return:
         """
         try:
-            self.runTransfers()
-            if self._jobRemoved():
-                return
-            if self.job.get('method') == 2 and not self.breakFlag and self.sourceScanAttempted:
-                # 逐个文件判断：所有目标都已验证送达的文件才删除源文件，失败的文件不再阻塞其他文件
-                self.finalizeMove()
-            self.commitSourceSnapshot()
-            with self._stateLock():
-                self.finalized = True
-                finishItems = list(self.finish)
-            if finishItems:
-                jobMapper.addJobTaskItemMany(finishItems)
-            try:
-                self.updateTaskStatus()
-            except Exception as e:
-                if not self._jobRemoved():
-                    logging.getLogger().exception(e)
-        finally:
-            if self._jobRemoved():
-                # 作业在运行中被删除：清理本任务可能在删除之后写入的记录
+            with sqlBase.connection_scope():
                 try:
-                    jobMapper.deleteJobTaskByTaskId(self.taskId)
-                except Exception as e:
-                    logging.getLogger().exception(e)
-            self.jobClient.finishRun(self)
+                    self.runTransfers()
+                    if self._jobRemoved():
+                        return
+                    if self.job.get('method') == 2 and not self.breakFlag and self.sourceScanAttempted:
+                        # 逐个文件判断：所有目标都已验证送达的文件才删除源文件，失败的文件不再阻塞其他文件
+                        self.finalizeMove()
+                    self.commitSourceSnapshot()
+                    with self._stateLock():
+                        self.finalized = True
+                        finishItems = list(self.finish)
+                    if finishItems:
+                        jobMapper.addJobTaskItemMany(finishItems)
+                    try:
+                        self.updateTaskStatus()
+                    except Exception as e:
+                        if not self._jobRemoved():
+                            logging.getLogger().exception(e)
+                finally:
+                    if self._jobRemoved():
+                        # 作业在运行中被删除：清理本任务可能在删除之后写入的记录
+                        try:
+                            jobMapper.deleteJobTaskByTaskId(self.taskId)
+                        except Exception as e:
+                            logging.getLogger().exception(e)
+        finally:
             self._releaseRunMemory()
+            self.jobClient.finishRun(self)
 
     def _releaseRunMemory(self):
         """Break thread/item reference cycles so JobTask is freed immediately once finishRun drops it."""
@@ -899,9 +1069,20 @@ class JobTask:
             self.doing.clear()
             if hasattr(self, 'currentTasks'):
                 self.currentTasks = {}
+            executor = self.__dict__.pop('_copyExecutor', None)
+            self.__dict__.pop('_copyExecutorLimit', None)
+            retired = self.__dict__.pop('_retiredCopyExecutors', None) or []
+        wait = not getattr(self, 'breakFlag', False)
+        if executor is not None:
+            executor.shutdown(wait=wait)
+        for oldExecutor in retired:
+            oldExecutor.shutdown(wait=wait)
         self.previousSourceSnapshot = None
         if hasattr(self, 'deliveredSourceFiles'):
             self.deliveredSourceFiles.clear()
+        checkpointedDirs = self.__dict__.pop('_checkpointedDirs', None)
+        if checkpointedDirs is not None:
+            checkpointedDirs.clear()
         self.syncThread = None
         self.submitThread = None
 
@@ -920,7 +1101,19 @@ class JobTask:
             event = self.__dict__.setdefault('spaceEvent', threading.Event())
         return event
 
+    def _cancelEvent(self):
+        event = self.__dict__.get('cancelEvent')
+        if event is None:
+            event = self.__dict__.setdefault('cancelEvent', threading.Event())
+        if self.breakFlag:
+            event.set()
+        return event
+
     def _wake(self):
+        if self.breakFlag:
+            cancel = self.__dict__.get('cancelEvent')
+            if cancel is not None:
+                cancel.set()
         self._wakeEvent().set()
         self._spaceEvent().set()
 
@@ -1609,7 +1802,8 @@ class JobTask:
             if isSrc and firstDst:
                 self.recordSourceEntries(path, rootPath, entries, details)
                 if (not returnDetails
-                        and isinstance(self.alistClient, engineService.TaoSyncClient)):
+                        and isinstance(entries, _DirectoryEntryView)
+                        and entries.details is details):
                     for name, detail in details.items():
                         details[name] = None if detail['isDir'] else detail['size']
             return (entries, details) if returnDetails else entries
@@ -1677,14 +1871,38 @@ class JobTask:
     def recordSourceEntries(self, path, rootPath, entries, details=None):
         self.sourceScanAttempted = True
         relativeBase = path[len(rootPath):].strip('/') if path.startswith(rootPath) else ''
+        prefix = relativeBase + '/' if relativeBase else ''
+        sourceSnapshot = self.sourceSnapshot
+        if (details is not None and isinstance(entries, _DirectoryEntryView)
+                and entries.details is details):
+            for name, detail in details.items():
+                isDirectory = name.endswith('/')
+                cleanName = name[:-1] if isDirectory else name
+                relativePath = (prefix + cleanName) if cleanName else relativeBase
+                if isinstance(detail, dict):
+                    size = None if isDirectory else detail.get('size')
+                    fingerprint = detail.get('fingerprint')
+                    hashes = detail.get('contentHashes') or None
+                else:
+                    size = None if isDirectory else detail
+                    fingerprint = None
+                    hashes = None
+                sourceSnapshot[relativePath] = _SnapshotEntry(
+                    relativePath,
+                    1 if isDirectory else 0,
+                    size,
+                    fingerprint=fingerprint,
+                    contentHashes=hashes,
+                )
+            return
         for name, size in entries.items():
             isDirectory = name.endswith('/')
             cleanName = name[:-1] if isDirectory else name
-            relativePath = '/'.join(item for item in (relativeBase, cleanName) if item)
+            relativePath = (prefix + cleanName) if cleanName else relativeBase
             detail = (details or {}).get(name) or {}
             fingerprint = detail.get('fingerprint')
             hashes = detail.get('contentHashes') or None
-            self.sourceSnapshot[relativePath] = _SnapshotEntry(
+            sourceSnapshot[relativePath] = _SnapshotEntry(
                 relativePath,
                 1 if isDirectory else 0,
                 None if isDirectory else size,
@@ -2104,6 +2322,9 @@ class JobTask:
         if getattr(self, 'timedOut', False):
             status = 5
             errMsg = G('task_timeout_abort').format(self.taskId, round(self.timeoutSeconds / 3600, 2))
+        elif getattr(self, 'internalAbort', False):
+            status = 6
+            errMsg = getattr(self, 'fatalError', None)
         elif self.breakFlag:
             status = 7
         elif getattr(self, 'fatalError', None):

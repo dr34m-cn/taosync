@@ -10,6 +10,10 @@ CU_VERSION = 260718
 @sqlBase.connect_sql
 def init_sql(conn):
     cuVersion = CU_VERSION
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+    except Exception:
+        pass
     cursor = conn.cursor()
     cursor.execute("SELECT name FROM sqlite_master WHERE name='user_list'")
     userTableExists = cursor.fetchone() is not None

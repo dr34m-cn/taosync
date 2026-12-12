@@ -42,6 +42,90 @@ def _get_mount_refresh_lock(mount_id, auth_version):
         return _mount_refresh_locks.setdefault(key, threading.Lock())
 
 
+def _execute_transfer(client, source_path, destination_path, delete_source, progress, cancel):
+    uncertain = []
+    try:
+        source_mount, source_relative = client.resolve(source_path)
+        destination_mount, destination_relative = client.resolve(destination_path)
+        source_driver = client.getDriver(source_mount)
+        destination_driver = client.getDriver(destination_mount)
+        native_move = getattr(source_driver, "can_move_to", None)
+        if delete_source and callable(native_move) and native_move(destination_driver):
+            uncertain.extend(((source_mount, source_relative), (destination_mount, destination_relative)))
+            moved = source_driver.move_to(source_relative, destination_driver, destination_relative,
+                                          progress, cancel)
+            client._invalidateScanPath(source_mount, source_relative)
+            client._invalidateScanPath(destination_mount, destination_relative)
+            client._listingChange(source_mount, source_relative, 'delete')
+            kind = ('directory' if moved['is_dir'] else 'file') if moved else 'unknown'
+            client._listingChange(destination_mount, destination_relative, kind, moved.get('size') if moved else None)
+            uncertain.clear()
+            return None
+        with ExitStack() as scopes:
+            scopes.enter_context(client._scanScope(source_mount))
+            if destination_mount["id"] != source_mount["id"]:
+                scopes.enter_context(client._scanScope(destination_mount))
+            metadata = client.fileMetadata(source_mount, source_relative)
+            size = int(metadata.get("size") or 0)
+            if source_path == destination_path:
+                return None
+            uncertain.append((destination_mount, destination_relative))
+            native_copy = getattr(source_driver, "can_copy_to", None)
+            same_name = posixpath.basename(source_relative) == posixpath.basename(destination_relative)
+            if source_mount["id"] == destination_mount["id"]:
+                result = source_driver.copy(
+                    source_relative,
+                    destination_relative,
+                    size=size,
+                    progress=progress,
+                    cancel=cancel,
+                    metadata=metadata,
+                )
+                if not isinstance(destination_driver, AliyunDriveDriver) and destination_mount['driverType'] != 'crypt':
+                    client._invalidateScanPath(destination_mount, destination_relative)
+            elif same_name and callable(native_copy) and native_copy(destination_driver):
+                result = source_driver.copy_to(
+                    source_relative,
+                    destination_driver,
+                    destination_relative,
+                    size=size,
+                    progress=progress,
+                    cancel=cancel,
+                    metadata=metadata,
+                )
+            else:
+                result = stream_transfer(
+                    source_driver,
+                    source_relative,
+                    destination_driver,
+                    destination_relative,
+                    size,
+                    progress,
+                    cancel,
+                    metadata,
+                )
+                client._rememberHash(source_mount, source_relative, metadata)
+        client._listingChange(destination_mount, destination_relative, 'file', size)
+        uncertain.clear()
+        if delete_source:
+            # The destination commit is complete. A late cancellation
+            # must not relabel it or remove its source.
+            if cancel is not None and cancel.is_set():
+                return result
+            uncertain.append((source_mount, source_relative))
+            source_driver.delete(source_relative)
+            client._invalidateScanPath(source_mount, source_relative)
+            client._listingChange(source_mount, source_relative, 'delete')
+            uncertain.clear()
+        return result
+    finally:
+        for mount, path in uncertain:
+            try:
+                client._listingChange(mount, path, 'unknown')
+            except Exception:
+                logging.getLogger(__name__).exception('Could not invalidate directory listing after transfer')
+
+
 class _CopyTask:
     def __init__(self, client, source_path, destination_path, delete_source=False):
         self.client = client
@@ -79,83 +163,11 @@ class _CopyTask:
     def _run(self):
         with self.lock:
             self.state = 1
-        uncertain = []
         try:
-            source_mount, source_relative = self.client.resolve(self.source_path)
-            destination_mount, destination_relative = self.client.resolve(self.destination_path)
-            source_driver = self.client.getDriver(source_mount)
-            destination_driver = self.client.getDriver(destination_mount)
-            native_move = getattr(source_driver, "can_move_to", None)
-            if self.delete_source and callable(native_move) and native_move(destination_driver):
-                uncertain.extend(((source_mount, source_relative), (destination_mount, destination_relative)))
-                moved = source_driver.move_to(source_relative, destination_driver, destination_relative,
-                                              self._report, self.cancel_event)
-                self.client._invalidateScanPath(source_mount, source_relative)
-                self.client._invalidateScanPath(destination_mount, destination_relative)
-                self.client._listingChange(source_mount, source_relative, 'delete')
-                kind = ('directory' if moved['is_dir'] else 'file') if moved else 'unknown'
-                self.client._listingChange(destination_mount, destination_relative, kind, moved.get('size') if moved else None)
-                uncertain.clear()
-                self._succeed()
-                return
-            with ExitStack() as scopes:
-                scopes.enter_context(self.client._scanScope(source_mount))
-                if destination_mount["id"] != source_mount["id"]:
-                    scopes.enter_context(self.client._scanScope(destination_mount))
-                metadata = self.client.fileMetadata(source_mount, source_relative)
-                size = int(metadata.get("size") or 0)
-                if self.source_path == self.destination_path:
-                    self._succeed()
-                    return
-                uncertain.append((destination_mount, destination_relative))
-                native_copy = getattr(source_driver, "can_copy_to", None)
-                same_name = posixpath.basename(source_relative) == posixpath.basename(destination_relative)
-                if source_mount["id"] == destination_mount["id"]:
-                    result = source_driver.copy(
-                        source_relative,
-                        destination_relative,
-                        size=size,
-                        progress=self._report,
-                        cancel=self.cancel_event,
-                        metadata=metadata,
-                    )
-                    if not isinstance(destination_driver, AliyunDriveDriver) and destination_mount['driverType'] != 'crypt':
-                        self.client._invalidateScanPath(destination_mount, destination_relative)
-                elif same_name and callable(native_copy) and native_copy(destination_driver):
-                    result = source_driver.copy_to(
-                        source_relative,
-                        destination_driver,
-                        destination_relative,
-                        size=size,
-                        progress=self._report,
-                        cancel=self.cancel_event,
-                        metadata=metadata,
-                    )
-                else:
-                    result = stream_transfer(
-                        source_driver,
-                        source_relative,
-                        destination_driver,
-                        destination_relative,
-                        size,
-                        self._report,
-                        self.cancel_event,
-                        metadata,
-                    )
-                    self.client._rememberHash(source_mount, source_relative, metadata)
-            self.client._listingChange(destination_mount, destination_relative, 'file', size)
-            uncertain.clear()
-            if self.delete_source:
-                # The destination commit is complete. A late cancellation
-                # must not relabel it or remove its source.
-                if self.cancel_event.is_set():
-                    self._succeed(result)
-                    return
-                uncertain.append((source_mount, source_relative))
-                source_driver.delete(source_relative)
-                self.client._invalidateScanPath(source_mount, source_relative)
-                self.client._listingChange(source_mount, source_relative, 'delete')
-                uncertain.clear()
+            result = _execute_transfer(
+                self.client, self.source_path, self.destination_path,
+                self.delete_source, self._report, self.cancel_event,
+            )
             self._succeed(result)
         except TransferCancelled:
             with self.lock:
@@ -166,11 +178,6 @@ class _CopyTask:
                 self.state = 7
                 self.error = exc.args if isinstance(exc, (LocalPathError, BackupNamespaceError)) else str(exc)
         finally:
-            for mount, path in uncertain:
-                try:
-                    self.client._listingChange(mount, path, 'unknown')
-                except Exception:
-                    logging.getLogger(__name__).exception('Could not invalidate directory listing after transfer')
             with self.lock:
                 delete_when_done = self.delete_when_done
             self.finished.set()
@@ -424,16 +431,28 @@ class TaoSyncClient:
         """Return driver metadata without changing fileListApi's legacy shape."""
         entries = self._entries(path, useCache, scanInterval)
         cloudHashes = bool(path.strip('/')) and self.resolve(path)[0].get('driverType') == 'aliyun'
-        result = {
-            item["name"] + "/" if item["is_dir"] else item["name"]: {
-                "isDir": 1 if item["is_dir"] else 0,
-                "size": None if item["is_dir"] else int(item.get("size") or 0),
+        result = {}
+        clear_entries = isinstance(entries, list)
+        for index in range(len(entries)):
+            item = entries[index]
+            if clear_entries:
+                entries[index] = None
+            is_dir = bool(item["is_dir"])
+            key = item["name"] + "/" if is_dir else item["name"]
+            detail = {
+                "isDir": 1 if is_dir else 0,
+                "size": None if is_dir else int(item.get("size") or 0),
                 "fingerprint": item.get("fingerprint"),
-                **({"contentHashes": item["contentHashes"]} if cloudHashes and item.get("contentHashes") else {}),
-                **{key: item[key] for key in ("sha1", "created_at", "modified_at") if item.get(key) is not None},
             }
-            for item in entries
-        }
+            if cloudHashes:
+                hashes = item.get("contentHashes")
+                if hashes:
+                    detail["contentHashes"] = hashes
+            for extra in ("sha1", "created_at", "modified_at"):
+                val = item.get(extra)
+                if val is not None:
+                    detail[extra] = val
+            result[key] = detail
         if spec and result:
             rootPath = rootPath or path
             current = normalize_path(path)
@@ -527,6 +546,12 @@ class TaoSyncClient:
 
     def copyFile(self, srcDir, dstDir, name):
         return self._startCopyTask(srcDir, dstDir, name, delete_source=False)
+
+    def copyFileDirect(self, srcDir, dstDir, name, *, progress=None, cancel=None):
+        """Run an internal copy directly on the caller's worker thread."""
+        source = child_path(srcDir, name)
+        destination = child_path(dstDir, name)
+        return _execute_transfer(self, source, destination, False, progress, cancel)
 
     def _startCopyTask(self, srcDir, dstDir, name, delete_source):
         source = child_path(srcDir, name)
@@ -643,3 +668,9 @@ class TaoSyncClient:
                         session.close()
                     except Exception:
                         pass
+
+
+TaoSyncClient._DEFAULT_ASYNC_COPY_METHODS = {
+    name: getattr(TaoSyncClient, name)
+    for name in ('copyFile', 'taskInfo', 'copyTaskCancel', 'copyTaskDelete', 'waitTask')
+}
