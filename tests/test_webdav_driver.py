@@ -919,6 +919,216 @@ class WebDavLoopbackProtocolTests(unittest.TestCase):
                 self.assertEqual(driver.list("/"), [])
             self.assertEqual(pause.call_count, 2)
 
+    def test_recursive_delete_clears_known_dirs_for_subsequent_streaming_upload(self):
+        with tempfile.TemporaryDirectory() as srv_dir, LoopbackWebDavServer(
+            srv_dir, base_path="/dav", nonempty_delete_409=True
+        ) as srv:
+            driver = WebDavDriver({"url": srv.url, "username": "alice", "password": "secret-password"})
+            self.addCleanup(driver.close)
+            driver.upload("/recreate/old.txt", io.BytesIO(b"old-data"), 8)
+            self.assertTrue(driver._is_known_dir("/recreate"))
+
+            driver.delete("/recreate")
+            self.assertFalse((Path(srv_dir) / "recreate").exists())
+            self.assertFalse(driver._is_known_dir("/recreate"))
+
+            # Subsequent non-retryable streaming upload must recreate /recreate cleanly.
+            driver.upload("/recreate/new.txt", io.BytesIO(b"new-stream-data"), 15)
+            self.assertEqual((Path(srv_dir) / "recreate" / "new.txt").read_bytes(), b"new-stream-data")
+
+    def test_digest_streaming_auth_propagates_cancel_and_reuses_thread_nonce(self):
+        with tempfile.TemporaryDirectory() as srv_dir, LoopbackWebDavServer(
+            srv_dir, base_path="/dav", auth_mode="digest", username="bob", password="digest-secret"
+        ) as srv:
+            driver = WebDavDriver({"url": srv.url, "username": "bob", "password": "digest-secret"})
+            self.addCleanup(driver.close)
+
+            # Cancelled event must never be swallowed by _prepare_streaming_auth.
+            cancelled = threading.Event()
+            cancelled.set()
+            with self.assertRaises(TransferCancelled):
+                driver._prepare_streaming_auth(cancel=cancelled)
+
+            # Same worker thread primes Digest nonce once via OPTIONS, then reuses it across uploads.
+            driver.upload("/f0.bin", io.BytesIO(b"body-0"), 6)
+            options_after_first = sum(1 for m, _, _ in srv.requests_log if m == "OPTIONS")
+            self.assertGreater(options_after_first, 0)
+            for idx in (1, 2):
+                driver.upload(f"/f{idx}.bin", io.BytesIO(f"body-{idx}".encode()), 6)
+            options_after_third = sum(1 for m, _, _ in srv.requests_log if m == "OPTIONS")
+            self.assertEqual(options_after_third, options_after_first)
+
+            # A brand-new worker thread primes its own thread-local nonce once and reuses it.
+            err = []
+            worker_options = []
+
+            def other_thread():
+                try:
+                    driver.upload("/from_worker2_a.bin", io.BytesIO(b"worker2a"), 8)
+                    worker_options.append(sum(1 for m, _, _ in srv.requests_log if m == "OPTIONS"))
+                    driver.upload("/from_worker2_b.bin", io.BytesIO(b"worker2b"), 8)
+                    worker_options.append(sum(1 for m, _, _ in srv.requests_log if m == "OPTIONS"))
+                except BaseException as exc:
+                    err.append(exc)
+
+            t = threading.Thread(target=other_thread)
+            t.start()
+            t.join(timeout=5)
+            self.assertEqual(err, [])
+            self.assertEqual(len(worker_options), 2)
+            self.assertGreater(worker_options[0], options_after_third)
+            self.assertEqual(worker_options[1], worker_options[0])
+            self.assertEqual((Path(srv_dir) / "from_worker2_a.bin").read_bytes(), b"worker2a")
+            self.assertEqual((Path(srv_dir) / "from_worker2_b.bin").read_bytes(), b"worker2b")
+
+    def test_propfind_streaming_rejects_large_non_207_without_buffering_and_honors_cancel(self):
+        driver = WebDavDriver({"url": "https://dav.example.test/dav"})
+        self.addCleanup(driver.close)
+
+        class _UnreadHugeRaw:
+            def __init__(self):
+                self.read_calls = 0
+                self.decode_content = False
+
+            def read(self, amt=-1):
+                self.read_calls += 1
+                raise AssertionError("must not read huge non-207 body")
+
+        class _FakeResp:
+            status_code = 200
+            reason = "OK"
+            headers = {"Content-Length": str(500 * 1024 * 1024)}
+            _content_consumed = False
+
+            def __init__(self):
+                self.raw = _UnreadHugeRaw()
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        fake = _FakeResp()
+        with patch.object(driver, "_request", return_value=fake):
+            with self.assertRaises(WebDavError) as caught:
+                driver._propfind("/", depth=0)
+        self.assertEqual(caught.exception.status, 200)
+        self.assertEqual(fake.raw.read_calls, 0)
+        self.assertTrue(fake.closed)
+
+        # Split-chunk DOCTYPE rejection & mid-stream cancellation in streaming XML parser.
+        class _ChunkedStream:
+            def __init__(self, chunks):
+                self._chunks = list(chunks)
+
+            def read(self, size=-1):
+                return self._chunks.pop(0) if self._chunks else b""
+
+        with self.assertRaises(ValueError):
+            _parse_multistatus(_ChunkedStream([b"<?xml version='1.0'?><!DOC", b"TYPE x><d:multistatus xmlns:d='DAV:'/>"]))
+
+        cancel = threading.Event()
+        cancel.set()
+        with self.assertRaises(TransferCancelled):
+            _parse_multistatus(b'<d:multistatus xmlns:d="DAV:"/>', cancel=cancel)
+
+    def test_copy_recovers_stale_known_dirs_409_cancels_early_and_falls_back_on_proxy_codes(self):
+        with tempfile.TemporaryDirectory() as srv_dir, LoopbackWebDavServer(
+            srv_dir, base_path="/dav"
+        ) as srv:
+            driver = WebDavDriver({"url": srv.url, "username": "alice", "password": "secret-password"})
+            self.addCleanup(driver.close)
+            driver.upload("/src.txt", io.BytesIO(b"copy-body"), 9)
+
+            # Cancel must win even when src == dst.
+            cancelled = threading.Event()
+            cancelled.set()
+            with self.assertRaises(TransferCancelled):
+                driver.copy("/src.txt", "/src.txt", cancel=cancelled)
+
+            # Stale _known_dirs entry: directory vanished externally -> 409 triggers recreate + retry.
+            driver.mkdir("/gone")
+            self.assertTrue(driver._is_known_dir("/gone"))
+            shutil.rmtree(Path(srv_dir) / "gone")
+            driver.copy("/src.txt", "/gone/cloned.txt", size=9)
+            self.assertEqual((Path(srv_dir) / "gone" / "cloned.txt").read_bytes(), b"copy-body")
+
+        for proxy_status in (400, 403, 412, 500):
+            with self.subTest(proxy_status=proxy_status):
+                with tempfile.TemporaryDirectory() as srv_dir, LoopbackWebDavServer(
+                    srv_dir, base_path="/dav", copy_error_status=proxy_status
+                ) as srv:
+                    driver = WebDavDriver({"url": srv.url, "username": "alice", "password": "secret-password"})
+                    self.addCleanup(driver.close)
+                    driver.upload("/a.txt", io.BytesIO(b"proxy-fallback"), 14)
+                    driver.copy("/a.txt", "/b.txt", size=14)
+                    self.assertEqual((Path(srv_dir) / "b.txt").read_bytes(), b"proxy-fallback")
+
+    def test_pause_instant_cancel_wake_adapter_blocksize_and_download_edge_guards(self):
+        # _pause wakes immediately via cancel.wait() instead of waiting out the full backoff.
+        cancel = threading.Event()
+        timer = threading.Timer(0.05, cancel.set)
+        timer.start()
+        t0 = time.monotonic()
+        try:
+            with self.assertRaises(TransferCancelled):
+                WebDavDriver._pause(4, cancel)  # full backoff would be 4.0s
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - t0, 1.0)
+
+        # Adapter uses 256 KiB transfer blocksize.
+        driver = WebDavDriver({"url": "https://dav.example.test/dav", "verify_tls": False})
+        self.addCleanup(driver.close)
+        session = driver._session()
+        adapter = session.get_adapter("https://dav.example.test/dav")
+        self.assertEqual(adapter.poolmanager.connection_pool_kw.get("blocksize"), webdav_mod.TRANSFER_BLOCKSIZE)
+
+        # Malformed or negative Content-Length on download raises IOError.
+        for bad_len in ("not-a-number", "-5"):
+            class _BadLenResp:
+                status_code = 200
+                headers = {"Content-Length": bad_len}
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    pass
+
+            with patch.object(driver, "_request", return_value=_BadLenResp()):
+                with self.assertRaises(IOError):
+                    driver.download("/x.bin", io.BytesIO())
+
+        # Download progress is throttled for tiny chunks while always ending at 1.0.
+        tiny_chunks = [b"a" * 4096 for _ in range(64)]  # 256 KiB in 64 tiny chunks
+
+        class _TinyChunkResp:
+            status_code = 200
+            headers = {"Content-Length": str(256 * 1024)}
+            raw = None
+
+            def iter_content(self, _size):
+                return iter(tiny_chunks)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        progress_hits = []
+        out = io.BytesIO()
+        with patch.object(driver, "_request", return_value=_TinyChunkResp()):
+            driver.download("/tiny.bin", out, progress=progress_hits.append)
+        self.assertEqual(len(out.getvalue()), 256 * 1024)
+        self.assertEqual(progress_hits[-1], 1.0)
+        self.assertLess(len(progress_hits), 15)
+
+        # Unknown-size upload verifies stream EOF/completion even if _put returns early.
+        with patch.object(driver, "_put", return_value=None):
+            with self.assertRaises(IOError):
+                driver.upload("/unknown.bin", io.BytesIO(b"hello"), None)
+
     def test_upload_stream_validation_and_cancellation_prevent_corrupt_commit(self):
         with tempfile.TemporaryDirectory() as srv_dir, LoopbackWebDavServer(srv_dir, base_path="/dav") as srv:
             driver = WebDavDriver({"url": srv.url, "username": "alice", "password": "secret-password"})

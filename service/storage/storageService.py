@@ -120,12 +120,17 @@ def _validateUniqueName(engineId, name, excludeId=None):
 
 def _normalizeDriverConfig(driverType, config):
     driver = createDriver(driverType, config)
-    # Network credentials are verified on first browse. In particular, do not
-    # rotate an Aliyun refresh token before the mount row exists and can safely
-    # persist the replacement token.
-    if driverType == "local":
-        driver.list("/")
-    return dict(getattr(driver, "config", config))
+    try:
+        # Network credentials are verified on first browse. In particular, do not
+        # rotate an Aliyun refresh token before the mount row exists and can safely
+        # persist the replacement token.
+        if driverType == "local":
+            driver.list("/")
+        return dict(getattr(driver, "config", config))
+    finally:
+        close = getattr(driver, "close", None)
+        if callable(close):
+            close()
 
 
 def _validateCryptTarget(engineId, config):

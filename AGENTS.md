@@ -13,6 +13,11 @@ After a material architecture, persistence, API, or synchronization change, upda
 - **Speed-first comparison**: Compare file hashes only when hashes are already directly available without extra hashing or download/network overhead. Because computing or fetching file hashes on demand can take enormous time, falling back to simple file-size comparison (including when cached/patched entries do not carry hashes) is an intentional design choice, not a bug.
 - **Target directory caching is an explicit user choice**: Target directories are typically unchanged outside sync, or any external edits (such as manually deleting files on the target) are deliberate; forcing a live target scan in those cases can undesirably re-sync files the user intentionally removed. When target directory caching is enabled, relying on that cache is an intentional user choice and must not be treated as a bug.
 
+# Engine & Storage Driver Development
+
+- **Mandatory reading before work**: Before developing a new sync engine or built-in storage driver, or making major changes to an existing engine/driver (`service/storage/drivers/`, `service/engine/`, `service/alist/`, `service/syncJob/`), always read `doc/引擎开发规范与避坑指南.md` and verify the design and implementation against its architecture, resource lifecycle, concurrency, memory, streaming, security, and testing checklists.
+- **Continuous lesson capture**: Whenever new bugs, pitfalls, protocol quirks, or performance/memory lessons are uncovered while developing, reviewing, or stress-testing a new or existing engine/driver, record those lessons concisely in `doc/引擎开发规范与避坑指南.md` so future engine work avoids repeating them.
+
 # Markdown Documentation
 
 Before creating, modifying, or deleting a README file (including README.md and README_EN.md), obtain the user's explicit request or confirmation for that specific change in the current request. If a task appears to require a README change, list the proposed change and wait for confirmation first. Other Markdown files may be created, modified, or deleted as needed for the authorized task without additional confirmation.

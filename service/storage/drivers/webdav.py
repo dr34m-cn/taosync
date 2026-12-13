@@ -21,6 +21,7 @@ from collections import OrderedDict
 import datetime
 import email.utils
 from http.cookiejar import DefaultCookiePolicy
+import io
 import ipaddress
 import math
 import mimetypes
@@ -29,13 +30,13 @@ import re
 import tempfile
 import threading
 import time
+import warnings
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
 from requests.auth import HTTPBasicAuth, HTTPDigestAuth
-import urllib3
 from urllib3.exceptions import HTTPError as Urllib3HTTPError
 from urllib3.exceptions import InsecureRequestWarning, LocationParseError
 
@@ -43,7 +44,7 @@ from common.LNG import get_context_lang
 from common.fileFingerprint import fileFingerprint
 from common.locales import t
 
-from .base import StorageDriver, check_cancel, normalize_path
+from .base import StorageDriver, TransferCancelled, check_cancel, normalize_path
 
 
 PROVIDERS = (
@@ -68,7 +69,9 @@ MIN_TIMEOUT = 1.0
 MAX_TIMEOUT = 300.0
 POOL_CONNECTIONS = 16
 POOL_MAXSIZE = 100
+TRANSFER_BLOCKSIZE = 256 * 1024
 KNOWN_DIR_LIMIT = 512
+COPY_FALLBACK_STATUS = frozenset((400, 403, 405, 412, 500, 501, 502))
 
 _DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _HTTP_STATUS_RE = re.compile(r"HTTP/\d(?:\.\d)?\s+(\d{3})\b", re.IGNORECASE)
@@ -286,13 +289,49 @@ def _clean_etag(value):
     return text.strip('"')
 
 
-def _parse_xml(content):
-    if not content:
-        raise ValueError("empty XML document")
-    head = content[:8192].lower() if isinstance(content, bytes) else content[:8192].lower().encode("utf-8")
-    if b"<!doctype" in head or b"<!entity" in head:
-        raise ValueError("XML declarations are not accepted")
-    return ET.fromstring(content)
+class _WebDavAdapter(HTTPAdapter):
+    """Use larger socket write blocks for high-throughput LAN/NAS streaming."""
+
+    def init_poolmanager(self, connections, maxsize, block=False, **kwargs):
+        kwargs["blocksize"] = TRANSFER_BLOCKSIZE
+        return super().init_poolmanager(connections, maxsize, block=block, **kwargs)
+
+    def proxy_manager_for(self, proxy, **kwargs):
+        kwargs["blocksize"] = TRANSFER_BLOCKSIZE
+        return super().proxy_manager_for(proxy, **kwargs)
+
+
+class _XmlGuardStream:
+    """Stream XML bytes in bounded chunks while checking cancellation and blocking DTD/ENTITY."""
+
+    def __init__(self, stream, cancel=None):
+        self._stream = stream
+        self._cancel = cancel
+        self._head = bytearray()
+        self._head_done = False
+        self.total_bytes = 0
+
+    def read(self, size=-1):
+        check_cancel(self._cancel)
+        want = 65536 if (size is None or size < 0) else min(int(size), 65536)
+        if want == 0:
+            return b""
+        chunk = self._stream.read(want)
+        check_cancel(self._cancel)
+        if not chunk:
+            return b""
+        self.total_bytes += len(chunk)
+        if not self._head_done:
+            need = 8192 - len(self._head)
+            if need > 0:
+                self._head.extend(chunk[:need])
+            low = bytes(self._head).lower()
+            if b"<!doctype" in low or b"<!entity" in low:
+                raise ValueError("XML declarations are not accepted")
+            if len(self._head) >= 8192:
+                self._head_done = True
+                self._head.clear()
+        return chunk
 
 
 def _decode_href_path(href):
@@ -305,76 +344,112 @@ def _decode_href_path(href):
     return "/" + "/".join(parts) if parts else "/"
 
 
-def _parse_multistatus(content):
-    root = _parse_xml(content)
-    if not _is_dav_element(root, "multistatus"):
-        raise ValueError("unexpected XML root element")
-    items = []
-    for resp in _findall_dav(root, "response"):
-        href_el = _find_dav(resp, "href")
-        href = (href_el.text or "").strip() if href_el is not None else ""
-        if not href:
+def _extract_response_item(resp):
+    href_el = _find_dav(resp, "href")
+    href = (href_el.text or "").strip() if href_el is not None else ""
+    if not href:
+        return None
+    resp_status_el = _find_dav(resp, "status")
+    resp_status = _parse_status_code(resp_status_el.text) if resp_status_el is not None else None
+    is_dir = False
+    size = None
+    modified_at = None
+    created_at = None
+    etag = ""
+    statuses = []
+    if resp_status is not None:
+        statuses.append(resp_status)
+    for propstat in _findall_dav(resp, "propstat"):
+        status_el = _find_dav(propstat, "status")
+        code = _parse_status_code(status_el.text) if status_el is not None else 200
+        if code is not None:
+            statuses.append(code)
+        if code is not None and not (200 <= code < 300):
             continue
-        resp_status_el = _find_dav(resp, "status")
-        resp_status = _parse_status_code(resp_status_el.text) if resp_status_el is not None else None
-        is_dir = False
-        size = None
-        modified_at = None
-        created_at = None
-        etag = ""
-        statuses = []
-        if resp_status is not None:
-            statuses.append(resp_status)
-        for propstat in _findall_dav(resp, "propstat"):
-            status_el = _find_dav(propstat, "status")
-            code = _parse_status_code(status_el.text) if status_el is not None else 200
-            if code is not None:
-                statuses.append(code)
-            if code is not None and not (200 <= code < 300):
-                continue
-            prop = _find_dav(propstat, "prop")
-            if prop is None:
-                continue
-            rtype = _find_dav(prop, "resourcetype")
-            if rtype is not None:
-                if any(_local_name(child.tag) == "collection" for child in rtype):
-                    is_dir = True
-            length_el = _find_dav(prop, "getcontentlength")
-            if length_el is not None and length_el.text and length_el.text.strip():
-                try:
-                    parsed_size = int(length_el.text.strip())
-                    if parsed_size >= 0:
-                        size = parsed_size
-                except ValueError:
-                    pass
-            mod_el = _find_dav(prop, "getlastmodified")
-            if mod_el is not None and mod_el.text:
-                stamp = _timestamp(mod_el.text)
-                if stamp is not None:
-                    modified_at = stamp
-            created_el = _find_dav(prop, "creationdate")
-            if created_el is not None and created_el.text:
-                stamp = _timestamp(created_el.text)
-                if stamp is not None:
-                    created_at = stamp
-            etag_el = _find_dav(prop, "getetag")
-            if etag_el is not None and etag_el.text:
-                cleaned = _clean_etag(etag_el.text)
-                if cleaned:
-                    etag = cleaned
-        items.append(
-            {
-                "href": href,
-                "path": _decode_href_path(href),
-                "is_dir": is_dir,
-                "size": size,
-                "modified_at": modified_at,
-                "created_at": created_at,
-                "etag": etag,
-                "statuses": statuses,
-            }
-        )
+        prop = _find_dav(propstat, "prop")
+        if prop is None:
+            continue
+        rtype = _find_dav(prop, "resourcetype")
+        if rtype is not None:
+            if any(_local_name(child.tag) == "collection" for child in rtype):
+                is_dir = True
+        length_el = _find_dav(prop, "getcontentlength")
+        if length_el is not None and length_el.text and length_el.text.strip():
+            try:
+                parsed_size = int(length_el.text.strip())
+                if parsed_size >= 0:
+                    size = parsed_size
+            except ValueError:
+                pass
+        mod_el = _find_dav(prop, "getlastmodified")
+        if mod_el is not None and mod_el.text:
+            stamp = _timestamp(mod_el.text)
+            if stamp is not None:
+                modified_at = stamp
+        created_el = _find_dav(prop, "creationdate")
+        if created_el is not None and created_el.text:
+            stamp = _timestamp(created_el.text)
+            if stamp is not None:
+                created_at = stamp
+        etag_el = _find_dav(prop, "getetag")
+        if etag_el is not None and etag_el.text:
+            cleaned = _clean_etag(etag_el.text)
+            if cleaned:
+                etag = cleaned
+    return {
+        "href": href,
+        "path": _decode_href_path(href),
+        "is_dir": is_dir,
+        "size": size,
+        "modified_at": modified_at,
+        "created_at": created_at,
+        "etag": etag,
+        "statuses": statuses,
+    }
+
+
+def _parse_multistatus_stream(stream, cancel=None):
+    guarded = _XmlGuardStream(stream, cancel=cancel)
+    root = None
+    depth = 0
+    items = []
+    try:
+        for event, elem in ET.iterparse(guarded, events=("start", "end")):
+            if event == "start":
+                if root is None:
+                    root = elem
+                    if not _is_dav_element(root, "multistatus"):
+                        raise ValueError("unexpected XML root element")
+                depth += 1
+            else:
+                depth -= 1
+                if depth == 1 and _is_dav_element(elem, "response"):
+                    item = _extract_response_item(elem)
+                    if item is not None:
+                        items.append(item)
+                    elem.clear()
+                    del root[:]
+    except ET.ParseError:
+        if guarded.total_bytes == 0:
+            raise ValueError("empty XML document") from None
+        raise
+    if root is None:
+        raise ValueError("empty XML document")
     return items
+
+
+def _parse_multistatus(content, cancel=None):
+    if isinstance(content, (bytes, bytearray)):
+        if not content:
+            raise ValueError("empty XML document")
+        return _parse_multistatus_stream(io.BytesIO(content), cancel=cancel)
+    if isinstance(content, str):
+        if not content:
+            raise ValueError("empty XML document")
+        return _parse_multistatus_stream(io.BytesIO(content.encode("utf-8")), cancel=cancel)
+    if content is None or not callable(getattr(content, "read", None)):
+        raise ValueError("empty XML document")
+    return _parse_multistatus_stream(content, cancel=cancel)
 
 
 def _iter_raw_chunks(response, chunk_size):
@@ -383,6 +458,29 @@ def _iter_raw_chunks(response, chunk_size):
     if raw is not None and callable(getattr(raw, "stream", None)):
         return raw.stream(chunk_size, decode_content=False)
     return response.iter_content(chunk_size)
+
+
+def _close_response(response, drain_limit=16384):
+    """Drain tiny unread error/redirect bodies so Keep-Alive connections stay reusable,
+    while closing large unexpected streaming bodies immediately without buffering."""
+    try:
+        raw = getattr(response, "raw", None)
+        if raw is not None and not getattr(response, "_content_consumed", True):
+            headers = getattr(response, "headers", None)
+            raw_len = headers.get("Content-Length") if headers is not None else None
+            if raw_len is not None:
+                try:
+                    length = int(str(raw_len).strip())
+                except ValueError:
+                    length = -1
+                if 0 <= length <= drain_limit and callable(getattr(raw, "read", None)):
+                    raw.read(length + 1)
+    except Exception:
+        pass
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
 
 
 class WebDavError(RuntimeError):
@@ -512,6 +610,7 @@ class WebDavDriver(StorageDriver):
         self.provider = provider
         self.scheme = scheme
         self.netloc = netloc
+        self._host = (urlsplit(normalized_url).hostname or "").lower()
         self.origin = "{}://{}".format(scheme, netloc)
         self.base_path = base_path
         self.root = root
@@ -551,8 +650,16 @@ class WebDavDriver(StorageDriver):
                 # Disable cookies so concurrent worker threads do not mutate a
                 # shared cookie jar or retain unbounded server cookies.
                 session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
-                session.mount("http://", HTTPAdapter(pool_connections=POOL_CONNECTIONS, pool_maxsize=POOL_MAXSIZE))
-                session.mount("https://", HTTPAdapter(pool_connections=POOL_CONNECTIONS, pool_maxsize=POOL_MAXSIZE))
+                session.mount("http://", _WebDavAdapter(pool_connections=POOL_CONNECTIONS, pool_maxsize=POOL_MAXSIZE))
+                session.mount("https://", _WebDavAdapter(pool_connections=POOL_CONNECTIONS, pool_maxsize=POOL_MAXSIZE))
+                if not self.verify_tls and self._host:
+                    # Scope TLS warning suppression to this mount's host only so other
+                    # drivers (S3, Aliyun, updates) keep standard certificate warnings.
+                    warnings.filterwarnings(
+                        "ignore",
+                        message=r"Unverified HTTPS request is being made to host '{}'.".format(re.escape(self._host)),
+                        category=InsecureRequestWarning,
+                    )
                 self._http_session = session
             return self._http_session
 
@@ -585,19 +692,37 @@ class WebDavDriver(StorageDriver):
             self._auth_mode = "digest"
             return True
 
+    def _digest_nonce_ready(self):
+        if self._digest_auth is None:
+            return False
+        local = getattr(self._digest_auth, "_thread_local", None)
+        return bool(getattr(local, "chal", None))
+
+    def _clear_digest_nonce(self):
+        if self._digest_auth is None:
+            return
+        local = getattr(self._digest_auth, "_thread_local", None)
+        if local is not None and hasattr(local, "chal"):
+            local.chal = {}
+
     def _prepare_streaming_auth(self, cancel=None):
-        """Ensure Digest auth is negotiated and its thread-local nonce is primed
+        """Ensure Digest auth is negotiated and this thread's nonce is primed
         before a non-seekable streaming PUT."""
+        check_cancel(cancel)
         if self._basic_auth is None:
             return
         with self._auth_lock:
-            need_probe = (not self._auth_confirmed) or (self._auth_mode == "digest")
+            need_probe = (not self._auth_confirmed) or (
+                self._auth_mode == "digest" and not self._digest_nonce_ready()
+            )
         if not need_probe:
             return
         try:
             resp = self._request("OPTIONS", self._url("/", trailing_slash=True),
                                  ok=(200, 204, 403, 404, 405), cancel=cancel)
             resp.close()
+        except TransferCancelled:
+            raise
         except WebDavError as exc:
             if exc.status == 401:
                 raise
@@ -606,6 +731,8 @@ class WebDavDriver(StorageDriver):
                 resp = self._request("HEAD", self._url("/", trailing_slash=True),
                                      ok=(200, 204, 403, 404, 405), cancel=cancel)
                 resp.close()
+            except TransferCancelled:
+                raise
             except WebDavError as head_exc:
                 if head_exc.status == 401:
                     raise
@@ -622,15 +749,19 @@ class WebDavDriver(StorageDriver):
                 delay = max(delay, min(10.0, float(retry_after)))
             except (TypeError, ValueError):
                 pass
+        check_cancel(cancel)
+        wait = getattr(cancel, "wait", None)
+        if callable(wait):
+            wait(delay)
+            check_cancel(cancel)
+            return
         deadline = time.monotonic() + delay
         while time.monotonic() < deadline:
             check_cancel(cancel)
-            time.sleep(0.1)
+            time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
 
     def _send_once(self, method, url, headers, body, auth, stream):
         timeout = (min(15.0, self.timeout), self.timeout)
-        if not self.verify_tls:
-            urllib3.disable_warnings(InsecureRequestWarning)
         return self._session().request(
             method,
             url,
@@ -696,7 +827,7 @@ class WebDavDriver(StorageDriver):
                 ):
                     challenge = response.headers.get("WWW-Authenticate", "")
                     if "digest" in challenge.lower():
-                        response.close()
+                        _close_response(response)
                         self._switch_to_digest()
                         current_auth = self._current_auth()
                         switched_digest = True
@@ -711,12 +842,12 @@ class WebDavDriver(StorageDriver):
                         next_origin = _url_origin(next_url)
                         same_origin = next_origin == self.origin
                         if same_origin and replayable:
-                            response.close()
+                            _close_response(response)
                             current_url = next_url
                             redirects += 1
                             continue
                         if not same_origin and allow_cross_origin_redirect and method in ("GET", "HEAD") and next_origin:
-                            response.close()
+                            _close_response(response)
                             current_url = next_url
                             current_auth = None
                             current_headers = {
@@ -740,11 +871,14 @@ class WebDavDriver(StorageDriver):
 
                 if response.status_code in RETRY_STATUS and can_retry and attempt < RETRIES:
                     retry_after = response.headers.get("Retry-After")
-                    response.close()
+                    _close_response(response)
                     attempt += 1
                     self._pause(attempt, cancel, retry_after=retry_after)
                     response = None
                     break
+
+                if response.status_code == 401 and current_auth is self._digest_auth:
+                    self._clear_digest_nonce()
 
                 raise self._error(response, attempts=attempt + 1)
 
@@ -754,7 +888,7 @@ class WebDavDriver(StorageDriver):
     @staticmethod
     def _error(response, attempts=1):
         detail = str(getattr(response, "reason", "") or "").strip()
-        response.close()
+        _close_response(response)
         return WebDavError(response.status_code, detail, attempts=attempts)
 
     # -- paths & known directory cache -------------------------------------
@@ -819,6 +953,7 @@ class WebDavDriver(StorageDriver):
             url,
             headers=headers,
             body=_PROPFIND_BODY,
+            stream=True,
             ok=(207, 200),
             cancel=cancel,
         )
@@ -830,7 +965,14 @@ class WebDavDriver(StorageDriver):
                     message_key="webdav_invalid_response",
                 )
             try:
-                items = _parse_multistatus(response.content)
+                raw = getattr(response, "raw", None)
+                if raw is not None and callable(getattr(raw, "read", None)):
+                    raw.decode_content = True
+                    items = _parse_multistatus_stream(raw, cancel=cancel)
+                else:
+                    items = _parse_multistatus(response.content, cancel=cancel)
+            except TransferCancelled:
+                raise
             except (ET.ParseError, ValueError) as exc:
                 raise WebDavError(
                     response.status_code,
@@ -840,7 +982,7 @@ class WebDavDriver(StorageDriver):
             final_url = getattr(response, "_webdav_final_url", url)
             return items, _decode_href_path(final_url)
         finally:
-            response.close()
+            _close_response(response)
 
     @staticmethod
     def _match_self_path(items, expected_path):
@@ -905,7 +1047,9 @@ class WebDavDriver(StorageDriver):
         self_entry = None
         entries = {}
 
-        for item in items:
+        for index in range(len(items)):
+            item = items[index]
+            items[index] = None
             item_path = item["path"].rstrip("/") or "/"
             if item_path == base_path:
                 self_entry = item
@@ -1087,10 +1231,14 @@ class WebDavDriver(StorageDriver):
             if exc.status not in (405, 409):
                 raise
         # Recursive delete for servers that refuse non-empty collection DELETE.
-        for child in self.list(normalized):
-            self.delete(posixpath.join(normalized, child["name"]))
-        response = self._request("DELETE", url, ok=(200, 202, 204, 404))
-        response.close()
+        try:
+            for child in self.list(normalized):
+                self.delete(posixpath.join(normalized, child["name"]))
+            response = self._request("DELETE", url, ok=(200, 202, 204, 404))
+            response.close()
+        finally:
+            # list() re-marks the directory in _known_dirs; always clear after deletion.
+            self._forget_dir(normalized)
 
     def download(self, path, target, progress=None, cancel=None):
         normalized = normalize_path(path, allow_root=False)
@@ -1131,11 +1279,19 @@ class WebDavDriver(StorageDriver):
                         raise IsADirectoryError(path)
                 if size is None:
                     raw_length = response.headers.get("Content-Length")
-                    size = int(raw_length) if raw_length is not None else None
+                    if raw_length is not None:
+                        try:
+                            parsed_length = int(str(raw_length).strip())
+                        except ValueError:
+                            raise IOError(t("webdav_size_mismatch", _lang())) from None
+                        if parsed_length < 0:
+                            raise IOError(t("webdav_size_mismatch", _lang()))
+                        size = parsed_length
                     etag = response.headers.get("ETag")
                 elif response.status_code != 206:
                     raise IOError(t("webdav_size_mismatch", _lang()))
 
+                last_reported = -1
                 try:
                     for chunk in _iter_raw_chunks(response, MIB):
                         check_cancel(cancel)
@@ -1143,8 +1299,12 @@ class WebDavDriver(StorageDriver):
                             continue
                         target.write(chunk)
                         done += len(chunk)
+                        if size is not None and done > size:
+                            raise IOError(t("webdav_size_mismatch", _lang()))
                         if progress and size is not None:
-                            progress(done / size if size else 1.0)
+                            if last_reported < 0 or done - last_reported >= PROGRESS_STEP or done == size:
+                                last_reported = done
+                                progress(done / size if size else 1.0)
                 except (requests.RequestException, Urllib3HTTPError):
                     failures += 1
                     if failures > RETRIES or size is None or done >= size:
@@ -1303,6 +1463,8 @@ class WebDavDriver(StorageDriver):
                     cancel=cancel,
                     retryable=False,
                 )
+                if not stream_body.eof_verified or stream_body.done != total:
+                    raise IOError(t("webdav_size_mismatch", _lang()))
         if progress:
             progress(1.0)
 
@@ -1343,13 +1505,13 @@ class WebDavDriver(StorageDriver):
 
     def copy(self, source_path, destination_path, size=None, progress=None, cancel=None, metadata=None):
         """Server-side WebDAV COPY with streaming fallback on proxy/server limits."""
+        check_cancel(cancel)
         src = normalize_path(source_path, allow_root=False)
         dst = normalize_path(destination_path, allow_root=False)
         if src == dst:
             if progress:
                 progress(1.0)
             return None
-        check_cancel(cancel)
         dst_parent = posixpath.dirname(dst) or "/"
         if dst_parent != "/":
             self._ensure_directory(dst_parent, cancel=cancel)
@@ -1367,7 +1529,26 @@ class WebDavDriver(StorageDriver):
         except WebDavError as exc:
             if exc.status in (404, 410):
                 raise FileNotFoundError(source_path) from None
-            if exc.status in (405, 501, 502):
+            if exc.status == 409 and dst_parent != "/":
+                self._forget_dir(dst_parent)
+                self._ensure_directory(dst_parent, cancel=cancel, force=True)
+                try:
+                    response = self._request("COPY", src_url, headers=headers, ok=(200, 201, 204), cancel=cancel)
+                    response.close()
+                except WebDavError as retry_exc:
+                    if retry_exc.status in (404, 410):
+                        raise FileNotFoundError(source_path) from None
+                    if retry_exc.status in COPY_FALLBACK_STATUS:
+                        return super().copy(
+                            source_path,
+                            destination_path,
+                            size=size,
+                            progress=progress,
+                            cancel=cancel,
+                            metadata=metadata,
+                        )
+                    raise
+            elif exc.status in COPY_FALLBACK_STATUS:
                 return super().copy(
                     source_path,
                     destination_path,
@@ -1376,7 +1557,8 @@ class WebDavDriver(StorageDriver):
                     cancel=cancel,
                     metadata=metadata,
                 )
-            raise
+            else:
+                raise
         if progress:
             progress(1.0)
         return None
