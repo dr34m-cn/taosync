@@ -572,6 +572,93 @@ class _UploadStream:
         self.eof_verified = True
 
 
+class _SharedDigestAuth(HTTPDigestAuth):
+    """Share negotiated HTTP Digest challenges across worker threads & runs.
+
+    ``requests.auth.HTTPDigestAuth`` isolates ``chal`` and ``nonce_count`` in
+    ``threading.local()``, which forces every fresh ``ThreadPoolExecutor``
+    worker in subsequent sync runs to re-probe ``OPTIONS`` (with 401 retries)
+    before streaming uploads. Sharing the challenge dict with a lock-protected
+    monotonic ``nc`` eliminates redundant probes across threads/runs while
+    guarding non-seekable streaming bodies against unsafe 401 replay.
+    """
+
+    def __init__(self, username, password):
+        super().__init__(username, password)
+        self._state_lock = threading.Lock()
+        self._shared_chal = {}
+        self._shared_nonce = ""
+        self._shared_nc = 0
+
+    def has_challenge(self):
+        with self._state_lock:
+            if self._shared_chal and self._shared_nonce:
+                return True
+        local = getattr(self, "_thread_local", None)
+        return bool(getattr(local, "chal", None))
+
+    def clear_challenge(self):
+        with self._state_lock:
+            self._shared_chal = {}
+            self._shared_nonce = ""
+            self._shared_nc = 0
+        local = getattr(self, "_thread_local", None)
+        if local is not None:
+            local.chal = {}
+            local.last_nonce = ""
+            local.nonce_count = 0
+
+    def build_digest_header(self, method, url):
+        chal = getattr(self._thread_local, "chal", None) or {}
+        nonce = chal.get("nonce", "")
+        with self._state_lock:
+            if not nonce and self._shared_chal:
+                chal = dict(self._shared_chal)
+                self._thread_local.chal = chal
+                nonce = chal.get("nonce", "")
+            if nonce:
+                if nonce == self._shared_nonce:
+                    self._shared_nc += 1
+                else:
+                    self._shared_chal = dict(chal)
+                    self._shared_nonce = nonce
+                    self._shared_nc = 1
+                # Pre-set thread-local counter to (shared_nc - 1) with matching
+                # last_nonce so super().build_digest_header increments to shared_nc.
+                self._thread_local.last_nonce = nonce
+                self._thread_local.nonce_count = self._shared_nc - 1
+        return super().build_digest_header(method, url)
+
+    def handle_401(self, r, **kwargs):
+        body = getattr(r.request, "body", None)
+        non_replayable = (
+            body is not None
+            and not isinstance(body, (bytes, bytearray, str))
+            and getattr(self._thread_local, "pos", None) is None
+        )
+        if non_replayable:
+            self._thread_local.num_401_calls = 1
+            return r
+        return super().handle_401(r, **kwargs)
+
+    def __call__(self, r):
+        self.init_per_thread_state()
+        with self._state_lock:
+            if self._shared_chal and self._shared_nonce and self._thread_local.last_nonce != self._shared_nonce:
+                self._thread_local.chal = dict(self._shared_chal)
+                self._thread_local.last_nonce = self._shared_nonce
+        if self._thread_local.last_nonce:
+            r.headers["Authorization"] = self.build_digest_header(r.method, r.url)
+        try:
+            self._thread_local.pos = r.body.tell()
+        except (AttributeError, OSError):
+            self._thread_local.pos = None
+        r.register_hook("response", self.handle_401)
+        r.register_hook("response", self.handle_redirect)
+        self._thread_local.num_401_calls = 1
+        return r
+
+
 class WebDavDriver(StorageDriver):
     driver_type = "webdav"
     supports_random_read = True
@@ -634,7 +721,7 @@ class WebDavDriver(StorageDriver):
         self._auth_mode = "basic"
         self._auth_confirmed = False
         self._basic_auth = HTTPBasicAuth(username, password) if (username or password) else None
-        self._digest_auth = HTTPDigestAuth(username, password) if (username or password) else None
+        self._digest_auth = _SharedDigestAuth(username, password) if (username or password) else None
         self._known_dirs = OrderedDict()
         self._known_dirs_lock = threading.Lock()
 
@@ -693,17 +780,11 @@ class WebDavDriver(StorageDriver):
             return True
 
     def _digest_nonce_ready(self):
-        if self._digest_auth is None:
-            return False
-        local = getattr(self._digest_auth, "_thread_local", None)
-        return bool(getattr(local, "chal", None))
+        return self._digest_auth is not None and self._digest_auth.has_challenge()
 
     def _clear_digest_nonce(self):
-        if self._digest_auth is None:
-            return
-        local = getattr(self._digest_auth, "_thread_local", None)
-        if local is not None and hasattr(local, "chal"):
-            local.chal = {}
+        if self._digest_auth is not None:
+            self._digest_auth.clear_challenge()
 
     def _prepare_streaming_auth(self, cancel=None):
         """Ensure Digest auth is negotiated and this thread's nonce is primed

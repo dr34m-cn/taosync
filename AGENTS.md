@@ -75,6 +75,7 @@ python scripts/run-backend-tests.py --shuffle-seed 42
 - **Ask before running full stress tests**: After making changes to core synchronization behavior (such as `service/syncJob/`, `service/engine/`, `service/alist/`, `service/storage/drivers/`, `common/directoryCache.py`, `common/snapshotEntry.py`, or sync snapshot/task persistence in `mapper/jobMapper.py`), proactively ask the user whether they want to run the full stress test suite to verify reliability, memory safety, and sync speed.
 - **Explicit confirmation required**: Because the full stress suite is time-consuming, run it **only after the user explicitly confirms**; otherwise run only the regular test suites.
 - **Stress test location & documentation**: Stress test scripts (`run_stress_test.py`, `sim_server.py`), usage instructions, pitfalls, and baseline benchmark results live in `doc/压测/压测.md` (and `doc/压测/`). Read `doc/压测/压测.md` before running or updating stress benchmarks.
+- **Pre-release ultra-comprehensive gate (`doc/压测/run_release_suite.py`)**: The 4-layer ultra-comprehensive test & stress suite (`mock_backends.py`, `release_matrix.py`, `run_release_suite.py`, documented in `doc/压测/发布前超全量测试方案.md`) runs all CI suites, 47 orthogonal/fault-injection cases across all 2 engines and 8 drivers, 9 stress/soak scenarios + pure wall-clock passes, and automated redline checks (~20 minutes). It is reserved **strictly for pre-release verification before each official release** and must only be executed after explicit user confirmation.
 
 # Code Summary Preferences
 

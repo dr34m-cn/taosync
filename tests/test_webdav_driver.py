@@ -958,7 +958,8 @@ class WebDavLoopbackProtocolTests(unittest.TestCase):
             options_after_third = sum(1 for m, _, _ in srv.requests_log if m == "OPTIONS")
             self.assertEqual(options_after_third, options_after_first)
 
-            # A brand-new worker thread primes its own thread-local nonce once and reuses it.
+            # A brand-new worker thread shares the negotiated Digest challenge &
+            # monotonic nc without sending any extra OPTIONS probes.
             err = []
             worker_options = []
 
@@ -975,11 +976,28 @@ class WebDavLoopbackProtocolTests(unittest.TestCase):
             t.start()
             t.join(timeout=5)
             self.assertEqual(err, [])
-            self.assertEqual(len(worker_options), 2)
-            self.assertGreater(worker_options[0], options_after_third)
-            self.assertEqual(worker_options[1], worker_options[0])
+            self.assertEqual(worker_options, [options_after_third, options_after_third])
             self.assertEqual((Path(srv_dir) / "from_worker2_a.bin").read_bytes(), b"worker2a")
             self.assertEqual((Path(srv_dir) / "from_worker2_b.bin").read_bytes(), b"worker2b")
+
+            # Verify non-seekable streaming PUT does NOT replay an exhausted body on 401
+            # and clears the stale shared nonce cleanly.
+            srv.nonce = "rotated-nonce-9999"
+            class _OneShotStream:
+                def __init__(self, data):
+                    self._buf = io.BytesIO(data)
+                def read(self, n=-1):
+                    return self._buf.read(n)
+            put_before = sum(1 for m, _, _ in srv.requests_log if m == "PUT")
+            with self.assertRaises(WebDavError) as caught_401:
+                driver.upload("/stale_put.bin", _OneShotStream(b"12345678"), 8)
+            self.assertEqual(caught_401.exception.status, 401)
+            put_after = sum(1 for m, _, _ in srv.requests_log if m == "PUT")
+            self.assertEqual(put_after - put_before, 1)
+            self.assertFalse(driver._digest_nonce_ready())
+            # Next upload re-primes the rotated nonce and succeeds cleanly.
+            driver.upload("/after_rotate.bin", _OneShotStream(b"recovered"), 9)
+            self.assertEqual((Path(srv_dir) / "after_rotate.bin").read_bytes(), b"recovered")
 
     def test_propfind_streaming_rejects_large_non_207_without_buffering_and_honors_cancel(self):
         driver = WebDavDriver({"url": "https://dav.example.test/dav"})
