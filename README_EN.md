@@ -49,7 +49,7 @@ I originally created this project to preserve photos of Taotao as she grows up, 
 > **Rest assured, your cloud drive files and local files will NOT be affected or lost**—only TaoSync's own configuration data is reset. **All other platforms (Windows, macOS, Linux, Docker, etc.) are completely unaffected and safe to update.**
 
 > [!IMPORTANT]
-> TaoSync supports both its built-in storage engine and external engines: the built-in TaoSync engine connects directly to local directories, SMB, FTP, SFTP, Aliyun Drive, S3-compatible object storage, and encrypted directories with no extra dependencies; if you need additional cloud drives or storage drivers, you can also deploy [OpenList](https://docs.oplist.org/) / [AList](https://github.com/alist-org/alist) separately and add it as an external engine.
+> TaoSync supports both its built-in storage engine and external engines: the built-in TaoSync engine connects directly to local directories, SMB, FTP, SFTP, Aliyun Drive, S3-compatible object storage, WebDAV, and encrypted directories with no extra dependencies; if you need additional cloud drives or storage drivers, you can also deploy [OpenList](https://docs.oplist.org/) / [AList](https://github.com/alist-org/alist) separately and add it as an external engine.
 
 > [!WARNING]
 > **Do not expose TaoSync directly to the public internet. You do so at your own risk!**
@@ -72,7 +72,7 @@ You can create a one-time job by specifying the year, month, day, hour, minute, 
 
 ### Core Sync & Storage
 
-* **Dual-engine multi-storage**: The built-in TaoSync engine supports local directories, SMB, FTP, SFTP, Aliyun Drive, S3-compatible object storage, and encrypted directories; external `OpenList/AList` engines can also be managed
+* **Dual-engine multi-storage**: The built-in TaoSync engine supports local directories, SMB, FTP, SFTP, Aliyun Drive, S3-compatible object storage, WebDAV, and encrypted directories; external `OpenList/AList` engines can also be managed
 * **Three sync modes with resume**: Add only, Full sync, and Move mode; Source directory mode reduces destination scans through snapshots, saves completed progress per file, and resumes after interruption or restart
 * **Fine-grained filtering & concurrency**: Directory/file exclusion rules, independent minimum/maximum file-size filters, and configurable concurrent copies (shared per destination storage directory or external engine)
 
@@ -293,67 +293,87 @@ uci commit taosync
 
 ### Use TaoSync
 
-Open `http://127.0.0.1:8023`.
+Open `http://127.0.0.1:8023` after startup:
 
-The default username is `admin`. If the initial password is configured as `RANDOM`, find the generated password in the logs (on Windows Desktop, it is also shown directly on the console Overview page). If you configured a password manually, use that value to sign in. You can optionally check **Remember password** on the sign-in page to store and auto-fill credentials locally in your browser (automatically cleared when unchecked, or when changing or resetting the password). After signing in, change the password immediately through the user menu, which also lets you change your username. If you forget your password, reset it on the sign-in page using `data/secret.key`; Windows Desktop, Android, and the OpenWrt LuCI interface also let you reset the admin password locally.
+* **Default account & initial password**: The default username is `admin`. If the initial password is configured as `RANDOM`, find the generated password in the logs (on Windows Desktop, it is also shown directly on the console Overview page). If you configured a password manually, use that value to sign in.
+* **Remember password**: You can optionally check **Remember password** on the sign-in page to store and auto-fill credentials locally in your browser (automatically cleared when unchecked, or when changing or resetting the password).
+* **Change & reset password**: After signing in, change the password immediately through the user menu, which also lets you change your username. If you forget your password, reset it on the sign-in page using `data/secret.key`; Windows Desktop, Android, and the OpenWrt LuCI interface also let you reset the admin password locally.
 
 > [!NOTE]
 > If the password does not appear in the console output, check `data/log/sys_xxx.log` in the same directory. It is usually on the first line.
 
-After signing in, open **Engine Management**. Select the built-in TaoSync engine and add storage under **Directory Management**, or add an external OpenList/AList engine. Then create a job in **Job Management**. Its source and destinations must belong to the same engine. No two paths may be identical or contain one another. Adjust any overlapping destinations in existing jobs before running or retrying them.
+**Basic setup:**
 
-You can create subdirectories directly in the source and destination pickers, except at the engine root. To keep the source directory name at the destination, create and select a destination subdirectory with that name.
+1. Open **Engine Management**, select the built-in TaoSync engine and add storage under **Directory Management**, or add an external OpenList/AList engine.
+2. Create a job in **Job Management**. Its source and destinations must belong to the same engine, and no two paths may be identical or contain one another (adjust any overlapping destinations in existing jobs before running or retrying them).
+3. You can create subdirectories directly in the source and destination pickers, except at the engine root. To keep the source directory name at the destination, create and select a destination subdirectory with that name.
 
 ### Built-in Storage and Concurrency
 
-* For local storage, select a path accessible to the TaoSync process. Its program and runtime data directories are protected. SMB supports device discovery, share selection, and manual entry; SMB, FTP, and SFTP all support browsing and selecting root directories through the folder picker. SFTP supports password and key authentication.
-* Aliyun Drive uses QR authorization through the public service by default. You can also use a **[self-hosted authorization service](./apiServer/README.md) (preferred for greater security)** or supply your own application credentials. It supports directory selection, creating subdirectories in the picker, and cloud renames and moves. When rapid upload is enabled, you can configure the file-size threshold in `KB`, `MB`, or `GB` (default `10 MB`; `0` enables attempts for all non-empty files; Aliyun Drive-to-Aliyun Drive sync with rapid upload enabled bypasses this threshold). You can filter successful rapid uploads in task details and see their count and size in task history.
-* Object Storage (S3) supports Alibaba Cloud OSS, Tencent Cloud COS, Huawei Cloud OBS, Baidu Cloud BOS, Qiniu Kodo, AWS S3, Google Cloud Storage (GCP), Oracle Cloud (OCI), IBM Cloud Object Storage, Cloudflare R2, Backblaze B2, MinIO, and other S3-compatible services. The configuration form prefills provider defaults with built-in setup guides and supports one-click connection testing, online bucket folder browsing and subfolder creation, multipart uploads, server-side same-bucket copying, and mounting encrypted directories on top of S3.
-* Each built-in storage mount caches directory listings for 30 days by default (`0` disables and clears immediately; `-1` never expires). Cached listings are reused across jobs and restarts to reduce remote listing queries, while scheduled full comparisons and full-sync mirror deletions still check live storage. External changes outside TaoSync require cache expiration, disabling the cache, or a fresh scan to be detected.
-* Concurrent copies default to 5, with a range of 1 to 100. For the built-in engine, configure each destination storage directory in directory management. For OpenList/AList, configure the external engine. Jobs share the corresponding limit.
+* **Local storage**: Select a path accessible to the TaoSync process. The program and runtime data directories are protected.
+* **SMB / FTP / SFTP**: All three support browsing and selecting root directories through the folder picker. SMB also supports device discovery, share selection, and manual entry; SFTP supports password and key authentication.
+* **Aliyun Drive**:
+  * Authorization: Uses QR authorization through the public service by default. You can also use a **[self-hosted authorization service](./apiServer/README.md) (preferred for greater security)** or supply your own application credentials.
+  * Features: Supports directory selection, creating subdirectories in the picker, and cloud renames and moves.
+  * Rapid upload: When enabled, configure the file-size threshold in `KB`, `MB`, or `GB` (default `10 MB`; `0` enables attempts for all non-empty files; Aliyun Drive-to-Aliyun Drive sync with rapid upload enabled bypasses this threshold). Filter successful rapid uploads in task details and view their count and size in task history.
+* **Object Storage (S3)**:
+  * Providers: Alibaba Cloud OSS, Tencent Cloud COS, Huawei Cloud OBS, Baidu Cloud BOS, Qiniu Kodo, AWS S3, Google Cloud Storage (GCP), Oracle Cloud (OCI), IBM Cloud Object Storage, Cloudflare R2, Backblaze B2, MinIO, and other S3-compatible services.
+  * Features: Prefills provider defaults with bilingual setup guides, and supports one-click connection testing, online bucket folder browsing and subfolder creation, multipart uploads, server-side same-bucket copying, and mounting encrypted directories on top.
+* **WebDAV**:
+  * Providers: Standard RFC 4918 WebDAV with 8 built-in presets and bilingual setup guides—Generic / Self-Hosted WebDAV, Jianguoyun (Nutstore), Nextcloud, ownCloud, Synology NAS, AList / OpenList, Koofr, and InfiniCLOUD.
+  * Auth & TLS: Supports anonymous access, HTTP Basic, and Digest authentication, with a per-mount **Verify TLS Certificate** toggle (enabled by default; disable for LAN or NAS self-signed HTTPS certificates).
+  * Features: Supports one-click connection testing, online directory browsing and subfolder creation, server-side same-mount `COPY` (with automatic streaming fallback when unsupported), and mounting encrypted directories on top.
+* **Directory listing cache**: Each built-in storage mount caches listings for 30 days by default (`0` disables and clears immediately; `-1` never expires). Cached listings are reused across jobs and restarts to reduce remote listing queries, while scheduled full comparisons and full-sync mirror deletions still check live storage. External changes outside TaoSync require cache expiration, disabling the cache, or a fresh scan to be detected.
+* **Concurrent copies**: Defaults to `5`, with a range of `1` to `100`. Configure each destination storage directory in directory management for the built-in engine, or configure the external engine for OpenList/AList. Jobs share the corresponding limit.
 
 ### Encrypted Backups and Recovery
 
-In the built-in engine’s **Directory Management**, add an **Encrypted Directory**. Select a dedicated backup folder on an existing storage mount (you can create subdirectories directly in the picker), set an encryption key, and choose whether to encrypt directory names. Save it and select the encrypted directory as your job’s destination. TaoSync encrypts file contents and filenames on write. Existing plaintext files stay as they are. To restore, use the encrypted directory as the source and copy to a regular directory to recover the original names and contents.
+* **Encrypt & back up**: In the built-in engine’s **Directory Management**, add an **Encrypted Directory**, select a dedicated backup folder on an existing storage mount (you can create subdirectories directly in the picker), set an encryption key, and choose whether to encrypt directory names. Save it and select it as your job’s destination. File contents and filenames are encrypted on write; existing plaintext files stay as they are.
+* **Restore**: Use the encrypted directory as the job source and copy to a regular directory to recover the original names and plaintext contents.
 
-**Back up the encryption key separately. If you lose both the key and the TaoSync database, you cannot decrypt the backup.** Saving locks the key, the underlying path, and the directory-name encryption setting. When migrating the underlying backup, copy the entire directory, including the companion name records for long file and directory names.
+> [!CAUTION]
+> **Back up the encryption key separately!** If you lose both the key and the TaoSync database, you cannot decrypt the backup. Saving locks the key, the underlying path, and the directory-name encryption setting. When migrating the underlying backup, copy the entire directory, including the companion name records for long file and directory names.
 
 ### Synchronization Behavior
 
-Source directory mode compares against the destination on the first run, then detects changes through source snapshots. By default, it performs another full comparison during a job run every 15 days. Change detection relies on storage metadata such as hashes and modification times; it cannot guarantee detection of same-size changes when that metadata stays unchanged. Progress is saved for each file after all destinations complete, and failed files are retried on subsequent runs.
-
-When comparing files with the same name at the source and destination, TaoSync can detect different contents at the same size if both sides already provide trusted whole-file hashes using the same algorithm, such as SHA-1 from the built-in Aliyun Drive mount. Otherwise, TaoSync compares sizes without reading the files to compute a hash. OpenList/AList hashes are used only to detect changes at the same source path, so differences between providers do not cause repeated transfers.
-
-To avoid restoring files you manually delete from the destination, use Add only with Source directory mode and set the full comparison interval to 0 after the first successful synchronization. This applies while the source file remains unchanged. Source changes still trigger synchronization, and job changes that reset the snapshot trigger a new comparison.
-
-Before deleting each source file in Move mode, TaoSync rechecks every destination copy, then verifies that the source has not changed since the scan. If verification fails, it keeps the source file. It also removes source subdirectories emptied by that run.
-
-Full sync preserves excluded files even inside directories found only at the destination. It reports a failure and activates empty-source protection when the source root is empty but the destination still has content, or when a previously nonempty source snapshot becomes empty. Clear the destination manually if that is your intention.
+* **Source directory mode & snapshots**: Compares against the destination on the first run, then detects changes through source snapshots and performs another full comparison during a job run every 15 days by default. Change detection relies on storage metadata such as hashes and modification times; it cannot guarantee detection of same-size changes when that metadata stays unchanged. Progress is saved per file after all destinations complete, and failed files are retried on subsequent runs.
+* **Same-name file comparison**: When both sides already provide trusted whole-file hashes using the same algorithm (such as SHA-1 from the built-in Aliyun Drive mount), TaoSync detects different contents at the same size; otherwise it compares sizes without reading files to compute a hash. OpenList/AList hashes are used only to detect changes at the same source path, avoiding repeated transfers across providers.
+* **Keep manual destination deletions**: Use **Add only** with **Source directory mode**, and set the full comparison interval to `0` after the first successful sync. This applies while the source file remains unchanged; source changes or job edits that reset the snapshot still trigger syncs or full comparisons.
+* **Move-mode verification**: Before deleting each source file, TaoSync rechecks every destination copy and verifies that the source has not changed since the scan; if verification fails, the source file is kept. Source subdirectories emptied by that run are removed afterward.
+* **Full sync & empty-source protection**: Preserves excluded destination files even inside directories found only at the destination. When the source root is empty while the destination still has content, or a previously nonempty source snapshot becomes empty, empty-source protection stops the run as failed. Clear the destination manually if that is your intention.
 
 ### HTTPS and API Keys
 
-In **System Settings**, upload or paste a PEM certificate chain and its unencrypted PEM private key to enable HTTPS or replace a certificate. HTTPS defaults to port `8025`. You can choose another port except the current HTTP port or the reserved port `8024`. To use the default HTTPS port in Docker, add `-p 8025:8025` to `docker run` or add `"8025:8025"` under `ports` in Compose. Open the HTTPS address matching your certificate and sign in separately. Disabling HTTPS keeps the certificate and key for reuse.
-
-To trigger syncs from a script, generate a **Job execution key** in **System Settings** and send it in the `Authorization` header. It can start one job by ID or start all jobs. Find the ID in the job list. The **General API key** grants administrator access. Both keys are disabled by default and shown only when generated. Resetting or disabling a key immediately invalidates its previous value. [curl example](./web/src/views/pages/setting/api-key.en.md)
+* **HTTPS certificates**: In **System Settings**, upload or paste a PEM certificate chain and its unencrypted PEM private key to enable HTTPS or replace a certificate. Defaults to port `8025` (cannot match the current HTTP port or the reserved port `8024`). For Docker, add `-p 8025:8025` to `docker run` or `"8025:8025"` under `ports` in Compose. Sign in separately after opening the HTTPS URL; disabling HTTPS keeps the certificate and key for reuse.
+* **API keys**: Two optional keys can be enabled in **System Settings** (both disabled by default, shown only once on generation; resetting or disabling immediately invalidates the old value):
+  * **Job execution key**: Sent in the `Authorization` header to start one job by ID or start all jobs (find the ID in the job list).
+  * **General API key**: Grants administrator access.
+  * See the [curl example](./web/src/views/pages/setting/api-key.en.md).
 
 ### Upgrading from Older Versions
 
-Back up the entire `data` directory before upgrading. **For your first upgrade from v0.5.1 or earlier to v0.5.2 or later, use manual update or your original installation method.** For Docker, pull the new image and recreate the container with the original data volume. For a standalone installation, stop TaoSync and replace the executable (v0.5.1 can also upload the release archive manually under **System Settings → Program update**). When upgrading from a version before v0.5.0, sign in again to migrate the old password hash to PBKDF2. To downgrade, restore both the old program and the data backup made before upgrading.
+> [!IMPORTANT]
+> **Back up the entire `data` directory before upgrading.** For your first upgrade from **v0.5.1 or earlier** to v0.5.2 or later, use manual update or your original installation method: pull the new Docker image and recreate the container with the original data volume, or stop the standalone binary and replace it (v0.5.1 can also upload the release archive under **System Settings → Program update**). Upgrading from before v0.5.0 requires signing in again to migrate the old password hash to PBKDF2. To downgrade, restore both the old program and the pre-upgrade data backup.
 
-Opening **System Settings** automatically checks for the latest official release and shows a banner when a newer version is available. Docker, standalone deployments, and Android (starting with v0.5.3) can use **Online update** directly under **System Settings → Program update**: it defaults to the latest official release and **Auto-select source**, offering GitHub Release, Cloudflare R2, CNB China Mirror, and Alibaba Cloud ESA for official releases (R2, CNB, and ESA for preview builds, shown only when **Preview builds** is checked), with concurrent fastest-source probing, live progress, and cancellation. Online updates only allow upgrading to versions strictly newer than the running build. Docker and standalone installations also provide **Manual update** (unrestricted version direction, with downgrade risk warnings—back up data first) by uploading the matching executable, ZIP, or tar.gz archive. TaoSync verifies the platform, version, and file SHA-256 against the official trusted build registry before restarting, and rolls back automatically if the new program fails to start. In Docker, a page-installed update survives a container restart, whereas recreating the container uses the image version; pulling a newer image is recommended for persistent upgrades. Online and manual updates strictly separate the Windows Desktop and Console editions; to switch from Console to Desktop, exit the running executable and replace `taoSync.exe` in the same folder with the Desktop build to keep your existing `data` directory.
-
-Starting with v0.5.2, official Android APKs use a fixed signing key and store runtime data in a persistent private directory so future releases can upgrade in place while preserving all data. Starting with v0.5.3, Android also supports in-app online APK downloads, verification, and automatic handoff to Android's installer (with **Install now** and **Download APK** fallbacks). Upgrading from v0.5.2 to v0.5.3 requires installing the v0.5.3 APK once (direct overwrite preserves data); upgrading from v0.5.1 or earlier still requires backing up needed data and uninstalling the older version first. On OpenWrt, in-app online and manual updates are disabled; **System Settings → Program update** keeps update checking and provides `opkg` feed and offline bundle upgrade instructions with channel and mirror selectors. For source installations, keep using your original update method.
+* **Online update (recommended)**: Opening **System Settings** automatically checks for the latest official release. Docker, standalone deployments, and Android (v0.5.3+) can update directly under **System Settings → Program update**:
+  * Defaults to the latest official release and **Auto-select source**, with concurrent fastest-source probing, live progress, and cancellation. Only allows upgrading to versions strictly newer than the running build.
+  * Official releases offer GitHub Release, Cloudflare R2, CNB China Mirror, and Alibaba Cloud ESA; preview builds offer R2, CNB, and ESA (shown only when **Preview builds** is checked).
+* **Manual update**: Docker and standalone installations support uploading the matching executable, ZIP, or tar.gz archive (unrestricted version direction; downgrade risk warnings apply—back up data first).
+* **Verification, rollback & platform notes**:
+  * TaoSync verifies the platform, version, and file SHA-256 against the official trusted build registry before restarting, and rolls back automatically if the new build fails to start.
+  * In Docker, a page-installed update survives container restarts, whereas recreating the container reverts to the image version; pulling a newer image is recommended for persistent upgrades.
+  * Online and manual updates strictly separate Windows Desktop and Console editions. To switch from Console to Desktop, exit the running executable and replace `taoSync.exe` in the same folder with the Desktop build to keep your existing `data` directory.
+* **Android**: Starting with v0.5.2, official APKs use a fixed signing key and store runtime data in a persistent private directory for data-preserving upgrades. Starting with v0.5.3, Android supports in-app APK download, verification, and automatic installer handoff (with **Install now** and **Download APK** fallbacks). Upgrading from v0.5.2 to v0.5.3 requires installing the v0.5.3 APK once (direct overwrite preserves data); upgrading from v0.5.1 or earlier requires backing up needed data and uninstalling the older version first.
+* **OpenWrt / source installs**: On OpenWrt, in-app online and manual updates are disabled; **System Settings → Program update** keeps update checking and provides `opkg` feed and offline bundle upgrade instructions with channel and mirror selectors. For source installations, keep using your original update method.
 
 ## Configuration
 
 <details>
 <summary>Click to view configuration options</summary>
 
-Configuration precedence applies to each option: `data/config.ini` > `environment variables` > `default values`. Options absent from the file still use environment variables. Invalid numeric settings are logged and retain the lower-priority value already loaded. Restart TaoSync or its container after manually changing configuration files or environment variables.
-
-System Settings lets you edit task record retention, task timeout, the source directory full comparison interval, the Aliyun Drive authorization service URL, and anonymous sync statistics without restarting. Saving writes the current values of all five settings to `data/config.ini`; these saved values take precedence over environment variables on subsequent starts.
-
-Example `data/config.ini` file (when present, this file has the **highest priority**):
+* **Precedence**: Applied per option as `data/config.ini` > `environment variables` > `default values`. Options absent from the file still use environment variables; invalid numeric settings are logged and retain the lower-priority value already loaded. Restart TaoSync or its container after manual changes.
+* **Online editing**: System Settings lets you edit task record retention, task timeout, source directory full comparison interval, Aliyun Drive authorization service URL, and anonymous sync statistics without restarting. Saving writes all five current values to `data/config.ini`, taking precedence over environment variables on subsequent starts.
+* **File path**: Not required on first startup. Create a UTF-8 `config.ini` under `data` in the program's working directory, or let System Settings create it (inside Docker: `/app/data/config.ini`).
 
 ```ini
 [tao]
@@ -385,11 +405,11 @@ aliyun_auth_server=https://taoapi.dr34m.cn
 anonymous_stats=true
 ```
 
-This file is not required on first startup. Create a UTF-8 `config.ini` under `data` in the program's working directory, or let System Settings create it. Inside Docker, the path is `/app/data/config.ini`.
+**Additional notes:**
 
-`aliyun_auth_server` configures Aliyun Drive QR authorization and token refresh and accepts the HTTPS URL of a **self-hosted authorization service (preferred for greater security)**. If the file omits this option or leaves it empty, it retains `TAO_ALIYUN_AUTH_SERVER`. If that environment variable is also unset or empty, it uses `https://taoapi.dr34m.cn`. System Settings requires a complete URL. After switching authorization services, authorize the affected Aliyun Drive directories again.
-
-The timeout also accepts `timeout`, which is the key saved by System Settings. If the file contains both `task_timeout` and `timeout`, `task_timeout` takes precedence. The full comparison interval still accepts legacy `source_full_scan_hours` / `TAO_SOURCE_FULL_SCAN_HOURS` values in hours; within each configuration source, the new days option takes precedence. An empty `password` means a random password and does not retain a password from the environment.
+* `aliyun_auth_server`: Accepts the HTTPS URL of a **self-hosted authorization service (preferred for greater security)**. If omitted or empty in `config.ini`, it retains `TAO_ALIYUN_AUTH_SERVER`; if that is also unset or empty, it uses `https://taoapi.dr34m.cn`. System Settings requires a complete URL; authorize affected Aliyun Drive directories again after switching services.
+* **Legacy keys**: Timeout also accepts `timeout` (used by System Settings; `task_timeout` takes precedence if both are present). Full comparison interval still accepts `source_full_scan_hours` / `TAO_SOURCE_FULL_SCAN_HOURS` (hours); within each source, the days option takes precedence.
+* **Empty password**: An empty `password` in `config.ini` still generates a random password and does not fall back to environment variables.
 
 | config.ini    | Docker environment variable | Description | Default |
 | ------------- | --------------------------- | ----------- | ------- |
@@ -412,7 +432,7 @@ The timeout also accepts `timeout`, which is the key saved by System Settings. I
 
 ## Development Status
 
-[v0.5.5 release notes](./doc/changelog/v0.5.5.md#-features) · [All changelogs](./doc/changelog/)
+[v0.5.6 release notes](./doc/changelog/v0.5.6.md#-features) · [All changelogs](./doc/changelog/)
 
 To try a development build, look for the latest tag containing `dev` or `pre` on [Docker Hub](https://hub.docker.com/r/dr34m/tao-sync) or [Releases](https://github.com/dr34m-cn/taosync/releases), such as `v0.1.0-dev-build0`. Development builds may contain obvious errors or serious bugs and are not recommended for beginners.
 
