@@ -203,10 +203,34 @@ class CopyItemStatusTest(unittest.TestCase):
         self.assertEqual(current['num']['success'], 2)
 
     def test_persistent_status_errors_fail_after_retry_limit(self):
+        events = []
         self.task.alistClient.taskInfo.side_effect = Exception('engine down')
+        self.task.alistClient.copyTaskCancel.side_effect = lambda tid: events.append(('cancel', tid))
+        self.task.alistClient.copyTaskDelete.side_effect = lambda tid: events.append(('delete', tid))
         self.item.checkAndGetStatus()
         self.assertEqual(self.item.status, 7)
+        self.assertEqual(self.item.errMsg, 'engine down')
         self.assertEqual(self.task.alistClient.taskInfo.call_count, jobClient.MAX_TASK_INFO_FAILURES)
+        self.assertEqual(events, [('cancel', 'tid'), ('delete', 'tid')])
+
+    def test_persistent_status_errors_still_attempt_delete_once_when_cancel_fails(self):
+        self.task.alistClient.taskInfo.side_effect = Exception('read timeout')
+        self.task.alistClient.copyTaskCancel.side_effect = Exception('cancel timeout')
+        self.task.alistClient.copyTaskDelete.side_effect = Exception('delete timeout')
+        self.item.checkAndGetStatus()
+        self.assertEqual(self.item.status, 7)
+        self.assertEqual(self.item.errMsg, 'read timeout')
+        self.task.alistClient.copyTaskCancel.assert_called_once_with('tid')
+        self.task.alistClient.copyTaskDelete.assert_called_once_with('tid')
+
+    def test_persistent_status_errors_skip_delete_when_cancel_returns_404(self):
+        self.task.alistClient.taskInfo.side_effect = Exception('read timeout')
+        self.task.alistClient.copyTaskCancel.side_effect = Exception('404 task not found')
+        self.item.checkAndGetStatus()
+        self.assertEqual(self.item.status, 7)
+        self.assertEqual(self.item.errMsg, 'read timeout')
+        self.task.alistClient.copyTaskCancel.assert_called_once_with('tid')
+        self.task.alistClient.copyTaskDelete.assert_not_called()
 
     def test_missing_task_fails_immediately(self):
         self.task.alistClient.taskInfo.side_effect = Exception('404 not found')
@@ -214,6 +238,41 @@ class CopyItemStatusTest(unittest.TestCase):
         self.assertEqual(self.item.status, 7)
         self.assertEqual(self.item.errMsg, 'task_may_delete')
         self.assertEqual(self.task.alistClient.taskInfo.call_count, 1)
+        self.task.alistClient.copyTaskCancel.assert_not_called()
+        self.task.alistClient.copyTaskDelete.assert_not_called()
+
+    def test_finished_task_retries_transient_delete_error_once(self):
+        waited = []
+        fake_event = mock.Mock()
+        fake_event.wait.side_effect = lambda delay: waited.append(delay) or False
+        self.task._cancelEvent = mock.Mock(return_value=fake_event)
+        self.task.alistClient.taskInfo.return_value = {'state': 2, 'progress': 100, 'error': ''}
+        self.task.alistClient.copyTaskDelete.side_effect = [Exception('connection reset'), None]
+        self.item.checkAndGetStatus()
+        self.assertEqual(self.item.status, 2)
+        self.assertIsNone(self.item.errMsg)
+        self.assertEqual(waited, [0.2])
+        self.task.alistClient.copyTaskCancel.assert_not_called()
+        self.assertEqual(self.task.alistClient.copyTaskDelete.call_count, 2)
+
+    def test_finished_task_delete_failure_preserves_success_and_404_skips_retry(self):
+        fake_event = mock.Mock()
+        fake_event.wait.return_value = False
+        self.task._cancelEvent = mock.Mock(return_value=fake_event)
+        self.task.alistClient.taskInfo.return_value = {'state': 2, 'progress': 100, 'error': ''}
+        self.task.alistClient.copyTaskDelete.side_effect = Exception('engine busy')
+        self.item.checkAndGetStatus()
+        self.assertEqual(self.item.status, 2)
+        self.assertEqual(self.task.alistClient.copyTaskDelete.call_count, 2)
+        self.task.alistClient.copyTaskCancel.assert_not_called()
+
+        item_404 = CopyItem('/src/', '/dst/', 'b.bin', 10, 0, self.task)
+        item_404.alistTaskId = 'tid2'
+        self.task.alistClient.copyTaskDelete.reset_mock()
+        self.task.alistClient.copyTaskDelete.side_effect = Exception('404 not found')
+        item_404.checkAndGetStatus()
+        self.assertEqual(item_404.status, 2)
+        self.task.alistClient.copyTaskDelete.assert_called_once_with('tid2')
 
     def test_abort_before_submission_never_marks_a_copy_successful(self):
         self.task.breakFlag = True

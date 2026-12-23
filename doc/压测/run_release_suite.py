@@ -2,7 +2,7 @@
 
 Runs the 4-layer release gate defined in doc/压测/发布前超全量测试方案.md:
   - Layer 0: Isolated CI backend & optional frontend unit tests
-  - Layer 1: 47-case orthogonal matrix (M1-M5) across all 2 engines & 8 drivers
+  - Layer 1: 48-case orthogonal matrix (M1-M5) across all 2 engines & 8 drivers
   - Layer 2: 9 isolated-process stress & soak scenarios (+ pure wall-clock pass)
   - Layer 3: Automated hard redline evaluation + concise Markdown & JSON report
 
@@ -684,7 +684,7 @@ def evaluate_redlines(ci_data, matrix_data, stress_data, *, quick=False):
         for name, d in sc_map.items():
             if not isinstance(d, dict) or "error" in d:
                 continue
-            for key in ("destination_locks_leaked", "cookies_leaked", "active_limiters", "pool_depth"):
+            for key in ("destination_locks_leaked", "cookies_leaked", "active_limiters", "pool_depth", "remaining_tasks", "uncancelled_orphans"):
                 val = d.get(key)
                 if val is not None and val != 0:
                     leak_issues.append(f"{name}.{key}={val}")

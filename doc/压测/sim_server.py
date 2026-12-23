@@ -77,10 +77,13 @@ class OpenListState:
         self.list_delay = float(config.get("list_delay", 0.001))
         self.copy_delay = float(config.get("copy_delay", 0.002))
         self.fail_every = int(config.get("fail_every", 0))
+        self.info_fail_every = int(config.get("info_fail_every", 0))
+        self.delete_fail_once_every = int(config.get("delete_fail_once_every", 0))
         self.async_copy = bool(config.get("async_copy", True))
         self.tasks = {}
         self.task_seq = 0
         self.copy_count = 0
+        self.uncancelled_orphans = 0
         self.api_counts = defaultdict(int)
         self.num_dirs = num_dirs
 
@@ -151,8 +154,15 @@ class OpenListState:
             for name in names:
                 self.copy_count += 1
                 failed = self.fail_every > 0 and (self.copy_count % self.fail_every == 0)
+                info_fail = self.async_copy and self.info_fail_every > 0 and (self.copy_count % self.info_fail_every == 0)
+                delete_fail_once = (
+                    self.async_copy
+                    and not info_fail
+                    and self.delete_fail_once_every > 0
+                    and (self.copy_count % self.delete_fail_once_every == 0)
+                )
                 src_item = src_entries.get(name, {"name": name, "is_dir": False, "size": 1024})
-                if not failed:
+                if not failed and not info_fail:
                     new_item = dict(src_item)
                     if name in dst_names:
                         dst_entries[dst_names[name]] = new_item
@@ -166,6 +176,9 @@ class OpenListState:
                         "id": tid,
                         "done_at": now + self.copy_delay,
                         "failed": failed,
+                        "info_fail": info_fail,
+                        "delete_fail_once": delete_fail_once,
+                        "cancelled": False,
                     }
                     tasks_out.append({"id": tid})
                 elif failed:
@@ -178,21 +191,43 @@ class OpenListState:
         with self.lock:
             self.api_counts["task_info"] += 1
             t = self.tasks.get(tid)
-        if t is None:
-            return None
-        if time.monotonic() >= t["done_at"]:
-            return {
+            if t is None:
+                return "404", None
+            if t.get("info_fail"):
+                return "500", None
+            if t.get("cancelled"):
+                return "ok", {"id": tid, "state": 4, "progress": 0.0, "error": "cancelled"}
+            done_at = t["done_at"]
+            failed = t["failed"]
+        if time.monotonic() >= done_at:
+            return "ok", {
                 "id": tid,
-                "state": 7 if t["failed"] else 2,
+                "state": 7 if failed else 2,
                 "progress": 100.0,
-                "error": "simulated transfer error" if t["failed"] else "",
+                "error": "simulated transfer error" if failed else "",
             }
-        return {"id": tid, "state": 1, "progress": 50.0, "error": ""}
+        return "ok", {"id": tid, "state": 1, "progress": 50.0, "error": ""}
+
+    def task_cancel(self, tid):
+        with self.lock:
+            self.api_counts["task_cancel"] += 1
+            t = self.tasks.get(tid)
+            if t is None:
+                return False
+            t["cancelled"] = True
+            return True
 
     def task_delete(self, tid):
         with self.lock:
             self.api_counts["task_delete"] += 1
+            t = self.tasks.get(tid)
+            if t is not None and t.get("delete_fail_once"):
+                t["delete_fail_once"] = False
+                return "500"
+            if t is not None and t.get("info_fail") and not t.get("cancelled"):
+                self.uncancelled_orphans += 1
             self.tasks.pop(tid, None)
+            return "ok"
 
 
 class OpenListHandler(http.server.BaseHTTPRequestHandler):
@@ -221,7 +256,14 @@ class OpenListHandler(http.server.BaseHTTPRequestHandler):
             st = self.server.state
             with st.lock:
                 counts = dict(st.api_counts)
-            self._send_json({"tcp_connections": self.server.tcp_connections, "api_counts": counts})
+                remaining_tasks = len(st.tasks)
+                uncancelled_orphans = st.uncancelled_orphans
+            self._send_json({
+                "tcp_connections": self.server.tcp_connections,
+                "api_counts": counts,
+                "remaining_tasks": remaining_tasks,
+                "uncancelled_orphans": uncancelled_orphans,
+            })
         elif parsed.path == "/api/me":
             self._send_json({"code": 200, "message": "ok", "data": {"username": "admin"}})
         elif parsed.path == "/api/admin/storage/list":
@@ -267,15 +309,25 @@ class OpenListHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"code": 500, "message": str(exc), "data": None})
         elif parsed.path == "/api/admin/task/copy/info":
             tid = (query.get("tid") or [""])[0]
-            info = st.task_info(tid)
-            if info is None:
+            status_kind, info = st.task_info(tid)
+            if status_kind == "404":
                 self._send_json({"code": 404, "message": "404 task not found", "data": None})
+            elif status_kind == "500":
+                self._send_json({"code": 500, "message": "simulated taskInfo 500", "data": None})
             else:
                 self._send_json({"code": 200, "message": "ok", "data": info})
+        elif parsed.path == "/api/admin/task/copy/cancel":
+            tid = (query.get("tid") or [""])[0]
+            if st.task_cancel(tid):
+                self._send_json({"code": 200, "message": "ok", "data": None})
+            else:
+                self._send_json({"code": 404, "message": "404 task not found", "data": None})
         elif parsed.path == "/api/admin/task/copy/delete":
             tid = (query.get("tid") or [""])[0]
-            st.task_delete(tid)
-            self._send_json({"code": 200, "message": "ok", "data": None})
+            if st.task_delete(tid) == "500":
+                self._send_json({"code": 500, "message": "simulated transient delete 500", "data": None})
+            else:
+                self._send_json({"code": 200, "message": "ok", "data": None})
         else:
             self._send_json({"code": 404, "message": "not found", "data": None})
 
@@ -432,7 +484,14 @@ class AliyunHandler(http.server.BaseHTTPRequestHandler):
             st = self.server.state
             with st.lock:
                 counts = dict(st.api_counts)
-            self._send_json({"tcp_connections": self.server.tcp_connections, "api_counts": counts})
+                remaining_tasks = len(st.tasks)
+                uncancelled_orphans = st.uncancelled_orphans
+            self._send_json({
+                "tcp_connections": self.server.tcp_connections,
+                "api_counts": counts,
+                "remaining_tasks": remaining_tasks,
+                "uncancelled_orphans": uncancelled_orphans,
+            })
             return
         if parsed.path.startswith("/download/"):
             parts = parsed.path.strip("/").split("/")

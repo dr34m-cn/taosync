@@ -50,6 +50,8 @@ add_alist_client_fail: 新增 AList 客户端时失败，原因为：{}
 builtin_engine_protected: TaoSync 是内置引擎，不能编辑或删除
 task_may_delete: 任务未找到。可能是您手动到 AList 中删除了复制任务；或者 AList 因手动/异常崩溃被重启，导致任务记录丢失
 task_info_retry: "查询复制任务状态失败（第 {}/{} 次），稍后重试：{}"
+task_cancel_before_delete_fail: "放弃跟踪复制任务 {} 前取消引擎任务失败：{}"
+task_delete_fail: "清理已结束的引擎复制任务 {} 失败：{}"
 task_timeout_abort: "任务 {} 执行超过 {} 小时，已按超时中止"
 copy_interrupted: 任务结束时该复制仍未确认完成，已停止跟踪，请在引擎中核对结果
 source_empty_protect: "来源目录 {} 为空，但目标目录 {} 仍有内容。为防止存储掉线等情况误删目标，本次已跳过同步；如确需清空目标，请手动处理"

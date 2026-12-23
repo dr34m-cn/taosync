@@ -2064,6 +2064,74 @@ def case_M5_F18_job_link_cascade():
         assert _read_local_tree(f_fatal) == {}, "condition='finished' must NOT trigger on fatal status=6"
 
 
+def case_M5_F19_openlist_taskinfo_abandon_cancel_and_delete_retry():
+    from collections import defaultdict
+    from service.syncJob import jobClient
+
+    with ReleaseEnv() as env:
+        srv = env.track_server(LoopbackOpenListServer(async_copy=True, copy_delay=0.005, emit_cookies=True).start())
+        srv.put_file("/src/ok_normal.bin", b"normal-payload")
+        srv.put_file("/src/ok_del_retry.bin", b"retry-del-payload")
+        srv.put_file("/src/stuck_500.bin", b"stuck-500-payload")
+        srv.put_file("/src/stuck_cancel_500.bin", b"stuck-cancel-500-payload")
+        srv.put_file("/src/stuck_cancel_404.bin", b"stuck-cancel-404-payload")
+        srv.put_file("/src/gone_404.bin", b"gone-404-payload")
+
+        srv.fail_info_files.update({
+            "stuck_500.bin": "500",
+            "stuck_cancel_500.bin": "500",
+            "stuck_cancel_404.bin": "500",
+            "gone_404.bin": "404",
+        })
+        srv.fail_cancel_files.update({
+            "stuck_cancel_500.bin": "500",
+            "stuck_cancel_404.bin": "404",
+        })
+        srv.fail_delete_once_files.update({
+            "ok_del_retry.bin",
+            "stuck_cancel_500.bin",
+        })
+
+        eid = env.add_openlist_engine(srv.url)
+        jid = env.create_job("/src", "/dst-a", engine_id=eid, method=0)
+
+        with patch.object(jobClient.CopyItem, "waitForChange", lambda self, interval: time.sleep(0.001)):
+            t, _ = env.run_job(jid, timeout=30.0)
+
+        assert t["status"] == 3, f"expected partial failure status=3, got {t['status']}"
+        assert t["parsedTaskNum"].get("failNum") == 4, f"expected 4 failed files, got {t['parsedTaskNum']}"
+        assert srv.tree_snapshot("/dst-a") == {
+            "ok_normal.bin": b"normal-payload",
+            "ok_del_retry.bin": b"retry-del-payload",
+        }
+
+        events = defaultdict(list)
+        for action, _tid, name in srv.task_events:
+            events[name].append(action)
+
+        max_fail = jobClient.MAX_TASK_INFO_FAILURES
+        assert len(events["ok_normal.bin"]) >= 2 and events["ok_normal.bin"][-1] == "delete" and set(events["ok_normal.bin"][:-1]) == {"info"}, (
+            f"unexpected ok_normal events: {events['ok_normal.bin']}"
+        )
+        assert len(events["ok_del_retry.bin"]) >= 3 and events["ok_del_retry.bin"][-2:] == ["delete", "delete"] and set(events["ok_del_retry.bin"][:-2]) == {"info"}, (
+            f"unexpected ok_del_retry events: {events['ok_del_retry.bin']}"
+        )
+        assert events["stuck_500.bin"] == ["info"] * max_fail + ["cancel", "delete"], f"unexpected stuck_500 events: {events['stuck_500.bin']}"
+        assert events["stuck_cancel_500.bin"] == ["info"] * max_fail + ["cancel", "delete"], (
+            f"cancel failure must do only 1 best-effort delete, got: {events['stuck_cancel_500.bin']}"
+        )
+        assert events["stuck_cancel_404.bin"] == ["info"] * max_fail + ["cancel"], (
+            f"cancel 404 must skip delete, got: {events['stuck_cancel_404.bin']}"
+        )
+        assert events["gone_404.bin"] == ["info"], f"taskInfo 404 must skip cancel/delete, got: {events['gone_404.bin']}"
+
+        assert srv.uncancelled_orphans == 0, f"detected uncancelled orphan deletes: {srv.uncancelled_orphans}"
+        remaining_names = {task["name"] for task in srv.tasks.values()}
+        assert remaining_names == {"stuck_cancel_500.bin"}, (
+            f"only stuck_cancel_500.bin (1st delete rejected without retry) may remain, got {remaining_names}"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Case registry & runner
 # ---------------------------------------------------------------------------
@@ -2121,6 +2189,7 @@ ALL_CASES = [
     ("M5", "M5_F16_path_overlap_and_crypt_migration_guard", case_M5_F16_path_overlap_and_crypt_migration_guard),
     ("M5", "M5_F17_file_retry_task_full_lifecycle", case_M5_F17_file_retry_task_full_lifecycle),
     ("M5", "M5_F18_job_link_cascade", case_M5_F18_job_link_cascade),
+    ("M5", "M5_F19_openlist_taskinfo_abandon_cancel_and_delete_retry", case_M5_F19_openlist_taskinfo_abandon_cancel_and_delete_retry),
 ]
 
 

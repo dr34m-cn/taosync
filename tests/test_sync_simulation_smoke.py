@@ -52,7 +52,15 @@ class _SmokeHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 # ---------------------------------------------------------------------------
 
 class _OpenListMockState:
-    def __init__(self, num_dirs=2, files_per_dir=10, fail_every=15):
+    def __init__(
+        self,
+        num_dirs=2,
+        files_per_dir=10,
+        fail_every=15,
+        *,
+        fail_info_files=None,
+        fail_delete_once_files=None,
+    ):
         self.lock = threading.Lock()
         self.dirs = {"/src": [], "/dst": []}
         for d in range(num_dirs):
@@ -70,9 +78,13 @@ class _OpenListMockState:
                 for f in range(files_per_dir)
             ]
         self.fail_every = fail_every
+        self.fail_info_files = dict(fail_info_files or {})
+        self.fail_delete_once_files = set(fail_delete_once_files or ())
         self.copy_count = 0
         self.task_seq = 0
         self.tasks = {}
+        self.task_events = []
+        self.uncancelled_orphans = 0
         self.api_counts = defaultdict(int)
 
     @staticmethod
@@ -126,8 +138,9 @@ class _OpenListMockState:
             dst_idx = {e["name"]: idx for idx, e in enumerate(dst_list)}
             for name in names:
                 self.copy_count += 1
+                info_fault = self.fail_info_files.get(name)
                 failed = self.fail_every > 0 and (self.copy_count % self.fail_every == 0)
-                if not failed:
+                if not failed and not info_fault:
                     item = dict(src_map.get(name, {"name": name, "is_dir": False, "size": 100}))
                     if name in dst_idx:
                         dst_list[dst_idx[name]] = item
@@ -136,7 +149,14 @@ class _OpenListMockState:
                         dst_list.append(item)
                 self.task_seq += 1
                 tid = f"t-{self.task_seq}"
-                self.tasks[tid] = {"id": tid, "failed": failed}
+                self.tasks[tid] = {
+                    "id": tid,
+                    "name": name,
+                    "failed": failed,
+                    "info_fault": info_fault,
+                    "cancelled": False,
+                    "delete_fail_once": name in self.fail_delete_once_files,
+                }
                 tasks_out.append({"id": tid})
         return {"tasks": tasks_out}
 
@@ -144,19 +164,49 @@ class _OpenListMockState:
         with self.lock:
             self.api_counts["task_info"] += 1
             t = self.tasks.get(tid)
-        if t is None:
-            return None
-        return {
+            if t is None:
+                return "404", None
+            self.task_events.append(("info", tid, t["name"]))
+            info_fault = t.get("info_fault")
+            if info_fault == "500":
+                return "500", None
+            if info_fault == "404":
+                self.tasks.pop(tid, None)
+                return "404", None
+            if t.get("cancelled"):
+                return "ok", {"id": tid, "state": 4, "progress": 0.0, "error": "cancelled"}
+            failed = t["failed"]
+        return "ok", {
             "id": tid,
-            "state": 7 if t["failed"] else 2,
+            "state": 7 if failed else 2,
             "progress": 100.0,
-            "error": "simulated error" if t["failed"] else "",
+            "error": "simulated error" if failed else "",
         }
+
+    def task_cancel(self, tid):
+        with self.lock:
+            self.api_counts["task_cancel"] += 1
+            t = self.tasks.get(tid)
+            name = t["name"] if t is not None else ""
+            self.task_events.append(("cancel", tid, name))
+            if t is None:
+                return False
+            t["cancelled"] = True
+            return True
 
     def task_delete(self, tid):
         with self.lock:
             self.api_counts["task_delete"] += 1
+            t = self.tasks.get(tid)
+            name = t["name"] if t is not None else ""
+            self.task_events.append(("delete", tid, name))
+            if t is not None and t.get("delete_fail_once"):
+                t["delete_fail_once"] = False
+                return "500"
+            if t is not None and t.get("info_fault") == "500" and not t.get("cancelled"):
+                self.uncancelled_orphans += 1
             self.tasks.pop(tid, None)
+            return "ok"
 
 
 class _OpenListMockHandler(http.server.BaseHTTPRequestHandler):
@@ -213,15 +263,25 @@ class _OpenListMockHandler(http.server.BaseHTTPRequestHandler):
             self._send({"code": 200, "message": "ok", "data": res})
         elif parsed.path == "/api/admin/task/copy/info":
             tid = (query.get("tid") or [""])[0]
-            info = st.task_info(tid)
-            if info is None:
+            status_kind, info = st.task_info(tid)
+            if status_kind == "404":
                 self._send({"code": 404, "message": "404 task not found", "data": None})
+            elif status_kind == "500":
+                self._send({"code": 500, "message": "simulated taskInfo 500", "data": None})
             else:
                 self._send({"code": 200, "message": "ok", "data": info})
+        elif parsed.path == "/api/admin/task/copy/cancel":
+            tid = (query.get("tid") or [""])[0]
+            if st.task_cancel(tid):
+                self._send({"code": 200, "message": "ok", "data": None})
+            else:
+                self._send({"code": 404, "message": "404 task not found", "data": None})
         elif parsed.path == "/api/admin/task/copy/delete":
             tid = (query.get("tid") or [""])[0]
-            st.task_delete(tid)
-            self._send({"code": 200, "message": "ok", "data": None})
+            if st.task_delete(tid) == "500":
+                self._send({"code": 500, "message": "simulated transient delete 500", "data": None})
+            else:
+                self._send({"code": 200, "message": "ok", "data": None})
         else:
             self._send({"code": 404, "message": "not found", "data": None})
 
@@ -675,6 +735,52 @@ class SyncSimulationSmokeTest(unittest.TestCase):
         self.assertEqual(state.api_counts["copy"] - copies_before, 2)
         self.assertEqual(len(state.dirs["/dst/dir_00"]), 10)
         self.assertEqual(len(state.dirs["/dst/dir_01"]), 10)
+        self.assertEqual(len(state.tasks), 0)
+
+    def test_openlist_taskinfo_abandon_cancels_before_delete_and_retries_delete(self):
+        state = _OpenListMockState(
+            num_dirs=1,
+            files_per_dir=6,
+            fail_every=0,
+            fail_info_files={"f_01.bin": "500", "f_02.bin": "404"},
+            fail_delete_once_files={"f_03.bin"},
+        )
+        server, url = self._start_server(_OpenListMockHandler, state)
+        self.enterContext(mock.patch.object(jobClient.CopyItem, "waitForChange", lambda self, interval: time.sleep(0.001)))
+
+        engine_id = alistMapper.addAlist({"remark": "smoke-ol-cleanup", "url": url, "userName": "admin", "token": "tok"})
+        engineService.updateCopyConcurrency(engine_id, 4)
+        job_id = self._add_job(engine_id, "/src/", "/dst/", method=0, source_mode=0)
+
+        _, status, counts = self._run_job(job_id)
+        self.assertEqual(status, 3)
+        self.assertEqual(counts["failNum"], 2)
+        landed = {e["name"] for e in state.dirs["/dst/dir_00"]}
+        self.assertEqual(landed, {"f_00.bin", "f_03.bin", "f_04.bin", "f_05.bin"})
+
+        events_by_file = defaultdict(list)
+        for action, _tid, name in state.task_events:
+            events_by_file[name].append(action)
+
+        # Persistent non-404 taskInfo failures must cancel strictly before delete.
+        self.assertEqual(
+            events_by_file["f_01.bin"],
+            ["info"] * jobClient.MAX_TASK_INFO_FAILURES + ["cancel", "delete"],
+        )
+        # 404 taskInfo must fail immediately without calling cancel or delete.
+        self.assertEqual(events_by_file["f_02.bin"], ["info"])
+        # Transient delete failure on a finished task retries once without cancel and keeps success.
+        self.assertEqual(events_by_file["f_03.bin"], ["info", "delete", "delete"])
+        # Healthy sibling files complete and delete cleanly without cancel.
+        for ok_name in ("f_00.bin", "f_04.bin", "f_05.bin"):
+            self.assertEqual(events_by_file[ok_name], ["info", "delete"])
+
+        self.assertEqual(state.uncancelled_orphans, 0)
+        self.assertEqual(len(state.tasks), 0)
+        self.assertEqual(state.api_counts["task_cancel"], 1)
+        self.assertLess(server.tcp_connections, 12)
+        ol_client = engineService.getClientById(engine_id)
+        self.assertEqual(len(ol_client.session.cookies), 0)
 
     def test_aliyun_multidir_bulky_json_keeps_scan_cache_and_releases_locks(self):
         state = _AliyunMockState(["drv-1"], bulky_json=True)

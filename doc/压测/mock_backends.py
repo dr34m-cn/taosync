@@ -1443,10 +1443,18 @@ class LoopbackOpenListServer:
         self.tasks = {}
         self.task_seq = 0
         self.list_calls = []  # (path, refresh, page, per_page, ts)
+        self.task_events = []  # (action, tid, filename)
+        self.uncancelled_orphans = 0
         self.api_counts = defaultdict(int)
         # Map filename -> mode: "fail" (don't copy & error), "fail_after_land" (copy to dst AND report error)
         self.fail_files = {}
         self.fail_dirs = set()  # dst_dir prefixes that fail copy
+        # Map filename -> "500" | "404" for /api/admin/task/copy/info
+        self.fail_info_files = {}
+        # Map filename -> "500" | "404" for /api/admin/task/copy/cancel
+        self.fail_cancel_files = {}
+        # Set of filenames whose first /api/admin/task/copy/delete returns 500
+        self.fail_delete_once_files = set()
         self.server = None
         self.thread = None
         self.port = None
@@ -1640,7 +1648,9 @@ class LoopbackOpenListServer:
                             dst_full = posixpath.join(dst_p, name)
                             dir_failed = any(dst_p == d or dst_p.startswith(d.rstrip("/") + "/") for d in parent.fail_dirs)
                             mode = "fail" if dir_failed else parent.fail_files.get(name)
-                            should_land = mode != "fail"
+                            info_fault = parent.fail_info_files.get(name)
+                            cancel_fault = parent.fail_cancel_files.get(name)
+                            should_land = mode != "fail" and info_fault is None
                             should_error = mode in ("fail", "fail_after_land")
                             if should_land and name in src_entries:
                                 dst_entries[:] = [e for e in dst_entries if e["name"] != name]
@@ -1652,8 +1662,13 @@ class LoopbackOpenListServer:
                                 tid = f"ol-t-{parent.task_seq}"
                                 parent.tasks[tid] = {
                                     "id": tid,
+                                    "name": name,
                                     "done_at": now + parent.copy_delay,
                                     "failed": should_error,
+                                    "info_fault": info_fault,
+                                    "cancel_fault": cancel_fault,
+                                    "delete_fail_once": name in parent.fail_delete_once_files,
+                                    "cancel_attempted": False,
                                     "cancelled": False,
                                 }
                                 tasks_out.append({"id": tid})
@@ -1670,6 +1685,16 @@ class LoopbackOpenListServer:
                     with parent._lock:
                         parent.api_counts["task_info"] += 1
                         t = parent.tasks.get(tid)
+                        if t is not None:
+                            parent.task_events.append(("info", tid, t["name"]))
+                            info_fault = t.get("info_fault")
+                            if info_fault == "500":
+                                self._send_json({"code": 500, "message": "simulated taskInfo 500", "data": None})
+                                return
+                            if info_fault == "404":
+                                parent.tasks.pop(tid, None)
+                                self._send_json({"code": 404, "message": "404 task not found", "data": None})
+                                return
                     if t is None:
                         self._send_json({"code": 404, "message": "404 task not found", "data": None})
                         return
@@ -1695,8 +1720,22 @@ class LoopbackOpenListServer:
                     tid = (query.get("tid") or [""])[0]
                     with parent._lock:
                         parent.api_counts["task_cancel"] += 1
-                        if tid in parent.tasks:
-                            parent.tasks[tid]["cancelled"] = True
+                        t = parent.tasks.get(tid)
+                        name = t["name"] if t is not None else ""
+                        parent.task_events.append(("cancel", tid, name))
+                        if t is None:
+                            self._send_json({"code": 404, "message": "404 task not found", "data": None})
+                            return
+                        t["cancel_attempted"] = True
+                        cancel_fault = t.get("cancel_fault")
+                        if cancel_fault == "500":
+                            self._send_json({"code": 500, "message": "simulated cancel 500", "data": None})
+                            return
+                        if cancel_fault == "404":
+                            parent.tasks.pop(tid, None)
+                            self._send_json({"code": 404, "message": "404 task not found", "data": None})
+                            return
+                        t["cancelled"] = True
                     self._send_json({"code": 200, "message": "ok", "data": None})
                     return
 
@@ -1704,6 +1743,15 @@ class LoopbackOpenListServer:
                     tid = (query.get("tid") or [""])[0]
                     with parent._lock:
                         parent.api_counts["task_delete"] += 1
+                        t = parent.tasks.get(tid)
+                        name = t["name"] if t is not None else ""
+                        parent.task_events.append(("delete", tid, name))
+                        if t is not None and t.get("delete_fail_once"):
+                            t["delete_fail_once"] = False
+                            self._send_json({"code": 500, "message": "simulated transient delete 500", "data": None})
+                            return
+                        if t is not None and t.get("info_fault") == "500" and not t.get("cancel_attempted"):
+                            parent.uncancelled_orphans += 1
                         parent.tasks.pop(tid, None)
                     self._send_json({"code": 200, "message": "ok", "data": None})
                     return

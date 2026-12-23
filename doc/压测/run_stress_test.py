@@ -520,6 +520,8 @@ def scenario_openlist_soak(repo_root, *, quick=False, use_tracemalloc=True):
                 "peak_tracemalloc_mb": max(r["peak_mb"] for r in runs) if use_tracemalloc else None,
                 "growth_run1_to_last_mb": growth,
                 "tcp_connections": st["tcp_connections"],
+                "remaining_tasks": st.get("remaining_tasks", 0),
+                "uncancelled_orphans": st.get("uncancelled_orphans", 0),
                 "runs": runs,
             }
         finally:

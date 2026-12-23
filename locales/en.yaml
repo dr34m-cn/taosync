@@ -50,6 +50,8 @@ add_alist_client_fail: "Failed to add AList client, reason: {}"
 builtin_engine_protected: The built-in TaoSync engine cannot be edited or deleted
 task_may_delete: Task not found. You may have manually deleted the copy task in AList, or AList was restarted manually or abnormally.
 task_info_retry: "Failed to query copy task status (attempt {}/{}), will retry: {}"
+task_cancel_before_delete_fail: "Failed to cancel engine copy task {} before abandoning it: {}"
+task_delete_fail: "Failed to delete finished engine copy task {}: {}"
 task_timeout_abort: "Task {} ran longer than {} hours and was stopped as timed out"
 copy_interrupted: The copy was still unconfirmed when the task ended and is no longer tracked; please verify the result in the engine
 source_empty_protect: "Source {} is empty while target {} still has content. To avoid wiping the target when storage goes offline, this run was skipped; clear the target manually if that is intended"

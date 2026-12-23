@@ -407,28 +407,63 @@ class CopyItem:
                 logger = logging.getLogger()
                 eMsg = str(e)
                 failures += 1
-                if '404' not in eMsg and failures < MAX_TASK_INFO_FAILURES:
+                missing = '404' in eMsg
+                if not missing and failures < MAX_TASK_INFO_FAILURES:
                     # 网络抖动等临时错误：引擎侧任务仍可能在运行，稍后重试
                     logger.warning(G('task_info_retry').format(failures, MAX_TASK_INFO_FAILURES, eMsg))
                     continue
                 logger.exception(e)
-                if '404' in eMsg:
-                    eMsg = (G('task_may_delete'))
-                taskInfo = {
+                self._applyTaskInfo({
                     'state': 7,
                     'progress': None,
-                    'error': eMsg
-                }
+                    'error': G('task_may_delete') if missing else eMsg,
+                })
+                if not missing:
+                    # 放弃跟踪前先取消仍在引擎后台运行的任务，避免 OpenList 等外部引擎残留孤儿大任务持续占内存
+                    self._cleanupEngineTask(cancelFirst=True)
+                break
             if taskInfo['state'] == self.status and taskInfo['progress'] == self.progress:
                 continue
             self._applyTaskInfo(taskInfo)
             # 删除结束的任务
             if taskInfo['state'] in [2, 4, 7]:
+                self._cleanupEngineTask(cancelFirst=False)
+                break
+
+    def _cleanupEngineTask(self, cancelFirst=False):
+        if self.alistTaskId is None:
+            return
+        logger = logging.getLogger()
+        cancelFailed = False
+        if cancelFirst:
+            cancel = getattr(self.alistClient, 'copyTaskCancel', None)
+            if callable(cancel):
                 try:
-                    self.alistClient.copyTaskDelete(self.alistTaskId)
-                    break
-                except Exception:
-                    break
+                    cancel(self.alistTaskId)
+                except Exception as exc:
+                    if '404' in str(exc):
+                        return
+                    cancelFailed = True
+                    logger.warning(G('task_cancel_before_delete_fail').format(self.alistTaskId, str(exc)))
+        delete = getattr(self.alistClient, 'copyTaskDelete', None)
+        if not callable(delete):
+            return
+        maxAttempts = 1 if cancelFailed else 2
+        for attempt in range(maxAttempts):
+            try:
+                delete(self.alistTaskId)
+                return
+            except Exception as exc:
+                if '404' in str(exc):
+                    return
+                if attempt + 1 < maxAttempts and not self.jobTask.breakFlag:
+                    cancelEvent = getattr(self.jobTask, '_cancelEvent', None)
+                    if callable(cancelEvent):
+                        cancelEvent().wait(0.2)
+                    else:
+                        time.sleep(0.2)
+                    continue
+                logger.warning(G('task_delete_fail').format(self.alistTaskId, str(exc)))
 
     def _applyTaskInfo(self, info):
         self.rapidUpload = info['state'] == 2 and info.get('rapidUpload') is True
