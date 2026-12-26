@@ -10,6 +10,11 @@ def getNotifyList(needEnable=False):
     return sqlBase.fetchall_to_table(f"select * from notify{' where enable = 1' if needEnable else ''}")
 
 
+def getWxPusherParams(notifyId):
+    rows = sqlBase.fetchall_to_table('select params from notify where id=? and method=9', (notifyId,))
+    return rows[0]['params'] if rows else None
+
+
 def addNotify(notify):
     """
     新增通知配置

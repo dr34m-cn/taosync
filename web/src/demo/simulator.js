@@ -965,14 +965,18 @@ export function createDemoEngine({
       return readonly(lang);
     }
 
-    // 8. Notifications
+    // 8. Notifications (including channel tests) are read-only in the demo.
     if (path === "/notify") {
       if (verb === "get") {
         return ok(
-          state.notifications.map((n) => ({
-            ...n,
-            remark: localizeText(n.remark, lang),
-          })),
+          state.notifications.map((n) => {
+            const item = { ...n, remark: localizeText(n.remark, lang) };
+            if (n.method === 9) {
+              const { spt, notSendNull } = JSON.parse(n.params);
+              item.params = JSON.stringify({ spt: "", sptConfigured: Boolean(spt), notSendNull });
+            }
+            return item;
+          }),
         );
       }
       return readonly(lang);

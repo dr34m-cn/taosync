@@ -1297,6 +1297,15 @@ export function createInitialDemoState({
       }),
       createTime: nowSec - 12 * DAY,
     },
+    {
+      id: 4,
+      enable: 1,
+      onlyFailed: 1,
+      remark: { zh: "夜间备份失败提醒", en: "Overnight backup failures" },
+      method: 9,
+      params: JSON.stringify({ spt: "SPT_demo", notSendNull: false }),
+      createTime: nowSec - 3 * DAY,
+    },
   ];
 
   const settings = {

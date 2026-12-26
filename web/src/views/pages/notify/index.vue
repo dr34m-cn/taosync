@@ -69,6 +69,17 @@ const editRule = computed(() => [
       pushkey: [{ type: "string", required: true, whitespace: true, message: t("notify.pushDeerKey"), trigger: "blur" }],
     },
   },
+  {
+    params: {
+      spt: [{
+        type: "string",
+        required: !editData.value?.params?.sptConfigured,
+        pattern: /^SPT_[a-zA-Z0-9_-]+$/,
+        message: t("notify.wxPusherInvalid"),
+        trigger: "blur",
+      }],
+    },
+  },
 ]);
 
 const getData = () => {
@@ -163,6 +174,8 @@ const methodChange = (val) => {
     editData.value.params = {
       pushkey: "", url: "https://api2.pushdeer.com/message/push", notSendNull: false,
     };
+  } else if (val === 9) {
+    editData.value.params = { spt: "", notSendNull: false };
   }
   setTimeout(() => {
     formRef.value?.clearValidate();
@@ -347,6 +360,13 @@ onMounted(() => {
               </a>
             </template>
           </i18n-t>
+          <i18n-t v-else-if="editData.method == 9" keypath="notify.wxPusherTip" tag="div" class="tip-box">
+            <template #configGuide>
+              <a href="https://wxpusher.zjiecode.com/docs/spt.html?utm_source=taosync&amp;utm_medium=integration&amp;utm_campaign=taosync-spt&amp;utm_content=guide-spt#get" target="_blank" rel="noopener noreferrer">
+                {{ $t("notify.configGuide") }}
+              </a>
+            </template>
+          </i18n-t>
         </el-form-item>
         <template v-if="editData.method == 0 || editData.method == 5">
           <el-form-item prop="params.url" :label="$t('notify.requestUrl')">
@@ -474,6 +494,10 @@ onMounted(() => {
             <el-input v-model="editData.params.url" placeholder="https://api2.pushdeer.com/message/push" />
           </el-form-item>
         </template>
+        <el-form-item v-else-if="editData.method == 9" prop="params.spt" :label="$t('notify.wxPusherSpt')">
+          <el-input v-model.trim="editData.params.spt" type="password" show-password autocomplete="new-password"
+                    :placeholder="editData.params.sptConfigured ? $t('notify.wxPusherKeep') : 'SPT_...'" />
+        </el-form-item>
         <el-form-item prop="params.notSendNull" :label="$t('notify.notSendNull')">
           <el-switch v-model="editData.params.notSendNull" :active-value="1" :inactive-value="0" />
         </el-form-item>
