@@ -731,7 +731,7 @@ notify:
   wxPusherSpt: Personal token
   wxPusherInvalid: Enter one personal push token starting with SPT_
   wxPusherKeep: Leave blank to keep the saved token
-  wxPusherTip: "Get your personal push token from the {configGuide}. Only the task status is sent. Test sends a real message to your device."
+  wxPusherTip: "Get your personal push token from the {configGuide}. Test sends a real message to your device."
   barkLevels:
     passive: Passive (silent)
     active: Active

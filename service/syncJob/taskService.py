@@ -110,7 +110,7 @@ def updateJobTaskStatus(taskId, status, errMsg=None, taskList=None, createTime=N
             if notify.get('onlyFailed') and not hasFailure:
                 continue
             try:
-                notifyService.sendNotify(notify, title, content, needNotSync, taskStatus=status)
+                notifyService.sendNotify(notify, title, content, needNotSync)
             except Exception as e:
                 logger = logging.getLogger()
                 logger.error(G('notify_error').format(str(e)))

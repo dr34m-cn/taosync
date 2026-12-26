@@ -10,5 +10,9 @@
   "8.png": {
     "name": "PushDeer",
     "source": "https://github.com/easychen/pushdeer/blob/main/ios/PushDeer-iOS/PushDeer/Assets.xcassets/AppIcon.appiconset/icon-60%403x.png"
+  },
+  "9.png": {
+    "name": "WxPusher",
+    "source": "https://github.com/wxpusher/wxpusher-desktop/blob/master/resources/icon.png"
   }
 }

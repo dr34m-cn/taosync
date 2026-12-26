@@ -731,7 +731,7 @@ notify:
   wxPusherSpt: 个人推送令牌
   wxPusherInvalid: 请填写一个以 SPT_ 开头的个人推送令牌
   wxPusherKeep: 留空沿用已保存的令牌
-  wxPusherTip: "按{configGuide}获取自己的个人推送令牌。仅推送任务状态，点击测试会实际发送一条消息。"
+  wxPusherTip: "按{configGuide}获取自己的个人推送令牌。点击测试会实际发送一条消息。"
   barkLevels:
     passive: 被动（无声音）
     active: 主动

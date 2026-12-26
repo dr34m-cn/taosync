@@ -24,16 +24,20 @@ def getNotifyList(needEnable=False):
     return rows
 
 
-def _withSavedSpt(notify):
-    """Reuse a stored token only for an edit or test of the same channel."""
-    if notify.get('method') != 9 or not notify.get('id'):
+def _prepareWxPusher(notify, allowSaved=False):
+    """Normalize WxPusher params, optionally reusing a saved token for the same channel."""
+    if notify.get('method') != 9:
         return notify
     params = json.loads(notify['params'])
-    if not params.get('spt') and params.get('sptConfigured') is True:
+    if not isinstance(params, dict):
+        raise ValueError(G('notify_invalid_wxpusher_spt'))
+    if allowSaved and notify.get('id') and not params.get('spt') and params.get('sptConfigured') is True:
         stored = notifyMapper.getWxPusherParams(notify['id'])
         if stored:
             params['spt'] = json.loads(stored).get('spt')
     params.pop('sptConfigured', None)
+    if isinstance(params.get('spt'), str):
+        params['spt'] = params['spt'].strip()
     return {**notify, 'params': json.dumps(params)}
 
 
@@ -43,6 +47,7 @@ def addNewNotify(notify):
     :param notify:
     :return:
     """
+    notify = _prepareWxPusher(notify, allowSaved=False)
     validateNotify(notify)
     notifyMapper.addNotify({'onlyFailed': 0, 'remark': None, **notify})
 
@@ -53,7 +58,7 @@ def editNotify(notify):
     :param notify:
     :return:
     """
-    notify = _withSavedSpt(notify)
+    notify = _prepareWxPusher(notify, allowSaved=True)
     validateNotify(notify)
     notifyMapper.editNotify(notify)
 
@@ -104,11 +109,11 @@ def testNotify(notify):
     测试通知配置
     :return:
     """
-    sendNotify(_withSavedSpt(notify), 'TaoSync Test',
+    sendNotify(_prepareWxPusher(notify, allowSaved=True), 'TaoSync Test',
                G('notify_test_msg'))
 
 
-def sendNotify(notify, title, content, needNotSync=False, taskStatus=None):
+def sendNotify(notify, title, content, needNotSync=False):
     """
     发送通知
     :param notify: 通知配置 {'id': 1, 'enable': 1, 'method': 0, // 0-自定义；1-server酱；2-钉钉群机器人；3-企业微信应用消息；4-Lark群机器人；待扩展更多
@@ -116,7 +121,6 @@ def sendNotify(notify, title, content, needNotSync=False, taskStatus=None):
     :param title: 通知标题
     :param content: 通知内容
     :param needNotSync: 是否是无需同步
-    :param taskStatus: 任务状态码，仅发送状态的渠道使用。测试时为 None
     :return:
     method: 不同方法params结构
         0: {'url': 'http://xxx.xx/api', 'method': 'POST', 'contentType': 'application/json',
@@ -134,7 +138,7 @@ def sendNotify(notify, title, content, needNotSync=False, taskStatus=None):
     timeout = (10, 30)
     params = json.loads(notify['params'])
     # 如果配置了不发送空消息，并且当前状态为无需同步，则不发送通知
-    if 'notSendNull' in params and params['notSendNull'] and needNotSync:
+    if isinstance(params, dict) and params.get('notSendNull') and needNotSync:
         return
     if notify['method'] == 0:
         reqData = {
@@ -232,9 +236,6 @@ def sendNotify(notify, title, content, needNotSync=False, taskStatus=None):
     elif notify['method'] == 8:
         push.sendPushDeer(params, title, content, timeout)
     elif notify['method'] == 9:
-        # Ordinary titles and bodies can contain job remarks, paths or error text.
-        message = G('notify_test_msg') if taskStatus is None else G('task_end_msg_title').format(
-            G('task_status')[8 if needNotSync else taskStatus])
-        push.sendWxPusher(params, message, timeout)
+        push.sendWxPusher(params, title, content, timeout)
     else:
         raise Exception("Wrong method")

@@ -71,7 +71,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_wxpusher_list_hides_token_and_edits_keep_or_replace_it(self):
         sqlInit.init_sql()
-        notifyService.addNewNotify(dict(enable=1, method=9, params='{"spt":"SPT_demo","notSendNull":true}'))
+        notifyService.addNewNotify(dict(enable=1, method=9, params='{"spt":"  SPT_demo  ","sptConfigured":true,"notSendNull":true}'))
         row, = notifyService.getNotifyList()
         self.assertEqual(json.loads(row['params']), {'spt': '', 'sptConfigured': True, 'notSendNull': True})
         notifyService.editNotify({**row, 'remark': 'updated'})
@@ -80,13 +80,16 @@ class SettingsTest(unittest.TestCase):
             post.return_value.status_code = 200
             post.return_value.json.return_value = {'code': 1000, 'data': [{'code': 1000}]}
             notifyService.testNotify(row)
-            self.assertEqual(post.call_args.kwargs['json']['spt'], 'SPT_demo')
-            self.assertIn('test message', post.call_args.kwargs['json']['content'])
+            payload = post.call_args.kwargs['json']
+            self.assertEqual(payload['spt'], 'SPT_demo')
+            self.assertEqual(payload['summary'], 'TaoSync Test')
+            self.assertIn('TaoSync Test', payload['content'])
+            self.assertIn('test message', payload['content'])
             with self.assertRaises(ValueError):
                 notifyService.testNotify({**row, 'id': row['id'] + 1})
             post.assert_called_once()
         self.assertNotIn('SPT_demo', row['params'])
-        notifyService.editNotify({**row, 'params': '{"spt":"SPT_new","sptConfigured":true}'})
+        notifyService.editNotify({**row, 'params': '{"spt":"  SPT_new  ","sptConfigured":true}'})
         enabled, = notifyService.getNotifyList(True)
         self.assertEqual(json.loads(enabled['params']), {'spt': 'SPT_new'})
 
@@ -326,6 +329,7 @@ class PushNotificationTest(unittest.TestCase):
         cases += [(8, params) for params in ({}, {'pushkey': ' '}, {'pushkey': 123},
                   {'pushkey': 'test', 'url': 'file:///tmp'}, {'pushkey': 'test', 'url': 123})]
         cases += [(9, {'spt': token}) for token in (None, 123, 'SPT_', 'bad', 'SPT_a SPT_b', ['SPT_demo'])]
+        cases += [(9, []), (9, None)]
         for method, params in cases:
             with self.subTest(method=method, params=params), \
                     mock.patch.object(LNG, 'get_context_lang', return_value='en'), \
@@ -342,45 +346,108 @@ class PushNotificationTest(unittest.TestCase):
                 edit.assert_not_called()
                 post.assert_not_called()
 
-    def test_wxpusher_sends_only_localized_status(self):
+    def test_wxpusher_sends_full_notification_matching_other_channels(self):
         notify = {'method': 9, 'params': '{"spt":"SPT_demo"}'}
         self.response.json.return_value = {'code': 1000, 'data': [{'code': 1000}]}
+        counts = dict(allNum=5, successNum=4, failNum=1)
         with mock.patch.object(notifyService, 'getNotifyList', return_value=[notify]), \
                 mock.patch.object(taskService, 'jobMapper') as mapper, \
-                mock.patch.object(taskService, 'getCuTaskNum', return_value=dict(allNum=0, successNum=0, failNum=0)), \
+                mock.patch.object(taskService, 'getCuTaskNum', return_value=counts), \
                 mock.patch.object(push.requests, 'post', return_value=self.response) as post:
-            mapper.getJobByTaskId.return_value = dict(remark='private', srcPath='/source', dstPath='/target')
-            for lang, status, expected in [('en', 6, 'failed'), ('zh_CN', 3, '完成（部分失败）'), ('zh_CN', 2, '无需同步')]:
-                with self.subTest(lang=lang, status=status), mock.patch.object(LNG, 'get_context_lang', return_value=lang):
-                    taskService.updateJobTaskStatus(4, status, errMsg='private error')
-                    post.assert_called_once_with('https://wxpusher.zjiecode.com/api/send/message/simple-push',
-                                                 json={'spt': 'SPT_demo', 'content': expected + ' - TaoSync', 'contentType': 1},
-                                                 timeout=(10, 30), allow_redirects=False)
-                    post.reset_mock()
+            mapper.getJobByTaskId.return_value = dict(remark='nightly backup', srcPath='/source', dstPath='/targetA:/targetB')
+            with mock.patch.object(LNG, 'get_context_lang', return_value='en'):
+                taskService.updateJobTaskStatus(4, 6, errMsg='disk full')
+                payload = post.call_args.kwargs['json']
+                self.assertEqual(post.call_args.args, (push.WXPUSHER_URL,))
+                self.assertEqual(post.call_args.kwargs['timeout'], (10, 30))
+                self.assertIs(post.call_args.kwargs['allow_redirects'], False)
+                self.assertEqual(payload['spt'], 'SPT_demo')
+                self.assertEqual(payload['contentType'], 1)
+                self.assertEqual(payload['summary'], 'nightly backup: failed - TaoSync')
+                self.assertTrue(payload['content'].startswith('nightly backup: failed - TaoSync\n\n'))
+                self.assertIn('/source', payload['content'])
+                self.assertIn('/targetA、/targetB', payload['content'])
+                self.assertIn('disk full', payload['content'])
+                post.reset_mock()
 
-    def test_wxpusher_rejects_unconfirmed_or_malformed_results(self):
-        cases = [None, [], {'code': 1001, 'msg': 'SPT_demo'}, {'code': 1000, 'success': False, 'data': [{'code': 1000}]},
-                 {'code': 1000}, {'code': 1000, 'data': []}, {'code': 1000, 'data': [{'code': 1000}] * 2},
-                 {'code': 1000, 'data': [{'code': 1000, 'success': False}]}, {'code': 1000, 'data': [{'code': 1001}]}]
+            with mock.patch.object(LNG, 'get_context_lang', return_value='zh_CN'):
+                taskService.updateJobTaskStatus(4, 3)
+                payload = post.call_args.kwargs['json']
+                self.assertEqual(payload['summary'], 'nightly backup: 完成（部分失败） - TaoSync')
+                self.assertIn('共 5 个需要同步的文件，成功 4 个，失败 1 个。', payload['content'])
+                post.reset_mock()
+
+        with mock.patch.object(push.requests, 'post', return_value=self.response) as post:
+            long_title = '长备注' * 50
+            long_content = '详' * 25000
+            notifyService.sendNotify(notify, long_title, long_content)
+            payload = post.call_args.kwargs['json']
+            self.assertEqual(len(payload['summary']), push.WXPUSHER_SUMMARY_MAX_CHARS)
+            self.assertTrue(payload['summary'].endswith('…'))
+            self.assertLessEqual(len(payload['content']), push.WXPUSHER_CONTENT_MAX_CHARS)
+            self.assertLessEqual(len(payload['content'].encode('utf-8')), push.WXPUSHER_CONTENT_MAX_BYTES)
+            self.assertTrue(payload['content'].endswith('…'))
+
+    def test_wxpusher_preserves_redacted_error_details_for_troubleshooting(self):
+        cases = [
+            (None, 'did not confirm', None),
+            ([], 'did not confirm', None),
+            ({'code': 1001, 'msg': 'invalid SPT_demo and SPT_other'}, 'code=1001', 'invalid *** and SPT_***'),
+            ({'code': 1000, 'success': False, 'data': [{'code': 1000}]}, 'success=false', None),
+            ({'code': 1000}, 'did not confirm', None),
+            ({'code': 1000, 'data': [], 'msg': 'no recipients for SPT_demo'}, 'targets=0', 'no recipients for ***'),
+            ({'code': 1000, 'data': [{'code': 1000}] * 2}, 'targets=2', None),
+            ({'code': 1000, 'data': [{'code': 1000, 'success': False, 'status': 'blocked SPT_demo'}]}, 'success=false', 'blocked ***'),
+            ({'code': 1000, 'data': [{'code': 1005, 'status': 'rate limit for SPT_demo'}]}, 'code=1005', 'rate limit for ***'),
+        ]
         with mock.patch.object(LNG, 'get_context_lang', return_value='en'), \
                 mock.patch.object(push.requests, 'post', return_value=self.response) as post:
-            for result in cases:
+            for result, expected_code, expected_msg in cases:
                 self.response.json.return_value = result
-                with self.subTest(result=result), self.assertRaisesRegex(ValueError, 'did not confirm') as error:
+                with self.subTest(result=result), self.assertRaises(ValueError) as error:
                     self.send(9, {'spt': 'SPT_demo'})
-                self.assertNotIn('SPT_demo', str(error.exception))
-            self.response.json.side_effect = ValueError('SPT_demo')
-            with self.assertRaisesRegex(ValueError, 'invalid response'):
+                text = str(error.exception)
+                self.assertIn('did not confirm', text)
+                self.assertIn(expected_code, text)
+                if expected_msg:
+                    self.assertIn(expected_msg, text)
+                self.assertNotIn('SPT_demo', text)
+                self.assertNotIn('SPT_other', text)
+
+            self.response.json.side_effect = ValueError('bad json near SPT_demo')
+            with self.assertRaises(ValueError) as error:
                 self.send(9, {'spt': 'SPT_demo'})
+            self.assertIn('invalid response', str(error.exception))
+            self.assertIn('bad json near ***', str(error.exception))
+            self.assertNotIn('SPT_demo', str(error.exception))
+            self.assertIsNone(error.exception.__cause__)
+            self.assertTrue(error.exception.__suppress_context__)
+
             self.response.json.reset_mock()
             self.response.status_code = 307
-            with self.assertRaisesRegex(ValueError, 'request failed'):
+            self.response.text = 'redirect to SPT_demo'
+            with self.assertRaises(ValueError) as error:
                 self.send(9, {'spt': 'SPT_demo'})
-            self.response.json.assert_not_called()
-            post.side_effect = push.requests.Timeout('SPT_demo')
-            with self.assertRaisesRegex(ValueError, 'request failed') as error:
-                self.send(9, {'spt': 'SPT_demo'})
+            self.assertIn('HTTP 307', str(error.exception))
+            self.assertNotIn('redirect to', str(error.exception))
             self.assertNotIn('SPT_demo', str(error.exception))
+            self.response.json.assert_not_called()
+
+            self.response.status_code = 502
+            self.response.text = 'Bad Gateway for SPT_demo'
+            with self.assertRaises(ValueError) as error:
+                self.send(9, {'spt': 'SPT_demo'})
+            self.assertIn('HTTP 502: Bad Gateway for ***', str(error.exception))
+            self.assertNotIn('SPT_demo', str(error.exception))
+
+            post.side_effect = push.requests.Timeout('timed out sending SPT_demo')
+            with self.assertRaises(ValueError) as error:
+                self.send(9, {'spt': 'SPT_demo'})
+            self.assertIn('request failed', str(error.exception))
+            self.assertIn('timed out sending ***', str(error.exception))
+            self.assertNotIn('SPT_demo', str(error.exception))
+            self.assertIsNone(error.exception.__cause__)
+            self.assertTrue(error.exception.__suppress_context__)
 
     def test_service_errors_and_empty_pushdeer_targets_are_failures(self):
         cases = [(7, {'token': 'test'}, {'code': 400, 'msg': 'invalid token'}, 'invalid token'),
