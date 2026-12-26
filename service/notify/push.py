@@ -1,10 +1,15 @@
+import re
+
 import requests
+
+from common.LNG import G
 
 from service.notify.custom import httpUrl
 
 
 PUSHPLUS_URL = 'https://www.pushplus.plus/send'
 PUSHDEER_URL = 'https://api2.pushdeer.com/message/push'
+WXPUSHER_URL = 'https://wxpusher.zjiecode.com/api/send/message/simple-push'
 PUSHPLUS_TEMPLATES = ('html', 'txt', 'json', 'markdown', 'cloudMonitor', 'jenkins', 'route', 'pay')
 PUSHPLUS_CHANNELS = ('wechat', 'webhook', 'cp', 'mail', 'sms')
 
@@ -73,3 +78,31 @@ def sendPushDeer(params, title, content, timeout):
     targets = details.get('result') if isinstance(details, dict) else None
     if result.get('code') != 0 or not isinstance(targets, list) or not targets:
         raise ValueError(result.get('error') or result.get('msg') or 'PushDeer delivery failed')
+
+
+def wxPusherSpt(params):
+    value = params.get('spt')
+    if not isinstance(value, str) or not re.fullmatch(r'SPT_[a-zA-Z0-9_-]+', value.strip()):
+        raise ValueError(G('notify_invalid_wxpusher_spt'))
+    return value.strip()
+
+
+def sendWxPusher(params, message, timeout):
+    data = {'spt': wxPusherSpt(params), 'content': message, 'contentType': 1}
+    try:
+        response = requests.post(WXPUSHER_URL, json=data, timeout=timeout, allow_redirects=False)
+        if response.status_code != 200:
+            raise ValueError
+        result = response.json()
+    except (requests.RequestException, ValueError, RecursionError):
+        # Do not include the remote response or request details in logs.
+        raise ValueError(G('notify_wxpusher_request_failed')) from None
+
+    def accepted(item):
+        return isinstance(item, dict) and item.get('code') == 1000 and item.get('success', True) is True
+
+    if not accepted(result):
+        raise ValueError(G('notify_wxpusher_not_accepted'))
+    targets = result.get('data')
+    if not isinstance(targets, list) or len(targets) != 1 or not accepted(targets[0]):
+        raise ValueError(G('notify_wxpusher_not_accepted'))

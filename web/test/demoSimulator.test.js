@@ -154,7 +154,15 @@ test("demo engine returns rich localized read-only datasets", () => {
 
   const notifyRes = engine.handleRequest({ method: "get", url: "/notify" });
   assert.equal(notifyRes.code, 200);
-  assert.equal(notifyRes.data.length, 3);
+  assert.equal(notifyRes.data.length, 4);
+  const wxPusher = notifyRes.data.find((item) => item.method === 9);
+  assert.equal(wxPusher.remark, "夜间备份失败提醒");
+  assert.equal(wxPusher.onlyFailed, 1);
+  assert.deepEqual(JSON.parse(wxPusher.params), { spt: "", sptConfigured: true, notSendNull: false });
+  const enNotify = engine.handleRequest({ method: "get", url: "/notify", headers: { "Accept-Language": "en" } });
+  assert.equal(enNotify.data.find((item) => item.method === 9).remark, "Overnight backup failures");
+  const testNotify = engine.handleRequest({ method: "post", url: "/notify", data: { notify: { id: wxPusher.id, method: 9, params: wxPusher.params } } });
+  assert.equal(testNotify.code, DEMO_READONLY_CODE);
 
   const updateInfo = engine.handleRequest({ method: "get", url: "/svr/settings/update" });
   assert.equal(updateInfo.code, 200);

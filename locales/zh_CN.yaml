@@ -26,6 +26,9 @@ running_success: 启动成功：{url}
 api_key_invalid: API 密钥无效或已禁用
 notify_invalid_only_failed: 仅失败通知必须是开关值
 notify_invalid_remark: 通知备注必须是文本
+notify_invalid_wxpusher_spt: 请填写一个以 SPT_ 开头的 WxPusher 个人推送令牌
+notify_wxpusher_request_failed: WxPusher 请求失败或响应格式无效
+notify_wxpusher_not_accepted: WxPusher 未确认受理该收件人的消息
 api_key_unknown_action: 未知的 API 密钥操作
 api_key_enable_first: 请先开启 API 密钥
 https_invalid_pair: 请提供 PEM 格式的证书链和匹配的无密码私钥，每项不超过 256 KiB。

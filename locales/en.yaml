@@ -26,6 +26,9 @@ running_success: "Running at: {url}"
 api_key_invalid: API key is invalid or disabled
 notify_invalid_only_failed: Notify only on failure must be either on or off
 notify_invalid_remark: Notification note must be text
+notify_invalid_wxpusher_spt: Enter one WxPusher personal push token starting with SPT_
+notify_wxpusher_request_failed: WxPusher request failed or returned an invalid response
+notify_wxpusher_not_accepted: WxPusher did not confirm acceptance for the recipient
 api_key_unknown_action: Unknown API key action
 api_key_enable_first: Enable the API key first
 https_invalid_pair: Provide a PEM certificate chain and its matching unencrypted private key (up to 256 KiB each).

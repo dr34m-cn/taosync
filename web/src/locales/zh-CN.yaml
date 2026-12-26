@@ -728,6 +728,10 @@ notify:
     sms: 短信
   pushDeerKey: PushKey
   pushDeerUrl: 推送接口地址
+  wxPusherSpt: 个人推送令牌
+  wxPusherInvalid: 请填写一个以 SPT_ 开头的个人推送令牌
+  wxPusherKeep: 留空沿用已保存的令牌
+  wxPusherTip: "按{configGuide}获取自己的个人推送令牌。仅推送任务状态，点击测试会实际发送一条消息。"
   barkLevels:
     passive: 被动（无声音）
     active: 主动
@@ -767,6 +771,7 @@ notify:
     bark: Bark
     pushPlus: pushPlus
     pushDeer: PushDeer
+    wxPusher: WxPusher
 refresh:
   auto: 自动刷新
 pathSelect:

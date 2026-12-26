@@ -10,6 +10,7 @@ export const notifyMethodKeys = [
   "notify.methods.bark",
   "notify.methods.pushPlus",
   "notify.methods.pushDeer",
+  "notify.methods.wxPusher",
 ];
 
 export default function notifyMethod(value) {
